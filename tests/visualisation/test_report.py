@@ -106,3 +106,26 @@ def test_rerender_wavefunctions_writes_only_the_density_figure(tmp_path: Path) -
     assert path.exists() and path.stat().st_size > 0
     assert list((tmp_path / "seed_0").iterdir()) == [path]
     plt.close("all")
+
+
+def test_report_helpers_close_only_their_own_figures(tmp_path: Path) -> None:
+    hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
+    caller_fig = plt.figure()
+    open_before = set(plt.get_fignums())
+
+    save_run_figures(
+        adapter=_adapter(),
+        history=_history(with_probe=True),
+        hamiltonian=hamiltonian,
+        mu_grid=np.linspace(-4, 4, 24),
+        out_dir=tmp_path / "run",
+        model_label="chiral PINN",
+        component_keys=("fsm", "var"),
+    )
+    rerender_wavefunctions(
+        adapter=_adapter(), hamiltonian=hamiltonian, out_dir=tmp_path / "seed_0"
+    )
+
+    assert set(plt.get_fignums()) == open_before
+    assert plt.fignum_exists(caller_fig.number)
+    plt.close(caller_fig)

@@ -121,49 +121,59 @@ def save_run_figures(
         "mu_reflection": out_dir / "mu_reflection.png",
     }
 
-    plot_loss_history(
-        history,
-        component_keys=component_keys,
-        weight_key=weight_key,
-        split_epoch=split_epoch,
-        floor_value=floor_value,
-        save_path=paths["loss_history"],
-        dpi=dpi,
-    )
+    figures = [
+        plot_loss_history(
+            history,
+            component_keys=component_keys,
+            weight_key=weight_key,
+            split_epoch=split_epoch,
+            floor_value=floor_value,
+            save_path=paths["loss_history"],
+            dpi=dpi,
+        )
+    ]
     if "probe_epoch" in history:
-        plot_probe_history(
-            history, split_epoch=split_epoch, save_path=paths["probe_history"], dpi=dpi
+        figures.append(
+            plot_probe_history(
+                history,
+                split_epoch=split_epoch,
+                save_path=paths["probe_history"],
+                dpi=dpi,
+            )
         )
     else:
         paths.pop("probe_history")
-    plot_energy_sweep(
-        spectrum,
-        hopping=hopping,
-        model_label=model_label,
-        two_sided=two_sided,
-        save_path=paths["energy_sweep"],
-        dpi=dpi,
-    )
-    plot_eigenvector_agreement(
-        spectrum,
-        hopping=hopping,
-        model_label=model_label,
-        two_sided=two_sided,
-        save_path=paths["eigenvector_agreement"],
-        dpi=dpi,
-    )
-    plot_wavefunction_grid(
-        wavefunctions, hopping=hopping, save_path=paths["wavefunctions"], dpi=dpi
-    )
-    plot_mu_reflection(
-        reflection,
-        hopping=hopping,
-        structural_fold=structural_fold,
-        save_path=paths["mu_reflection"],
-        dpi=dpi,
-    )
+    figures += [
+        plot_energy_sweep(
+            spectrum,
+            hopping=hopping,
+            model_label=model_label,
+            two_sided=two_sided,
+            save_path=paths["energy_sweep"],
+            dpi=dpi,
+        ),
+        plot_eigenvector_agreement(
+            spectrum,
+            hopping=hopping,
+            model_label=model_label,
+            two_sided=two_sided,
+            save_path=paths["eigenvector_agreement"],
+            dpi=dpi,
+        ),
+        plot_wavefunction_grid(
+            wavefunctions, hopping=hopping, save_path=paths["wavefunctions"], dpi=dpi
+        ),
+        plot_mu_reflection(
+            reflection,
+            hopping=hopping,
+            structural_fold=structural_fold,
+            save_path=paths["mu_reflection"],
+            dpi=dpi,
+        ),
+    ]
 
-    plt.close("all")
+    for fig in figures:
+        plt.close(fig)
     return paths
 
 
@@ -208,6 +218,8 @@ def rerender_wavefunctions(
         adapter.to(device), hamiltonian, probe_mus, device=device
     )
     path = out_dir / "wavefunctions.png"
-    plot_wavefunction_grid(sweep, hopping=hamiltonian.hopping, save_path=path, dpi=dpi)
-    plt.close("all")
+    fig = plot_wavefunction_grid(
+        sweep, hopping=hamiltonian.hopping, save_path=path, dpi=dpi
+    )
+    plt.close(fig)
     return path
