@@ -7,7 +7,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
-from .layers import init_siren_head_, siren_backbone
+from kitaev.models.layers import init_siren_head_, siren_backbone
 
 
 class SirenPINNDualHead(nn.Module):

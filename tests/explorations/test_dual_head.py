@@ -6,7 +6,7 @@ from unittest import TestCase
 import numpy as np
 import torch
 
-from kitaev.models import SirenPINNDualHead
+from kitaev.explorations import SirenPINNDualHead
 
 
 class TestSirenPINNDualHead(TestCase):

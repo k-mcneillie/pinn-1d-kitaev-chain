@@ -8,7 +8,8 @@ import pytest
 import torch
 
 from kitaev.analytical import bdg_operator_split
-from kitaev.models import SirenPINN, SirenPINNDualHead
+from kitaev.explorations import SirenPINNDualHead
+from kitaev.models import SirenPINN
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
 
 N_SITES = 2
