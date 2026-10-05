@@ -15,7 +15,12 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, edge_sites, edge_weight
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    edge_sites,
+    edge_weight,
+    exact_reference,
+)
 
 
 @dataclass
@@ -352,6 +357,9 @@ def sweep_wavefunctions(
     :func:`predicted_pair_density` for the model -- which is the density
     a balanced energy eigenstate carries and is comparable between models.
 
+    This is :func:`sweep_wavefunction_grid` with ``branch_align=False``: the
+    model's trivial-phase eigenvector is compared as it comes.
+
     Args:
         model: A trained model or adapter returning ``(E_pred, psi_pred)``.
         hamiltonian: The exact Hamiltonian to diagonalise at each probe
@@ -362,47 +370,8 @@ def sweep_wavefunctions(
     Returns:
         The populated sweep result.
     """
-    n_sites = hamiltonian.n_sites
-    split_index = n_sites
-    sites = np.arange(n_sites)
-    transition = 2.0 * hamiltonian.hopping
-
-    model.eval()
-    with torch.no_grad():
-        mu_tensor = torch.tensor(
-            [[mu] for mu in probe_mus],
-            dtype=_model_dtype(model),
-            device=device,
-        )
-        psi_pred = model(mu_tensor)[1].detach().cpu().numpy()
-
-    particle_exact = np.zeros((len(probe_mus), n_sites))
-    hole_exact = np.zeros((len(probe_mus), n_sites))
-    particle_pred = np.zeros((len(probe_mus), n_sites))
-    hole_pred = np.zeros((len(probe_mus), n_sites))
-    for i, mu in enumerate(probe_mus):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        if abs(mu) < transition:
-            rho_p, rho_h = near_zero_pair_density(eigenvalues, eigenvectors, n_sites)
-            particle_exact[i] = rho_p / 2.0
-            hole_exact[i] = rho_h / 2.0
-            pred_p, pred_h = predicted_pair_density(psi_pred[i], n_sites)
-            particle_pred[i] = pred_p / 2.0
-            hole_pred[i] = pred_h / 2.0
-        else:
-            psi = eigenvectors[:, split_index]
-            particle_exact[i] = psi[:n_sites] ** 2
-            hole_exact[i] = psi[n_sites:] ** 2
-            particle_pred[i] = psi_pred[i, :n_sites] ** 2
-            hole_pred[i] = psi_pred[i, n_sites:] ** 2
-
-    return WavefunctionSweep(
-        probe_mus=list(probe_mus),
-        sites=sites,
-        particle_exact=particle_exact,
-        hole_exact=hole_exact,
-        particle_pred=particle_pred,
-        hole_pred=hole_pred,
+    return sweep_wavefunction_grid(
+        model, hamiltonian, probe_mus, device=device, branch_align=False
     )
 
 
@@ -533,17 +502,9 @@ def sweep_spectrum(
         The populated :class:`SpectralSweep`.
     """
     mu_grid = np.asarray(mu_grid, dtype=float)
-    n_sites = hamiltonian.n_sites
-    split_index = n_sites
-
-    energy_exact = np.zeros_like(mu_grid)
-    edge_weight_exact = np.zeros_like(mu_grid)
-    near_zero = np.zeros((mu_grid.size, 2 * n_sites, 2))
-    for i, mu in enumerate(mu_grid):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        energy_exact[i] = eigenvalues[split_index]
-        edge_weight_exact[i] = edge_weight(eigenvectors[:, split_index], n_edge_sites)
-        near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
+    energy_exact, edge_weight_exact, near_zero = exact_reference(
+        hamiltonian, mu_grid, n_edge_sites
+    )
 
     model.eval()
     with torch.no_grad():

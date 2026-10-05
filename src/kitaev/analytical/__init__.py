@@ -14,8 +14,10 @@ from .majorana import (
     reconstruct_bdg_eigenvector,
     resolve_singular_branch,
 )
+from .reference import ExactReference, exact_reference
 
 __all__ = [
+    "ExactReference",
     "KitaevChainHamiltonian",
     "bdg_block_batched",
     "bdg_operator_split",
@@ -24,6 +26,7 @@ __all__ = [
     "chiral_block_matvec",
     "edge_sites",
     "edge_weight",
+    "exact_reference",
     "majorana_basis_change",
     "majorana_decay_rate",
     "reconstruct_bdg_eigenvector",

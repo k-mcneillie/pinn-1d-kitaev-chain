@@ -42,7 +42,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, edge_weight
+from kitaev.analytical import KitaevChainHamiltonian, edge_weight, exact_reference
 
 from .callbacks import TrainingCallback
 from .utils import TrainingHistory
@@ -123,15 +123,9 @@ class BdGEvaluationProbe(TrainingCallback):
         hamiltonian = KitaevChainHamiltonian(
             n_sites=n_sites, hopping=hopping, pairing=pairing
         )
-        grid_size = self.mu_grid.shape[0]
-        self._e_exact = np.zeros(grid_size)
-        self._edge_exact = np.zeros(grid_size)
-        self._near_zero = np.zeros((grid_size, 2 * n_sites, 2))
-        for i, mu in enumerate(self.mu_grid):
-            eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-            self._e_exact[i] = eigenvalues[n_sites]
-            self._edge_exact[i] = edge_weight(eigenvectors[:, n_sites], n_edge_sites)
-            self._near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
+        self._e_exact, self._edge_exact, self._near_zero = exact_reference(
+            hamiltonian, self.mu_grid, n_edge_sites
+        )
 
         self._calls = 0
 

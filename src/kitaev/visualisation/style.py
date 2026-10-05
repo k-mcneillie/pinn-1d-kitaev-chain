@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import matplotlib.style as mpl_style
+from matplotlib import colormaps
 from matplotlib.axes import Axes
 from matplotlib.ticker import MultipleLocator
 
@@ -35,9 +36,21 @@ GOLD = "#e9c46a"
 #: clear of CORAL so an overlaid model branch stands out against E_1.
 LEVEL_COLOURS = (INK, "#4a5a78", SLATE, "#b8c0d0", GOLD)
 
+#: Colour order for several models or sweeps drawn on one axis.
+SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
+
 #: The palette as a mapping, for callers that would rather look colours up
 #: by name than import the module-level constants.
 PALETTE = {"ink": INK, "coral": CORAL, "teal": TEAL, "slate": SLATE, "gold": GOLD}
+
+
+def seed_colours(n_seeds: int) -> list[Any]:
+    """Distinct per-seed colours from viridis, shared by figures and animations."""
+    ramp = colormaps["viridis"]
+    if n_seeds == 1:
+        return [ramp(0.25)]
+    return [ramp(0.08 + 0.84 * i / (n_seeds - 1)) for i in range(n_seeds)]
+
 
 _RC_PARAMS: dict[str, Any] = {
     "figure.dpi": 120,
