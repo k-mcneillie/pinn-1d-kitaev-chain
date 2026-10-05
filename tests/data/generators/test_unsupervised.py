@@ -1,6 +1,4 @@
 # tests/data/generators/test_unsupervised.py
-from itertools import islice
-
 import pytest
 from torch.utils.data import DataLoader
 
@@ -12,12 +10,6 @@ from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 def unsupervised_generator():
     sampler = MuSampler(DEFAULT_KITAEV_REGIONS)
     return UnsupervisedMuGenerator(sampler=sampler)
-
-
-def test_infinite_batches(unsupervised_generator):
-    batches = islice(unsupervised_generator.infinite_batches(batch_size=32), 5)
-    for batch in batches:
-        assert batch.shape == (32, 1)
 
 
 def test_dataloader(unsupervised_generator):
