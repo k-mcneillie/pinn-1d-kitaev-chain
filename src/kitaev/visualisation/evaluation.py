@@ -1,8 +1,9 @@
-"""Post-training evaluation sweeps: comparing a trained dual-head model against
+"""Post-training evaluation sweeps: comparing a trained ``(E, psi)`` model against
 exact diagonalisation of the same Hamiltonian.
 
-Kept separate from `plots.py` so the numerical comparison (this module) can be
-tested, reused, and reasoned about independently of how it is visualised.
+Kept separate from :mod:`kitaev.visualisation.figures` so the numerical
+comparison (this module) can be tested, reused, and reasoned about
+independently of how it is visualised.
 """
 
 from __future__ import annotations
@@ -15,30 +16,6 @@ import numpy.typing as npt
 import torch
 
 from kitaev.analytical import KitaevChainHamiltonian, edge_sites, edge_weight
-
-
-@dataclass
-class EnergyEdgeWeightSweep:
-    """Exact-vs-model energy and combined edge weight across a mu sweep.
-
-    Attributes:
-        mu_sweep: The mu values swept over, shape ``(n_points,)``.
-        energy_exact: Exact lowest non-negative eigenvalue at each mu.
-        energy_pred: Model-predicted energy at each mu.
-        edge_weight_exact: Exact combined (particle + hole) edge weight
-            at each mu.
-        edge_weight_pred: Model-predicted combined edge weight at each
-            mu.
-        n_edge_sites: Number of sites counted at each end of the chain
-            when computing edge weight.
-    """
-
-    mu_sweep: npt.NDArray[np.float64]
-    energy_exact: npt.NDArray[np.float64]
-    energy_pred: npt.NDArray[np.float64]
-    edge_weight_exact: npt.NDArray[np.float64]
-    edge_weight_pred: npt.NDArray[np.float64]
-    n_edge_sites: int
 
 
 @dataclass
@@ -311,65 +288,6 @@ def _model_dtype(model: torch.nn.Module) -> torch.dtype:
     return param.dtype if param is not None else torch.get_default_dtype()
 
 
-def sweep_energy_and_edge_weight(
-    model: torch.nn.Module,
-    hamiltonian: KitaevChainHamiltonian,
-    mu_sweep: npt.NDArray[np.float64],
-    *,
-    device: torch.device | str = "cpu",
-    n_edge_sites: int = 2,
-) -> EnergyEdgeWeightSweep:
-    """Sweeps a dual-head model and exact diagonalisation over the same mu values.
-
-    For each mu, exact diagonalisation gives the lowest non-negative
-    eigenvalue and its eigenvector, split into particle/hole sectors and
-    summed over ``edge_sites`` in each sector to give the combined edge
-    weight (see :class:`EnergyEdgeWeightSweep`). The model is evaluated
-    once, batched, over the full sweep.
-
-    Args:
-        model: A trained dual-head model (e.g. ``SirenPINNDualHead``)
-            that returns a ``(E_pred, psi_pred)`` tuple when called.
-            Switched to eval mode and run under ``torch.no_grad()``.
-        hamiltonian: The exact Hamiltonian to diagonalise at each mu.
-        mu_sweep: 1D array of mu values to evaluate at.
-        device: Device to run the model's forward pass on.
-        n_edge_sites: Number of sites counted at each end of the chain
-            for edge weight.
-
-    Returns:
-        The populated sweep result.
-    """
-    split_index = hamiltonian.n_sites
-
-    energy_exact = np.zeros_like(mu_sweep)
-    edge_weight_exact = np.zeros_like(mu_sweep)
-    for i, mu in enumerate(mu_sweep):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        energy_exact[i] = eigenvalues[split_index]
-        edge_weight_exact[i] = edge_weight(eigenvectors[:, split_index], n_edge_sites)
-
-    model.eval()
-    with torch.no_grad():
-        mu_tensor = torch.tensor(
-            mu_sweep[:, None], dtype=_model_dtype(model), device=device
-        )
-        energy_pred_t, psi_pred_t = model(mu_tensor)
-        energy_pred = energy_pred_t.cpu().numpy().flatten()
-        psi_pred = psi_pred_t.cpu().numpy()
-
-    edge_weight_pred = edge_weight(psi_pred, n_edge_sites)
-
-    return EnergyEdgeWeightSweep(
-        mu_sweep=mu_sweep,
-        energy_exact=energy_exact,
-        energy_pred=energy_pred,
-        edge_weight_exact=edge_weight_exact,
-        edge_weight_pred=edge_weight_pred,
-        n_edge_sites=n_edge_sites,
-    )
-
-
 def near_zero_pair_density(
     eigenvalues: npt.NDArray[np.float64],
     eigenvectors: npt.NDArray[np.float64],
@@ -435,8 +353,7 @@ def sweep_wavefunctions(
     a balanced energy eigenstate carries and is comparable between models.
 
     Args:
-        model: A trained dual-head model, as in
-            :func:`sweep_energy_and_edge_weight`.
+        model: A trained model or adapter returning ``(E_pred, psi_pred)``.
         hamiltonian: The exact Hamiltonian to diagonalise at each probe
             mu.
         probe_mus: The mu values to probe.

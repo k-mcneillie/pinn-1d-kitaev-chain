@@ -21,7 +21,6 @@ dependencies = [
     "torch>=2.0.0",
     "accelerate>=0.30.0",
     "matplotlib>=3.7.0",
-    "seaborn>=0.13.0",
     "sesh @ git+https://github.com/k-mcneillie/sesh.git@40c6d3ad6ed986ed922e4e0c3074cc753ad2ec17"
 ]
 
@@ -69,10 +68,6 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "accelerate.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "seaborn.*"
 ignore_missing_imports = true
 
 [tool.ruff]
