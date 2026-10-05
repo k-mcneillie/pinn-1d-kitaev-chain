@@ -3,11 +3,11 @@
 
 A callback is a small, optional object the trainer invokes once at the
 start and once at the end of every epoch. Both hook methods default to
-no-ops, so a subclass overrides only the one it needs. This is the
-extension point used by the streaming / curriculum / adaptive sampling
-strategies in :mod:`kitaev.data.streaming` -- each is a callback that
-updates what the next epoch samples -- and it keeps that logic out of the
-trainer's own epoch loop.
+no-ops, so a subclass overrides only the one it needs. Two families use
+it: the sampling strategies in :mod:`kitaev.training.sampling`, each of
+which updates what the next epoch samples, and the exact-diagonalisation
+probe in :mod:`kitaev.training.probes`. Both stay out of the trainer's own
+epoch loop.
 """
 
 from __future__ import annotations
