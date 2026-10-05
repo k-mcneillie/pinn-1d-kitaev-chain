@@ -9,7 +9,7 @@ description = "This repo contains the code and experiments for solving the 1D Ki
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [
-    { name = "Konner McNeillie", email = "john.doe@gmail.com" }
+    { name = "Konner McNeillie", email = "john.doe@example.com" }
 ]
 classifiers = [ # Added: Standard PyPI categorisation metadata
     "Programming Language :: Python :: 3.12",
@@ -22,7 +22,7 @@ dependencies = [
     "accelerate>=0.30.0",
     "matplotlib>=3.7.0",
     "seaborn>=0.13.0",
-    "sesh @ git+https://github.com/k-mcneillie/sesh.git@main"
+    "sesh @ git+https://github.com/k-mcneillie/sesh.git@40c6d3ad6ed986ed922e4e0c3074cc753ad2ec17"
 ]
 
 [project.urls] # Added: Helpful navigation links for users/maintainers

@@ -219,15 +219,14 @@ class SirenPINNChiral(nn.Module):
 
 
 class ChiralToBdGAdapter(nn.Module):
-    """Presents a :class:`SirenPINNChiral` as a dual-head ``(E, psi)`` model.
+    """Presents a :class:`SirenPINNChiral` as an ``(E, psi)`` model.
 
     :class:`SirenPINNChiral` returns a singular pair ``(u, v)`` of the
     ``N x N`` chiral block ``h(mu)``. The project's evaluation and plotting
     utilities (:mod:`kitaev.visualisation`) instead expect a model that
     returns ``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` BdG
-    eigenvector in the Nambu basis, as :class:`kitaev.models.SirenPINNDualHead`
-    does. This wrapper bridges the two so the existing sweeps work
-    unchanged:
+    eigenvector in the Nambu basis. This wrapper bridges the two so the
+    existing sweeps work unchanged:
 
     - ``E_pred`` is the Rayleigh-quotient singular value
       ``lambda_R = u^T h(mu) v``, canonicalised onto the ``+lambda`` branch

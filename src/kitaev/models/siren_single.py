@@ -317,9 +317,9 @@ class RayleighEnergyAdapter(nn.Module):
     :class:`SirenPINN` returns a single ``2N``-component Nambu-basis
     eigenvector; the project's evaluation and plotting utilities
     (:mod:`kitaev.visualisation`) and :class:`kitaev.training.BdGEvaluationProbe`
-    expect a model that returns ``(E_pred, psi_pred)``, as
-    :class:`SirenPINNDualHead` does. This wrapper bridges the two, the
-    Nambu-basis analogue of :class:`kitaev.models.ChiralToBdGAdapter`:
+    expect a model that returns ``(E_pred, psi_pred)``. This wrapper
+    bridges the two, the Nambu-basis analogue of
+    :class:`kitaev.models.ChiralToBdGAdapter`:
 
     - ``psi_pred`` is ``model(mu)`` unchanged -- already unit norm.
     - ``E_pred`` is the Rayleigh quotient

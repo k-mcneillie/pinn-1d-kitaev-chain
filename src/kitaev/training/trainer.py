@@ -39,7 +39,7 @@ class UnifiedTrainer:
 
     This is the single training entrypoint for the project regardless of
     whether ``loss_fn`` is purely label-free (``PinnedFSMLoss``, trained
-    from ``train_loader`` alone) or semi-supervised (``SemiSupervisedLoss``,
+    from ``train_loader`` alone) or semi-supervised (``SemiSupervisedFSMLoss``,
     trained from a small labelled ``train_loader`` plus a much larger
     ``unlabeled_loader`` passed to :meth:`fit`) — swapping between the two
     is a choice of ``loss_fn`` and dataloaders, not a different training
@@ -97,7 +97,7 @@ class UnifiedTrainer:
                 phase continues the first phase's epoch numbering rather
                 than restarting at ``1``. This matters for any
                 :class:`~kitaev.training.loss.BaseLoss` with an
-                epoch-keyed schedule (e.g. ``SemiSupervisedLoss``'s
+                epoch-keyed schedule (e.g. ``SemiSupervisedFSMLoss``'s
                 ``physics_weight`` anneal), which would otherwise reset
                 when the second phase begins.
         """
@@ -144,7 +144,7 @@ class UnifiedTrainer:
                 ``SupervisedKitaevDataset.dataloader``) — when present,
                 these are forwarded to ``loss_fn`` as the
                 ``energy_batch``/``psi_batch`` keyword arguments, for
-                losses that declare them (e.g. ``SemiSupervisedLoss``).
+                losses that declare them (e.g. ``SemiSupervisedFSMLoss``).
                 Prepared internally via ``accelerator.prepare``, so it
                 should not be pre-prepared by the caller.
             H_base: Mu-independent part of the batched Hamiltonian.
@@ -168,7 +168,7 @@ class UnifiedTrainer:
                 (and, separately, ``val_loader``'s) ``mu`` batch before
                 calling ``loss_fn`` — letting a single loss combine a
                 small labelled batch with a much larger label-free one,
-                as ``SemiSupervisedLoss`` does. Has no effect on a
+                as ``SemiSupervisedFSMLoss`` does. Has no effect on a
                 ``train_loader``/``val_loader`` batch that carries no
                 labels of its own beyond widening the physics-only
                 batch.
@@ -631,7 +631,7 @@ def run_two_phase(
     The two phases share one continuous epoch axis: the L-BFGS phase counts
     from ``adam_epochs + 1`` (via ``UnifiedTrainer(start_epoch=...)``), not
     from ``1``, so an epoch-keyed loss schedule such as
-    ``SemiSupervisedLoss``'s ``physics_weight`` anneal keeps the value it
+    ``SemiSupervisedFSMLoss``'s ``physics_weight`` anneal keeps the value it
     had reached at the AdamW hand-over instead of resetting.
 
     Args:

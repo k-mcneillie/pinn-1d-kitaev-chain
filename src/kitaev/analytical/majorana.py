@@ -305,3 +305,40 @@ def reconstruct_bdg_eigenvector(
     particle = (u + sign * v) / 2.0
     hole = (u - sign * v) / 2.0
     return np.concatenate([particle, hole])
+
+
+def majorana_decay_rate(
+    mu: float | np.ndarray,
+    hopping: float = 1.0,
+    pairing: float = 0.5,
+) -> np.ndarray:
+    """Inverse localisation length ``1 / xi`` of the Majorana end mode, per site.
+
+    A null vector ``v_n ~ z^n`` of :func:`chiral_block` requires
+    ``(t + delta) z^2 + mu z + (t - delta) = 0``. The end mode combines both
+    roots, so it decays at the rate of the slower one,
+    ``1 / xi = -ln max|z_pm|``. For ``|mu| < 2 sqrt(t^2 - delta^2)`` the
+    roots are a complex pair and the rate is the ``mu``-independent
+    ``(1/2) ln((t + delta) / (t - delta))``; it falls to zero at the
+    transition ``|mu| = 2t``. A finite chain's smallest singular value
+    scales as ``exp(-N / xi)``.
+
+    Args:
+        mu: Chemical potential, scalar or array.
+        hopping: Nearest-neighbour hopping amplitude, ``t``.
+        pairing: P-wave pairing amplitude, ``delta``, with
+            ``0 < delta <= t``.
+
+    Returns:
+        ``1 / xi`` with the shape of ``mu``: ``inf`` at the sweet spot
+        ``mu = 0, delta = t``, and ``nan`` in the trivial phase
+        ``|mu| > 2t``, where no normalisable Majorana mode exists.
+    """
+    mu_arr = np.asarray(mu, dtype=np.float64)
+    disc = np.sqrt(mu_arr**2 - 4.0 * (hopping**2 - pairing**2) + 0j)
+    z_max = np.maximum(np.abs(-mu_arr + disc), np.abs(-mu_arr - disc)) / (
+        2.0 * (hopping + pairing)
+    )
+    with np.errstate(divide="ignore"):
+        rate = np.maximum(-np.log(z_max), 0.0)
+    return np.where(np.abs(mu_arr) <= 2.0 * hopping, rate, np.nan)
