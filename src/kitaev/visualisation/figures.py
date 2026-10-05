@@ -32,7 +32,9 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.image import AxesImage
 
 from kitaev.training.utils import TrainingHistory
 
@@ -65,6 +67,35 @@ _LEVEL_COLOURS = LEVEL_COLOURS
 def _save(fig: Figure, save_path: str | Path | None, dpi: int) -> None:
     if save_path is not None:
         fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+
+
+def _density_heatmap(
+    ax: Axes,
+    data: np.ndarray,
+    mu: np.ndarray,
+    *,
+    hopping: float,
+    cmap: str,
+    vmax: float,
+) -> AxesImage:
+    """Image an ``(n_mu, n_sites)`` density over ``(mu, site)``, transitions marked."""
+    n_sites = data.shape[1]
+    extent = (float(mu.min()), float(mu.max()), -0.5, n_sites - 0.5)
+    image = ax.imshow(
+        data.T,
+        origin="lower",
+        aspect="auto",
+        extent=extent,
+        cmap=cmap,
+        vmin=0.0,
+        vmax=vmax,
+    )
+    ax.grid(False)
+    ax.set_yticks(np.arange(0, n_sites, max(1, n_sites // 5)))
+    for boundary in (-2 * hopping, 2 * hopping):
+        if extent[0] <= boundary <= extent[1]:
+            ax.axvline(boundary, color="white", ls=(0, (4, 3)), lw=1.0)
+    return image
 
 
 def _rolling_median(y: np.ndarray, window: int = 5) -> np.ndarray:
@@ -652,8 +683,6 @@ def plot_wavefunction_waterfall(
     """
     use_house_style()
     mu = np.asarray(sweep.probe_mus, dtype=float)
-    n_sites = int(sweep.sites[-1]) + 1
-    extent = (float(mu.min()), float(mu.max()), -0.5, n_sites - 0.5)
 
     rows = (
         (r"particle", sweep.particle_pred, sweep.particle_exact),
@@ -685,33 +714,16 @@ def plot_wavefunction_waterfall(
     for r, (sector, pred, exact) in enumerate(rows):
         difference = np.abs(pred - exact)
         panels = (
-            (f"{model_label}", pred, "viridis", 0.0, peak),
-            ("exact", exact, "viridis", 0.0, peak),
-            (
-                r"$|\,$model $-$ exact$\,|$",
-                difference,
-                "magma",
-                0.0,
-                diff_peak,
-            ),
+            (f"{model_label}", pred, "viridis", peak),
+            ("exact", exact, "viridis", peak),
+            (r"$|\,$model $-$ exact$\,|$", difference, "magma", diff_peak),
         )
-        for c, (title, data, cmap, vmin, vmax) in enumerate(panels):
+        for c, (title, data, cmap, vmax) in enumerate(panels):
             ax = axes[r, c]
-            image = ax.imshow(
-                data.T,
-                origin="lower",
-                aspect="auto",
-                extent=extent,
-                cmap=cmap,
-                vmin=vmin,
-                vmax=vmax,
+            image = _density_heatmap(
+                ax, data, mu, hopping=hopping, cmap=cmap, vmax=vmax
             )
             (density_images if c < 2 else diff_images).append(image)
-            ax.grid(False)
-            ax.set_yticks(np.arange(0, n_sites, max(1, n_sites // 5)))
-            for boundary in (-2 * hopping, 2 * hopping):
-                if extent[0] <= boundary <= extent[1]:
-                    ax.axvline(boundary, color="white", ls=(0, (4, 3)), lw=1.0)
             if r == 0:
                 ax.set_title(title)
             if r == 1:
@@ -776,8 +788,6 @@ def plot_pair_density_waterfall(
     """
     use_house_style()
     mu = np.asarray(sweep.probe_mus, dtype=float)
-    n_sites = int(sweep.sites[-1]) + 1
-    extent = (float(mu.min()), float(mu.max()), -0.5, n_sites - 0.5)
 
     rho_pred = sweep.particle_pred + sweep.hole_pred
     rho_exact = sweep.particle_exact + sweep.hole_exact
@@ -796,21 +806,8 @@ def plot_pair_density_waterfall(
     images: list[Any] = []
     for ax, (title, data, cmap, vmax) in zip(axes, panels, strict=True):
         images.append(
-            ax.imshow(
-                data.T,
-                origin="lower",
-                aspect="auto",
-                extent=extent,
-                cmap=cmap,
-                vmin=0.0,
-                vmax=vmax,
-            )
+            _density_heatmap(ax, data, mu, hopping=hopping, cmap=cmap, vmax=vmax)
         )
-        ax.grid(False)
-        ax.set_yticks(np.arange(0, n_sites, max(1, n_sites // 5)))
-        for boundary in (-2 * hopping, 2 * hopping):
-            if extent[0] <= boundary <= extent[1]:
-                ax.axvline(boundary, color="white", ls=(0, (4, 3)), lw=1.0)
         ax.set_title(title)
         ax.set_xlabel(r"$\mu / t$")
     axes[0].set_ylabel("site $n$")
@@ -881,8 +878,6 @@ def plot_seed_density_dispersion_maps(
     """
     use_house_style()
     mu = np.asarray(sweep.mu, dtype=float)
-    n_sites = len(sweep.sites)
-    extent = (float(mu.min()), float(mu.max()), -0.5, n_sites - 0.5)
 
     raw_std = sweep.raw_density_std()
     pair_std = sweep.pair_density_std()
@@ -898,21 +893,8 @@ def plot_seed_density_dispersion_maps(
     images: list[Any] = []
     for ax, (title, data) in zip(axes, panels, strict=True):
         images.append(
-            ax.imshow(
-                data.T,
-                origin="lower",
-                aspect="auto",
-                extent=extent,
-                cmap="magma",
-                vmin=0.0,
-                vmax=vmax,
-            )
+            _density_heatmap(ax, data, mu, hopping=hopping, cmap="magma", vmax=vmax)
         )
-        ax.grid(False)
-        ax.set_yticks(np.arange(0, n_sites, max(1, n_sites // 5)))
-        for boundary in (-2 * hopping, 2 * hopping):
-            if extent[0] <= boundary <= extent[1]:
-                ax.axvline(boundary, color="white", ls=(0, (4, 3)), lw=1.0)
         ax.set_title(title)
         ax.set_ylabel("site $n$")
     axes[1].set_xlabel(r"$\mu / t$")
