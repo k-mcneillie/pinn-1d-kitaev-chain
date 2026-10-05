@@ -12,6 +12,7 @@ from kitaev.analytical import (
     chiral_block_batched,
     chiral_block_matvec,
     majorana_basis_change,
+    majorana_decay_rate,
     reconstruct_bdg_eigenvector,
     resolve_singular_branch,
 )
@@ -292,6 +293,51 @@ class TestResolveSingularBranch(TestCase):
         self.assertIsNotNone(v.grad)
         self.assertFalse(torch.isnan(u.grad).any())
         self.assertFalse(torch.isnan(v.grad).any())
+
+
+class TestMajoranaDecayRate(TestCase):
+    """Tests for the analytic Majorana localisation rate 1 / xi(mu)."""
+
+    def test_complex_root_regime_is_mu_independent(self):
+        # Both roots share one modulus while |mu| < 2 sqrt(t^2 - delta^2).
+        expected = 0.5 * np.log((T + DELTA) / (T - DELTA))
+        mu = np.linspace(-1.7, 1.7, 9)
+        np.testing.assert_allclose(majorana_decay_rate(mu, T, DELTA), expected)
+
+    def test_sweet_spot_line(self):
+        # delta = t leaves the roots 0 and -mu / 2t.
+        mu = np.array([0.5, 1.0, 1.5])
+        np.testing.assert_allclose(majorana_decay_rate(mu, T, T), np.log(2 * T / mu))
+        self.assertTrue(np.isinf(majorana_decay_rate(0.0, T, T)))
+
+    def test_vanishes_at_transition_for_any_pairing(self):
+        for pairing in (0.2, 0.5, 1.0):
+            rate = float(majorana_decay_rate(2 * T, T, pairing))
+            self.assertAlmostEqual(rate, 0.0, places=12)
+
+    def test_nan_in_trivial_phase(self):
+        rate = majorana_decay_rate(np.array([-3.0, 2.5]), T, DELTA)
+        self.assertTrue(np.isnan(rate).all())
+
+    def test_even_in_mu(self):
+        mu = np.linspace(0.0, 2.0, 11)
+        np.testing.assert_allclose(majorana_decay_rate(-mu), majorana_decay_rate(mu))
+
+    def test_matches_finite_chain_singular_value_decay(self):
+        # Real-root regime with xi ~ 4 sites, so N >> xi and
+        # sigma_min(h) ~ exp(-N / xi) cleanly.
+        mu = 1.8
+        sizes = np.arange(16, 41, 4)
+        sigma_min = [
+            np.linalg.svd(
+                chiral_block(mu, n_sites=n, hopping=T, pairing=DELTA),
+                compute_uv=False,
+            ).min()
+            for n in sizes
+        ]
+        fitted = -np.polyfit(sizes, np.log(sigma_min), 1)[0]
+        expected = float(majorana_decay_rate(mu, T, DELTA))
+        self.assertAlmostEqual(fitted, expected, delta=1e-3)
 
 
 if __name__ == "__main__":
