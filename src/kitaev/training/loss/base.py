@@ -11,11 +11,9 @@ class BaseLoss(ABC):
     Subclasses receive the model, a batch of mu values, and the three
     constant Hamiltonian pieces (``H_base``, ``H_mu_diag``, ``Xi``), and
     must return a scalar loss tensor plus a dictionary of scalar metrics
-    for logging. This signature matches the existing loss classes
-    (``PinnedFSMLoss``, ``ShiftInvertLoss``, etc.) unchanged, so they can
-    be used with this trainer without modification.
+    for logging.
 
-    A subclass that trains semi-supervised (e.g. ``SemiSupervisedLoss``)
+    A subclass that trains semi-supervised (e.g. ``SemiSupervisedFSMLoss``)
     may additionally declare two optional, keyword-only parameters,
     ``energy_batch`` and ``psi_batch``, defaulting to ``None``.
     ``UnifiedTrainer`` forwards a batch's exact labels through these two

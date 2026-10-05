@@ -407,8 +407,8 @@ def near_zero_pair_density(
 
     This is the exact reference for the gauge-invariant pair density; the
     model counterpart is :func:`predicted_pair_density`. Both are reused
-    by :mod:`kitaev.xai.density_fan` and by the four-model comparison, so
-    there is a single implementation.
+    by the wavefunction and seed-density sweeps in this module and by the
+    four-model comparison script, so there is a single implementation.
     """
     near = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
     return (near[:n_sites, :] ** 2).sum(axis=1), (near[n_sites:, :] ** 2).sum(axis=1)
