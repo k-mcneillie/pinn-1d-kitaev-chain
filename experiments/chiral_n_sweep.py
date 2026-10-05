@@ -43,27 +43,27 @@ import math
 import statistics
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from _harness import (
+    DELTA,
+    MU_GRID,
+    RECIPES,
+    TRANSITION,
+    TWO_PHASE,
+    TWO_PHASE_BASE,
+    T,
+)
 from accelerate import Accelerator
 from sesh import Session
 
 from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
-from kitaev.data.sampling_region import SamplingRegion
-from kitaev.models import (
-    ChiralToBdGAdapter,
-    RayleighEnergyAdapter,
-    SirenPINNChiral,
-    SirenPINNNambuFolded,
-)
-from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
-from kitaev.training.config import TrainerConfig
-from kitaev.training.loss import ChiralFSMLoss, NambuFSMLoss
-from kitaev.training.sampling import SamplingConfig, build_sampling
+from kitaev.training import BdGEvaluationProbe, run_two_phase
 from kitaev.visualisation import (
     PALETTE,
     fsm_convergence_floor,
@@ -73,41 +73,13 @@ from kitaev.visualisation import (
     use_house_style,
 )
 
-T = 1.0
-DEFAULT_DELTA = 0.5
-TRANSITION = 2.0 * T
-MU_GRID = np.linspace(-4.0, 4.0, 240)
+#: The two models on the ladder: both train on the folded half-domain.
+MODELS = ("chiral", "structural_nambu")
 #: Shared AdamW-epoch ladder for ``--budget-sweep``, applied to both models.
 BUDGET_SWEEP_DEFAULT = (3000, 6000, 9000, 13500, 18000)
 #: Below this, a measured ``gauge_gap`` is round-off, not signal (see
 #: ``docs/markdown/derivations/under-determination-and-n-scaling.md`` §4).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
-
-# The half-domain mixture from four_model_comparison.py; N-independent (mu
-# ranges only), so it is reused verbatim for every rung of the ladder.
-HALF_REGIONS = (
-    SamplingRegion(low=0.01, high=4.0, weight=1.0),
-    SamplingRegion(low=1.7, high=2.6, weight=1.5),
-    SamplingRegion(low=2.0, high=4.0, weight=0.5),
-)
-HALF_BATCH = 1024
-STEPS_PER_EPOCH = 8
-
-# Per-model plot settings for save_run_figures, matching the recipes in
-# four_model_comparison.py (both models here train on the folded half
-# domain, so structural_fold is True for both).
-PLOT_PARAMS: dict[str, dict[str, Any]] = {
-    "chiral": {
-        "model_label": "chiral PINN",
-        "component_keys": ("fsm", "var", "lam_mean"),
-        "fsm_floor_factor": 2.0,  # loss_fsm = mean||hv||^2 + mean||h^T u||^2
-    },
-    "structural_nambu": {
-        "model_label": "structural Nambu",
-        "component_keys": ("fsm", "var"),
-        "fsm_floor_factor": 1.0,
-    },
-}
 
 
 @contextlib.contextmanager
@@ -116,7 +88,7 @@ def _default_dtype(dtype: torch.dtype) -> Iterator[None]:
 
     ``MuSampler.sample`` (streaming ``mu`` batches drawn lazily during
     ``run_two_phase``, and the frozen val/L-BFGS pools built once by
-    ``_loaders``) creates tensors with ``torch.rand`` and no explicit
+    ``unsupervised_loaders``) creates tensors with ``torch.rand`` and no explicit
     ``dtype``, so it always picks up ``torch.get_default_dtype()`` at call
     time. This is the one place that has to change for a model to actually
     train in double precision: the model's own parameters follow whatever
@@ -195,26 +167,6 @@ def evaluate(
     )
 
 
-def _loaders() -> tuple[Any, Any, Any]:
-    train, _ = build_sampling(
-        SamplingConfig(
-            mode="infinite", batch_size=HALF_BATCH, steps_per_epoch=STEPS_PER_EPOCH
-        ),
-        HALF_REGIONS,
-    )
-    val, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=HALF_BATCH, total_samples=HALF_BATCH),
-        HALF_REGIONS,
-    )
-    lbfgs, _ = build_sampling(
-        SamplingConfig(
-            mode="frozen", batch_size=2 * HALF_BATCH, total_samples=2 * HALF_BATCH
-        ),
-        HALF_REGIONS,
-    )
-    return train, val, lbfgs
-
-
 def train_one(
     kind: str,
     n_sites: int,
@@ -222,7 +174,7 @@ def train_one(
     budget: int,
     session: Session,
     *,
-    delta: float = DEFAULT_DELTA,
+    delta: float = DELTA,
     dtype: torch.dtype = torch.float32,
     artefact_tag: str | None = None,
 ) -> dict[str, Any]:
@@ -245,42 +197,17 @@ def train_one(
         for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
     )
 
+    recipe = RECIPES[kind]
+    two_phase = replace(TWO_PHASE, adam_epochs=budget)
+
+    def adapt(m: torch.nn.Module) -> Any:
+        return recipe.build_adapt(m, n_sites=n_sites, delta=delta)
+
     with _default_dtype(dtype):
-        if kind == "chiral":
-            model: torch.nn.Module = SirenPINNChiral(
-                n_sites=n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-            )
-            loss_fn: Any = ChiralFSMLoss(n_sites=n_sites, hopping=T, pairing=delta)
-
-            def adapt(m: torch.nn.Module) -> Any:
-                return ChiralToBdGAdapter(m, hopping=T, pairing=delta)
-        else:
-            model = SirenPINNNambuFolded(
-                n_sites=2 * n_sites,
-                hidden_features=64,
-                hidden_layers=2,
-                input_scale=4.0,
-            )
-            loss_fn = NambuFSMLoss()
-
-            def adapt(m: torch.nn.Module) -> Any:
-                return RayleighEnergyAdapter(
-                    m, n_sites=n_sites, hopping=T, pairing=delta
-                )
-
-        train_loader, val_loader, lbfgs_loader = _loaders()
-        two_phase = TwoPhaseConfig(
-            adam_epochs=budget,
-            adam_lr=8e-4,
-            adam_weight_decay=1e-6,
-            lbfgs_epochs=300,
-            lbfgs_max_iter=25,
-            lbfgs_history_size=20,
-            lbfgs_line_search_fn="strong_wolfe",
-        )
-        base_config = TrainerConfig(
-            epochs=1, print_freq=2000, patience=None, grad_clip_norm=1.0
-        )
+        model = recipe.build_model(n_sites)
+        loss_fn = recipe.build_loss(two_phase, n_sites=n_sites, delta=delta)
+        loaders = recipe.build_loaders(False, n_sites=n_sites, delta=delta)
+        base_config = replace(TWO_PHASE_BASE, print_freq=2000, restore_best=True)
         probe = BdGEvaluationProbe(
             n_sites=n_sites,
             hopping=T,
@@ -300,15 +227,15 @@ def train_one(
             accelerator=acc,
             model=model,
             loss_fn=loss_fn,
-            train_loader=train_loader,
+            train_loader=loaders.train,
             H_base=H_base,
             H_mu_diag=H_mu_diag,
             Xi=Xi,
             two_phase=two_phase,
             base_config=base_config,
-            callbacks=[probe],
-            val_loader=val_loader,
-            lbfgs_train_loader=lbfgs_loader,
+            callbacks=[*loaders.sampling_callbacks, probe],
+            val_loader=loaders.val,
+            lbfgs_train_loader=loaders.lbfgs_train,
             lbfgs_callbacks=[probe],
         )
     wall = time.perf_counter() - t0
@@ -323,7 +250,6 @@ def train_one(
     # energy_sweep, eigenvector_agreement, wavefunctions, mu_reflection),
     # keyed by N (and, for the budget sweep, by artefact_tag) so nothing
     # collides across the ladder.
-    plot = PLOT_PARAMS[kind]
     hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
     tag = (artefact_tag,) if artefact_tag else ()
     ckpt_dir = session.path("checkpoints", kind, f"N{n_sites}", *tag)
@@ -334,14 +260,14 @@ def train_one(
         hamiltonian=hamiltonian,
         mu_grid=MU_GRID,
         out_dir=session.path("figures", kind, f"N{n_sites}", *tag, f"seed_{seed}"),
-        model_label=f"{plot['model_label']} (N={n_sites})",
-        component_keys=plot["component_keys"],
-        weight_key=None,
+        model_label=f"{recipe.plot_label} (N={n_sites})",
+        component_keys=recipe.component_keys,
+        weight_key=recipe.weight_key,
         split_epoch=two_phase.adam_epochs,
         floor_value=fsm_convergence_floor(
-            hamiltonian, MU_GRID, factor=plot["fsm_floor_factor"]
+            hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor
         ),
-        structural_fold=True,
+        structural_fold=recipe.structural_fold,
         device=device,
     )
     row = {
@@ -390,7 +316,9 @@ def summarise(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _rebuild_adapter(kind: str, n_sites: int, checkpoint: Path, delta: float) -> Any:
+def _rebuild_adapter(
+    kind: str, n_sites: int, checkpoint: Path, delta: float = DELTA
+) -> Any:
     """Load one ``seed_*.pt`` for ``(kind, n_sites)`` into its (E, psi) adapter.
 
     The model is built and cast to the checkpoint's own dtype (read off its
@@ -401,19 +329,11 @@ def _rebuild_adapter(kind: str, n_sites: int, checkpoint: Path, delta: float) ->
     """
     state_dict = torch.load(checkpoint, map_location="cpu", weights_only=True)
     dtype = next(iter(state_dict.values())).dtype
-    if kind == "chiral":
-        model: torch.nn.Module = SirenPINNChiral(
-            n_sites=n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ).to(dtype)
-    else:
-        model = SirenPINNNambuFolded(
-            n_sites=2 * n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ).to(dtype)
+    recipe = RECIPES[kind]
+    model = recipe.build_model(n_sites).to(dtype)
     model.load_state_dict(state_dict)
     model.eval()
-    if kind == "chiral":
-        return ChiralToBdGAdapter(model, hopping=T, pairing=delta)
-    return RayleighEnergyAdapter(model, n_sites=n_sites, hopping=T, pairing=delta)
+    return recipe.build_adapt(model, n_sites=n_sites, delta=delta)
 
 
 def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
@@ -428,7 +348,7 @@ def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
     """
     two_sided = bool(MU_GRID.min() < 0)
     written: list[Path] = []
-    for kind in ("chiral", "structural_nambu"):
+    for kind in MODELS:
         for ckpt in sorted((session_dir / "checkpoints" / kind).glob("N*/seed_*.pt")):
             n_sites = int(ckpt.parent.name[1:])
             out_dir = session_dir / "figures" / kind / ckpt.parent.name / ckpt.stem
@@ -467,7 +387,7 @@ def run_budget_sweep(
     the physics, not undertraining of the biggest matrices.
     """
     rows: list[dict[str, Any]] = []
-    for kind in ("chiral", "structural_nambu"):
+    for kind in MODELS:
         for budget in budgets:
             for seed in seeds:
                 row = train_one(
@@ -741,7 +661,7 @@ def main() -> list[dict[str, Any]]:
     parser.add_argument(
         "--delta",
         type=float,
-        default=DEFAULT_DELTA,
+        default=DELTA,
         help="pairing amplitude Delta (t is fixed at 1.0).",
     )
     parser.add_argument(
@@ -809,7 +729,7 @@ def main() -> list[dict[str, Any]]:
                 "n_sites": n_sites,
                 "seeds": args.seeds,
                 "budget_sweep": list(budgets),
-                "lbfgs_epochs": 300,
+                "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
                 "float64": args.float64,
             }
         )
@@ -847,7 +767,7 @@ def main() -> list[dict[str, Any]]:
             "seeds": args.seeds,
             "chiral_epochs": args.chiral_epochs,
             "nambu_epochs": args.nambu_epochs,
-            "lbfgs_epochs": 300,
+            "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
             "float64": args.float64,
         }
     )
@@ -855,7 +775,7 @@ def main() -> list[dict[str, Any]]:
     budget = {"chiral": args.chiral_epochs, "structural_nambu": args.nambu_epochs}
     rows = []
     for n_sites in args.n_values:
-        for kind in ("chiral", "structural_nambu"):
+        for kind in MODELS:
             for seed in args.seeds:
                 rows.append(
                     train_one(
