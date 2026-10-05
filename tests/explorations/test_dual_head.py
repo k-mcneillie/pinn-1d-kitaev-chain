@@ -1,4 +1,4 @@
-# tests/models/test_siren_dual.py
+# tests/explorations/test_dual_head.py
 from __future__ import annotations
 
 import math

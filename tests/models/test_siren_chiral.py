@@ -113,7 +113,7 @@ class TestSirenPINNChiral(TestCase):
 
 
 class TestChiralToBdGAdapter(TestCase):
-    """The adapter exposes SirenPINNChiral as a dual-head (E, psi) model."""
+    """The adapter exposes SirenPINNChiral as an (E, psi) model."""
 
     def test_forward_shapes(self):
         model = SirenPINNChiral(n_sites=7)

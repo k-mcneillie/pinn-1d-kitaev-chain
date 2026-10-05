@@ -1,5 +1,4 @@
-# kitaev/pinn/model.py
-"""SIREN-based PINN architecture for the Kitaev-chain surrogate."""
+"""Dual-head SIREN (separate energy and eigenvector heads) and its loss."""
 
 from __future__ import annotations
 

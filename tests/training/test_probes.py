@@ -65,7 +65,7 @@ class _ExactChiralModel(torch.nn.Module):
 
 
 class _ExactEPsiModel(torch.nn.Module):
-    """A perfect dual-head-style model: returns ``(E, psi)`` directly."""
+    """A perfect ``(E, psi)`` model: returns the exact pair directly."""
 
     def __init__(
         self, n_sites: int, hopping: float, pairing: float, *, scale: float = 1.0

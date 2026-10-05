@@ -78,7 +78,7 @@ def load_seed_checkpoints(
 
 
 class _PsiOnly(torch.nn.Module):
-    """Wraps a dual-head model so ``forward`` returns only the eigenvector."""
+    """Wraps an ``(E, psi)`` model so ``forward`` returns only the eigenvector."""
 
     def __init__(self, model: torch.nn.Module) -> None:
         super().__init__()
@@ -92,7 +92,7 @@ class _PsiOnly(torch.nn.Module):
 def psi_only(
     model: torch.nn.Module, *, device: torch.device | str = "cpu"
 ) -> torch.nn.Module:
-    """Return a model giving just ``psi``, unwrapping a dual-head ``(E, psi)``.
+    """Return a model giving just ``psi``, unwrapping an ``(E, psi)`` model.
 
     Args:
         model: A model whose ``forward`` returns either ``psi`` or an

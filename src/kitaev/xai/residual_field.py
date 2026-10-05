@@ -76,7 +76,7 @@ def sweep_residual_field(
         models: One trained model per seed, all of the same architecture.
             For ``basis="chiral"`` each must return the ``(u, v)`` singular
             pair. For ``basis="nambu"`` each must return the ``2N``
-            eigenvector directly, so a dual-head model has to be wrapped
+            eigenvector directly, so an ``(E, psi)`` model has to be wrapped
             (see :func:`kitaev.xai.loading.psi_only`). A single model may
             be passed as a one-element sequence, in which case the band
             has zero width.

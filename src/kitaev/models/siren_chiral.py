@@ -228,7 +228,7 @@ class ChiralToBdGAdapter(nn.Module):
         hopping: float = 1.0,
         pairing: float = 0.5,
     ) -> None:
-        """Wrap a chiral model in the dual-head interface.
+        """Wrap a chiral model in the ``(E, psi)`` interface.
 
         Args:
             model: The :class:`SirenPINNChiral` to wrap.
