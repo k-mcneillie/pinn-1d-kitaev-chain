@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from kitaev.analytical import KitaevChainHamiltonian
-from kitaev.models import SirenPINNDualHead
+from kitaev.models import RayleighEnergyAdapter, SirenPINN
 from kitaev.visualisation.evaluation import (
     build_model_error_band,
     fsm_convergence_floor,
@@ -26,14 +26,15 @@ def hamiltonian() -> KitaevChainHamiltonian:
 
 
 @pytest.fixture
-def dual_head_model() -> SirenPINNDualHead:
-    return SirenPINNDualHead(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+def e_psi_model() -> RayleighEnergyAdapter:
+    model = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    return RayleighEnergyAdapter(model, n_sites=N_SITES, hopping=1.0, pairing=0.5)
 
 
 def test_sweep_spectrum_edge_weight_matches_manual_diagonalisation(
-    dual_head_model, hamiltonian
+    e_psi_model, hamiltonian
 ) -> None:
-    sweep = sweep_spectrum(dual_head_model, hamiltonian, np.array([0.7]))
+    sweep = sweep_spectrum(e_psi_model, hamiltonian, np.array([0.7]))
 
     psi = np.linalg.eigh(hamiltonian.build(0.7))[1][:, N_SITES]
     edge_sites = np.array([0, 1, N_SITES - 2, N_SITES - 1])  # default n_edge_sites=2
@@ -45,9 +46,9 @@ def test_sweep_spectrum_edge_weight_matches_manual_diagonalisation(
 
 
 def test_sweep_spectrum_edge_weight_pred_is_bounded_by_normalisation(
-    dual_head_model, hamiltonian
+    e_psi_model, hamiltonian
 ) -> None:
-    sweep = sweep_spectrum(dual_head_model, hamiltonian, np.linspace(-3, 3, 20))
+    sweep = sweep_spectrum(e_psi_model, hamiltonian, np.linspace(-3, 3, 20))
 
     # A unit-norm psi_pred puts at most all of its weight on the edge sites.
     assert np.all(sweep.edge_weight_pred >= 0.0)
@@ -55,11 +56,11 @@ def test_sweep_spectrum_edge_weight_pred_is_bounded_by_normalisation(
 
 
 def test_sweep_wavefunctions_shapes_and_probability_normalisation(
-    dual_head_model, hamiltonian
+    e_psi_model, hamiltonian
 ) -> None:
     probe_mus = [-2.5, 0.0, 1.5]
 
-    sweep = sweep_wavefunctions(dual_head_model, hamiltonian, probe_mus)
+    sweep = sweep_wavefunctions(e_psi_model, hamiltonian, probe_mus)
 
     assert sweep.probe_mus == probe_mus
     assert sweep.sites.shape == (N_SITES,)
@@ -72,7 +73,7 @@ def test_sweep_wavefunctions_shapes_and_probability_normalisation(
         assert array.shape == (3, N_SITES)
 
     # Exact eigenvectors are unit-normalised, as are model predictions
-    # (SirenPINNDualHead L2-normalises psi_pred), so particle + hole
+    # (SirenPINN L2-normalises psi_pred), so particle + hole
     # probability must sum to 1 across the full (2N-dim) vector for each row.
     total_exact = sweep.particle_exact.sum(axis=1) + sweep.hole_exact.sum(axis=1)
     total_pred = sweep.particle_pred.sum(axis=1) + sweep.hole_pred.sum(axis=1)
@@ -80,10 +81,10 @@ def test_sweep_wavefunctions_shapes_and_probability_normalisation(
     assert total_pred == pytest.approx(np.ones(3), abs=1e-5)
 
 
-def test_sweep_spectrum_shapes_error_and_fidelity(dual_head_model, hamiltonian) -> None:
+def test_sweep_spectrum_shapes_error_and_fidelity(e_psi_model, hamiltonian) -> None:
     mu_grid = np.linspace(-3, 3, 15)
 
-    sweep = sweep_spectrum(dual_head_model, hamiltonian, mu_grid)
+    sweep = sweep_spectrum(e_psi_model, hamiltonian, mu_grid)
 
     for array in (
         sweep.energy_exact,
@@ -107,11 +108,11 @@ def test_sweep_spectrum_shapes_error_and_fidelity(dual_head_model, hamiltonian) 
 
 
 def test_sweep_wavefunction_grid_manifold_density_is_topological_only(
-    dual_head_model, hamiltonian
+    e_psi_model, hamiltonian
 ) -> None:
     probe_mus = [-3.0, 0.5, 3.0]  # trivial, topological, trivial
 
-    sweep = sweep_wavefunction_grid(dual_head_model, hamiltonian, probe_mus)
+    sweep = sweep_wavefunction_grid(e_psi_model, hamiltonian, probe_mus)
 
     assert sweep.manifold_density.shape == (3, 2, N_SITES)
     assert np.isnan(sweep.manifold_density[0]).all()  # |mu| > 2t
@@ -123,8 +124,8 @@ def test_sweep_wavefunction_grid_manifold_density_is_topological_only(
     assert set(sweep.branch) <= {"keep", "Xi-flip"}
 
 
-def test_sweep_mu_reflection_shapes_and_non_negative_diff(dual_head_model) -> None:
-    sweep = sweep_mu_reflection(dual_head_model, mu_max=4.0, n_points=50)
+def test_sweep_mu_reflection_shapes_and_non_negative_diff(e_psi_model) -> None:
+    sweep = sweep_mu_reflection(e_psi_model, mu_max=4.0, n_points=50)
 
     assert sweep.mu_half.shape == (50,)
     assert sweep.energy_pos.shape == (50,)
@@ -154,13 +155,11 @@ def test_sweep_low_spectrum_levels_are_distinct_and_match_diagonalisation(
     assert low.levels[mid, 0] < low.levels[0, 0]
 
 
-def test_build_model_error_band_reduces_over_seeds(
-    dual_head_model, hamiltonian
-) -> None:
+def test_build_model_error_band_reduces_over_seeds(e_psi_model, hamiltonian) -> None:
     mu_grid = np.linspace(-3, 3, 12)
     sweeps = [
-        sweep_spectrum(dual_head_model, hamiltonian, mu_grid),
-        sweep_spectrum(dual_head_model, hamiltonian, mu_grid),
+        sweep_spectrum(e_psi_model, hamiltonian, mu_grid),
+        sweep_spectrum(e_psi_model, hamiltonian, mu_grid),
     ]
 
     band = build_model_error_band("dual", sweeps)

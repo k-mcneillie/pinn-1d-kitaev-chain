@@ -7,7 +7,7 @@ from pathlib import Path
 
 import torch
 
-from kitaev.models import SirenPINN, SirenPINNDualHead
+from kitaev.models import RayleighEnergyAdapter, SirenPINN
 from kitaev.xai.loading import (
     load_seed_checkpoints,
     psi_only,
@@ -92,7 +92,8 @@ def test_psi_only_passthrough_and_unwrap() -> None:
     plain = _build()
     assert psi_only(plain) is plain
 
-    dual = SirenPINNDualHead(n_sites=12, hidden_features=8, hidden_layers=1)
-    wrapped = psi_only(dual)
-    assert wrapped is not dual
+    nambu = SirenPINN(n_sites=12, hidden_features=8, hidden_layers=1)
+    adapted = RayleighEnergyAdapter(nambu, n_sites=6, hopping=1.0, pairing=0.5)
+    wrapped = psi_only(adapted)
+    assert wrapped is not adapted
     assert wrapped(torch.zeros(3, 1)).shape == (3, 12)
