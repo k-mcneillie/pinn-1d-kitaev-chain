@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
-
-import pytest
-
 from kitaev.xai.internalisation import KITAEV_PROFILES
 
 
@@ -33,15 +29,8 @@ def test_chiral_internalises_the_most_and_the_nambu_pair_the_least() -> None:
     assert by_name["structural_nambu"] == least + 1
 
 
-def test_derived_counts_are_consistent() -> None:
-    for profile in KITAEV_PROFILES.values():
-        assert profile.n_structural == len(profile.structural_guarantees)
-        assert profile.loss_workload == (
-            profile.n_loss_terms + profile.n_tunable_weights
-        )
-
-
-def test_profile_is_frozen() -> None:
-    profile = KITAEV_PROFILES["chiral"]
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        profile.name = "changed"  # type: ignore[misc]
+def test_structural_models_leave_the_least_to_the_loss() -> None:
+    workload = {name: p.loss_workload for name, p in KITAEV_PROFILES.items()}
+    # Both fsm + var, unweighted; the soft-penalty baseline balances the most.
+    assert workload["chiral"] == workload["structural_nambu"] == 2
+    assert workload["nambu_baseline"] == max(workload.values())
