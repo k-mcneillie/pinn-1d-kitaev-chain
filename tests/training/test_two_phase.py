@@ -9,10 +9,10 @@ from torch.utils.data import DataLoader, TensorDataset
 from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
 from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
-from kitaev.models import SirenPINNChiral, SirenPINNDualHead
+from kitaev.models import SirenPINN, SirenPINNChiral
 from kitaev.training.callbacks import TrainingCallback
 from kitaev.training.config import TrainerConfig, TwoPhaseConfig
-from kitaev.training.loss import ChiralFSMLoss, SemiSupervisedLoss
+from kitaev.training.loss import ChiralFSMLoss, SemiSupervisedFSMLoss
 from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.training.trainer import (
     _concat_histories,
@@ -247,17 +247,17 @@ def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
 ) -> None:
     """A dedicated label-free L-BFGS loader is honoured, and physics_weight
     has fully annealed by the time the L-BFGS phase runs."""
-    # SemiSupervisedLoss contracts H(mu) from these, so they must sit on the
+    # SemiSupervisedFSMLoss contracts H(mu) from these, so they must sit on the
     # same device as the (accelerate-placed) mu batches.
     H_base, H_mu_diag, Xi = (t.to(accelerator.device) for t in operators)
     loaders = _SemiSupervisedLoaders()
-    model = SirenPINNDualHead(n_sites=2 * N_SITES, hidden_features=4, hidden_layers=1)
+    model = SirenPINN(n_sites=2 * N_SITES, hidden_features=4, hidden_layers=1)
 
     _, history = run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=SemiSupervisedLoss(anneal_duration=4),
+        loss_fn=SemiSupervisedFSMLoss(anneal_duration=4),
         train_loader=loaders.adam_labelled,
         H_base=H_base,
         H_mu_diag=H_mu_diag,

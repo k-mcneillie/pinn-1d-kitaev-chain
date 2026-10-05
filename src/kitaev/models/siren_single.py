@@ -282,7 +282,7 @@ class RayleighEnergyAdapter(nn.Module):
         hopping: float = 1.0,
         pairing: float = 0.5,
     ) -> None:
-        """Wrap a bare-eigenvector model in the dual-head ``(E, psi)`` interface."""
+        """Wrap a bare-eigenvector model in the ``(E, psi)`` interface."""
         super().__init__()
         self.model = model
         self.n_sites = n_sites

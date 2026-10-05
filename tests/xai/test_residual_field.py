@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from kitaev.models import SirenPINN, SirenPINNChiral, SirenPINNDualHead
+from kitaev.models import RayleighEnergyAdapter, SirenPINN, SirenPINNChiral
 from kitaev.xai.loading import psi_only
 from kitaev.xai.residual_field import sweep_residual_field
 
@@ -59,19 +59,20 @@ def test_single_model_has_a_zero_width_band() -> None:
     assert field.residual_min == pytest.approx(field.residual_median)
 
 
-def test_nambu_basis_accepts_wrapped_dual_heads() -> None:
+def test_nambu_basis_accepts_wrapped_e_psi_models() -> None:
     models = []
     for seed in range(2):
         torch.manual_seed(seed)
-        dual = SirenPINNDualHead(
-            n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1
+        nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+        adapted = RayleighEnergyAdapter(
+            nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5
         )
-        models.append(psi_only(dual))
+        models.append(psi_only(adapted))
 
     field = sweep_residual_field(
         models,
         basis="nambu",
-        label="dual",
+        label="nambu",
         n_sites=N_SITES,
         hopping=1.0,
         pairing=0.5,

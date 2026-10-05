@@ -10,7 +10,12 @@ import pytest
 from matplotlib.animation import FuncAnimation
 
 from kitaev.analytical import KitaevChainHamiltonian
-from kitaev.models import ChiralToBdGAdapter, SirenPINNChiral, SirenPINNDualHead
+from kitaev.models import (
+    ChiralToBdGAdapter,
+    RayleighEnergyAdapter,
+    SirenPINN,
+    SirenPINNChiral,
+)
 from kitaev.visualisation.animation import (
     MovieModel,
     animate_seed_fan,
@@ -19,7 +24,6 @@ from kitaev.visualisation.animation import (
     build_wavefunction_movie,
     save_animation,
 )
-from kitaev.xai.loading import psi_only
 
 matplotlib.use("Agg")  # headless backend, must be set before pyplot is imported
 import matplotlib.pyplot as plt  # noqa: E402
@@ -46,10 +50,15 @@ def mu_frames() -> np.ndarray:
 
 @pytest.fixture
 def movie_models() -> list[MovieModel]:
-    dual = SirenPINNDualHead(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
     chiral = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     return [
-        MovieModel("dual", dual, psi_only(dual), "nambu"),
+        MovieModel(
+            "nambu",
+            RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5),
+            nambu,
+            "nambu",
+        ),
         MovieModel(
             "chiral",
             ChiralToBdGAdapter(chiral, hopping=1.0, pairing=0.5),
@@ -64,8 +73,8 @@ def test_build_wavefunction_movie_shapes(hamiltonian, mu_frames, movie_models) -
 
     assert movie.mu_frames.shape == (FRAMES,)
     assert movie.particle_exact.shape == movie.hole_exact.shape == (FRAMES, N_SITES)
-    assert set(movie.particle) == set(movie.hole) == {"dual", "chiral"}
-    for label in ("dual", "chiral"):
+    assert set(movie.particle) == set(movie.hole) == {"nambu", "chiral"}
+    for label in ("nambu", "chiral"):
         assert movie.particle[label].shape == (FRAMES, N_SITES)
         assert movie.hole[label].shape == (FRAMES, N_SITES)
         assert movie.residuals[label].shape == (FRAMES,)
@@ -77,8 +86,15 @@ def test_build_wavefunction_movie_shapes(hamiltonian, mu_frames, movie_models) -
 
 
 def test_build_wavefunction_movie_rejects_bad_basis(hamiltonian, mu_frames) -> None:
-    dual = SirenPINNDualHead(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-    bad = [MovieModel("x", dual, psi_only(dual), "majorana")]
+    nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    bad = [
+        MovieModel(
+            "x",
+            RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5),
+            nambu,
+            "majorana",
+        )
+    ]
     with pytest.raises(ValueError, match="basis must be one of"):
         build_wavefunction_movie(bad, hamiltonian, mu_frames)
 

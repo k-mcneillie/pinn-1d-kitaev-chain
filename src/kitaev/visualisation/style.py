@@ -1,7 +1,7 @@
 """Shared house style for the project's standard figures.
 
-The four experiment notebooks (semi-supervised dual head, Nambu FSM
-baseline, structural Nambu, chiral) each open with an identical block of
+The four model notebooks (semi-supervised, Nambu FSM baseline,
+structural Nambu, chiral) each open with an identical block of
 ``matplotlib`` ``rcParams`` and a small set of axis-decoration helpers
 (phase shading, transition markers, the AdamW -> L-BFGS split line). That
 block lives here now so a script or a notebook gets the same look from one

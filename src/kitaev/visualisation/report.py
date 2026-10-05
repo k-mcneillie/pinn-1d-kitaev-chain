@@ -61,8 +61,8 @@ def save_run_figures(
 
     Args:
         adapter: A model or adapter returning ``(E_pred, psi_pred)`` with
-            ``psi_pred`` a ``(batch, 2N)`` Nambu-basis vector -- i.e. a
-            dual-head model directly, or a chiral / bare-eigenvector model
+            ``psi_pred`` a ``(batch, 2N)`` Nambu-basis vector -- i.e. an
+            ``(E, psi)`` model directly, or a chiral / bare-eigenvector model
             wrapped in its adapter. Moved to ``device`` internally.
         history: The run's :class:`~kitaev.training.utils.TrainingHistory`
             (loss series plus the ``probe_*`` series if a

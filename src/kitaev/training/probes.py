@@ -23,8 +23,8 @@ interpretable errors into the run's :class:`TrainingHistory`:
   a sanity check when comparing architectures.
 
 The probe is model-agnostic: it expects a callable returning
-``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` Nambu-basis vector. A
-dual-head model satisfies this directly; a model that returns something
+``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` Nambu-basis vector. An
+``(E, psi)`` model satisfies this directly; a model that returns something
 else (e.g. the chiral ``(u, v)`` pair) is bridged with the ``adapt``
 argument. Every architecture in the project can therefore be scored on the
 same grid with the same metrics.
@@ -87,8 +87,8 @@ class BdGEvaluationProbe(TrainingCallback):
             whose ``forward`` returns ``(E_pred, psi_pred)`` with
             ``psi_pred`` a ``(batch, 2 * n_sites)`` Nambu-basis tensor and
             ``E_pred`` broadcastable to ``(batch,)``. Pass ``None`` (the
-            default) when the model already returns that pair, e.g. a
-            dual-head model. For the chiral model pass
+            default) when the model already returns that pair. For the
+            chiral model pass
             ``lambda m: ChiralToBdGAdapter(m, hopping=t, pairing=delta)``.
             The adapted object must be an ``nn.Module`` sharing the model's
             parameters.

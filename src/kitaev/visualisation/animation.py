@@ -54,7 +54,7 @@ class MovieModel:
             panel.
         residual_model: The raw model in its own basis (``psi`` for a
             Nambu model, ``(u, v)`` for a chiral one) -- drives the
-            pointwise residual. For a dual-head model wrap it so
+            pointwise residual. For an ``(E, psi)`` model wrap it so
             ``forward`` returns only ``psi`` (see
             :func:`kitaev.xai.loading.psi_only`).
         basis: ``"nambu"`` or ``"chiral"``, selects the residual function.

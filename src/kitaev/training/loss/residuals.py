@@ -84,8 +84,8 @@ def nambu_pointwise_residual(
         model: A model returning a ``(batch_size, 2 * n_sites)`` unit-norm
             Nambu eigenvector for a mu batch, e.g.
             :class:`kitaev.models.SirenPINN` or
-            :class:`kitaev.models.SirenPINNNambuFolded`. A dual-head model
-            must be wrapped so its ``forward`` returns only ``psi``.
+            :class:`kitaev.models.SirenPINNNambuFolded`. An ``(E, psi)``
+            model must be wrapped so its ``forward`` returns only ``psi``.
         mu_batch: Chemical-potential values, shape ``(batch_size, 1)``.
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
