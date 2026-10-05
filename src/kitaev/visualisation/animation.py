@@ -27,6 +27,7 @@ from matplotlib.figure import Figure
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.training.loss import chiral_pointwise_residual, nambu_pointwise_residual
 
+from .evaluation import model_dtype
 from .style import (
     CORAL,
     INK,
@@ -163,13 +164,15 @@ def build_wavefunction_movie(
         particle_exact[i] = psi[:n_sites] ** 2
         hole_exact[i] = psi[n_sites:] ** 2
 
-    mu_tensor = torch.tensor(mu_frames[:, None], dtype=torch.float32, device=device)
     particle: dict[str, npt.NDArray[np.float64]] = {}
     hole: dict[str, npt.NDArray[np.float64]] = {}
     residuals: dict[str, npt.NDArray[np.float64]] = {}
     for model in models:
         model.adapter.to(device).eval()
         model.residual_model.to(device).eval()
+        mu_tensor = torch.tensor(
+            mu_frames[:, None], dtype=model_dtype(model.adapter), device=device
+        )
         with torch.no_grad():
             psi_pred = model.adapter(mu_tensor)[1].detach().cpu().numpy()
             residual_fn = (

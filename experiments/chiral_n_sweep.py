@@ -67,11 +67,11 @@ from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.visualisation import (
     PALETTE,
     fsm_convergence_floor,
+    model_dtype,
     rerender_wavefunctions,
     save_run_figures,
     use_house_style,
 )
-from kitaev.visualisation.evaluation import _model_dtype
 
 T = 1.0
 DEFAULT_DELTA = 0.5
@@ -141,7 +141,7 @@ def evaluate(
     (gauge-invariant); ``raw_mae`` compares a single predicted vector's
     per-site density against one eigh eigenvector (gauge-dependent). Both
     are averaged over ``|mu| < 2t``. The ``mu`` grid is built in the
-    adapter's own dtype (see ``_model_dtype``), matching the probe
+    adapter's own dtype (see ``model_dtype``), matching the probe
     (``kitaev.training.probes.BdGEvaluationProbe``) and the visualisation
     sweeps (``kitaev.visualisation.evaluation``) so a ``--float64`` model is
     evaluated at full double precision rather than silently downcast.
@@ -150,7 +150,7 @@ def evaluate(
     ham = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
     with torch.no_grad():
         e_t, psi_t = adapter(
-            torch.tensor(MU_GRID[:, None], dtype=_model_dtype(adapter), device=device)
+            torch.tensor(MU_GRID[:, None], dtype=model_dtype(adapter), device=device)
         )
     e_pred = np.abs(e_t.detach().cpu().numpy().reshape(-1))
     psi = psi_t.detach().cpu().numpy()

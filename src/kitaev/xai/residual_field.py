@@ -29,6 +29,7 @@ import numpy.typing as npt
 import torch
 
 from kitaev.training.loss import chiral_pointwise_residual, nambu_pointwise_residual
+from kitaev.visualisation.evaluation import model_dtype
 
 _VALID_BASES = ("nambu", "chiral")
 
@@ -101,7 +102,6 @@ def sweep_residual_field(
         raise ValueError("need at least one model")
 
     mu_grid = np.asarray(mu_grid, dtype=float)
-    mu_tensor = torch.tensor(mu_grid[:, None], dtype=torch.float32, device=device)
     residual_fn = (
         chiral_pointwise_residual if basis == "chiral" else nambu_pointwise_residual
     )
@@ -110,6 +110,9 @@ def sweep_residual_field(
     for model in models:
         if hasattr(model, "eval"):
             model.eval()
+        mu_tensor = torch.tensor(
+            mu_grid[:, None], dtype=model_dtype(model), device=device
+        )
         with torch.no_grad():
             residual = residual_fn(
                 model, mu_tensor, n_sites, hopping=hopping, pairing=pairing
