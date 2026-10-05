@@ -257,7 +257,7 @@ def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=SemiSupervisedLoss(total_epochs=6, anneal_duration=4),
+        loss_fn=SemiSupervisedLoss(anneal_duration=4),
         train_loader=loaders.adam_labelled,
         H_base=H_base,
         H_mu_diag=H_mu_diag,

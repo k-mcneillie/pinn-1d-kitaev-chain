@@ -38,7 +38,7 @@ def test_pin_weight_before_anneal_duration(
     kitaev_operators_cpu, tiny_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = PinnedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = PinnedFSMLoss(anneal_duration=10)
 
     _, metrics = loss_fn(tiny_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
 
@@ -49,7 +49,7 @@ def test_pin_weight_midway_through_anneal(
     kitaev_operators_cpu, tiny_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = PinnedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = PinnedFSMLoss(anneal_duration=10)
 
     _, metrics = loss_fn(tiny_model, mu_batch, H_base, H_mu_diag, Xi, epoch=5)
 
@@ -61,7 +61,7 @@ def test_pin_weight_at_and_after_anneal_duration(
     kitaev_operators_cpu, tiny_model, mu_batch, epoch: int
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = PinnedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = PinnedFSMLoss(anneal_duration=10)
 
     _, metrics = loss_fn(tiny_model, mu_batch, H_base, H_mu_diag, Xi, epoch=epoch)
 
@@ -72,7 +72,7 @@ def test_returns_finite_total_loss_and_all_metric_keys(
     kitaev_operators_cpu, tiny_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = PinnedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = PinnedFSMLoss(anneal_duration=10)
 
     total_loss, metrics = loss_fn(tiny_model, mu_batch, H_base, H_mu_diag, Xi, epoch=3)
 
@@ -87,7 +87,7 @@ def test_gradients_flow_to_model_parameters(
     kitaev_operators_cpu, tiny_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = PinnedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = PinnedFSMLoss(anneal_duration=10)
 
     total_loss, _ = loss_fn(tiny_model, mu_batch, H_base, H_mu_diag, Xi, epoch=3)
     total_loss.backward()
@@ -121,7 +121,7 @@ def test_physics_weight_before_anneal_duration(
     kitaev_operators_cpu, dual_head_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(anneal_duration=10)
 
     _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
 
@@ -132,7 +132,7 @@ def test_physics_weight_midway_through_anneal(
     kitaev_operators_cpu, dual_head_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(anneal_duration=10)
 
     _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=5)
 
@@ -144,7 +144,7 @@ def test_physics_weight_at_and_after_anneal_duration(
     kitaev_operators_cpu, dual_head_model, mu_batch, epoch: int
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(anneal_duration=10)
 
     _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=epoch)
 
@@ -155,7 +155,7 @@ def test_physics_weight_scales_res_and_ph_in_total_loss(
     kitaev_operators_cpu, dual_head_model, mu_batch
 ) -> None:
     H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(anneal_duration=10)
 
     total_loss, metrics = loss_fn(
         dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0

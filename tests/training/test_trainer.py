@@ -48,7 +48,7 @@ def trainer_factory(accelerator, tiny_model_factory, make_session):
         scheduler = scheduler_fn(optimiser) if scheduler_fn is not None else None
 
         if loss_fn is None:
-            loss_fn = PinnedFSMLoss(total_epochs=3, anneal_duration=2)
+            loss_fn = PinnedFSMLoss(anneal_duration=2)
 
         if config is _UNSET:
             config = TrainerConfig(
@@ -322,7 +322,7 @@ def test_fit_early_stopping_triggers_and_breaks(
     # streak that trips patience=2 at exactly epoch 3.
     trainer, session = trainer_factory(
         optimiser_fn=lambda params: torch.optim.SGD(params, lr=0.0),
-        loss_fn=PinnedFSMLoss(total_epochs=3, anneal_duration=1),
+        loss_fn=PinnedFSMLoss(anneal_duration=1),
         config=TrainerConfig(epochs=5, print_freq=1000, patience=2, grad_clip_norm=1.0),
     )
     H_base, H_mu_diag, Xi = kitaev_operators

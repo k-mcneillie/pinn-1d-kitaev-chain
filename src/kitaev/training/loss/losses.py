@@ -41,26 +41,20 @@ class PinnedFSMLoss(BaseLoss):
     residual term are also included.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training
-            run is expected to last.
         anneal_duration: Number of epochs over which ``pin_weight``
             decays from ``1.0`` to ``0.01``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated
-                training run is expected to last.
             anneal_duration: Number of epochs over which ``pin_weight``
                 decays from ``1.0`` to ``0.01``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
@@ -262,26 +256,20 @@ class SemiSupervisedLoss(BaseLoss):
     unsupervised-only batch.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training
-            run is expected to last.
         anneal_duration: Number of epochs over which ``physics_weight``
             rises from ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated
-                training run is expected to last.
             anneal_duration: Number of epochs over which
                 ``physics_weight`` rises from ``0.01`` to ``1.0``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
@@ -431,26 +419,20 @@ class SemiSupervisedFSMLoss(BaseLoss):
     unused: this loss has no ``Xi`` term.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training run
-            is expected to last.
         anneal_duration: Number of epochs over which ``w_phys`` rises from
             ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated training
-                run is expected to last.
             anneal_duration: Number of epochs over which ``w_phys`` rises
                 from ``0.01`` to ``1.0``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
