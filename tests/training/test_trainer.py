@@ -11,9 +11,9 @@ from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
 from kitaev.data.generators.unsupervised import UnsupervisedMuGenerator
 from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
-from kitaev.models import SirenPINNDualHead
+from kitaev.models import SirenPINN
 from kitaev.training.config import TrainerConfig
-from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
+from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedFSMLoss
 from kitaev.training.trainer import UnifiedTrainer
 
 _UNSET = object()
@@ -110,17 +110,16 @@ def unlabeled_loader_factory():
 
 @pytest.fixture
 def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
-    """Factory building a real `UnifiedTrainer` wired for `SemiSupervisedLoss`.
+    """Factory building a real `UnifiedTrainer` wired for `SemiSupervisedFSMLoss`.
 
-    Separate from `trainer_factory` because `SemiSupervisedLoss` needs a
-    dual-head model (predicting both energy and psi), unlike the
-    single-head `SirenPINN` used everywhere else in this file.
+    Separate from `trainer_factory` because this loss takes labelled
+    batches, which exercises the trainer's label forwarding.
     """
 
     def _make(config=_UNSET) -> tuple[UnifiedTrainer, object]:
-        model = SirenPINNDualHead(
-            n_sites=2 * n_sites, hidden_features=4, hidden_layers=1
-        ).to(accelerator.device)
+        model = SirenPINN(n_sites=2 * n_sites, hidden_features=4, hidden_layers=1).to(
+            accelerator.device
+        )
         optimiser = torch.optim.AdamW(model.parameters(), lr=1e-2)
 
         if config is _UNSET:
@@ -134,7 +133,7 @@ def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
             session=session,
             accelerator=accelerator,
             model=model,
-            loss_fn=SemiSupervisedLoss(),
+            loss_fn=SemiSupervisedFSMLoss(),
             optimiser=optimiser,
             scheduler=None,
             config=config,
@@ -363,8 +362,8 @@ def test_fit_with_unlabeled_loader_trains_semi_supervised_loss(
         "train_loss",
         "train_e",
         "train_psi",
-        "train_res",
-        "train_ph",
+        "train_fsm",
+        "train_var",
     }
     # The labelled batch is non-degenerate, so the data terms should
     # actually engage rather than silently stay at zero.
@@ -401,8 +400,8 @@ def test_fit_without_unlabeled_loader_keeps_pinned_fsm_loss_unaffected(
     trainer_factory, tiny_loader_factory, kitaev_operators
 ) -> None:
     # Regression guard: PinnedFSMLoss does not declare energy_batch/psi_batch,
-    # so leaving unlabeled_loader at its default of None must keep working
-    # exactly as it did before SemiSupervisedLoss/unlabeled_loader existed.
+    # so a label-free run with unlabeled_loader left at None must never be
+    # handed label keywords.
     trainer, _ = trainer_factory()
     H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
