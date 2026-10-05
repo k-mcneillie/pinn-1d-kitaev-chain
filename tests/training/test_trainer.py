@@ -14,11 +14,7 @@ from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 from kitaev.models import SirenPINNDualHead
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
-from kitaev.training.trainer import (
-    UnifiedTrainer,
-    _build_kitaev_operators,
-    _ExampleSirenStandIn,
-)
+from kitaev.training.trainer import UnifiedTrainer, _build_kitaev_operators
 
 _UNSET = object()
 
@@ -118,7 +114,7 @@ def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
 
     Separate from `trainer_factory` because `SemiSupervisedLoss` needs a
     dual-head model (predicting both energy and psi), unlike the
-    single-head `_ExampleSirenStandIn` used everywhere else in this file.
+    single-head `SirenPINN` used everywhere else in this file.
     """
 
     def _make(config=_UNSET) -> tuple[UnifiedTrainer, object]:
@@ -765,28 +761,3 @@ def test_build_kitaev_operators_single_site_edge_case() -> None:
     assert torch.all(H_base == 0.0)
     assert H_mu_diag.shape == (2, 2)
     assert Xi.shape == (2, 2)
-
-
-# ---------------------------------------------------------------------------
-# _ExampleSirenStandIn
-# ---------------------------------------------------------------------------
-
-
-def test_example_siren_stand_in_forward_output_shape() -> None:
-    model = _ExampleSirenStandIn(n_sites=3, hidden_features=8)
-    output = model(torch.rand(5, 1))
-    assert output.shape == (5, 6)
-
-
-def test_example_siren_stand_in_output_is_unit_l2_normalised() -> None:
-    model = _ExampleSirenStandIn(n_sites=3, hidden_features=8)
-    output = model(torch.rand(5, 1))
-    norms = torch.norm(output, dim=-1)
-    assert torch.allclose(norms, torch.ones(5), atol=1e-5)
-
-
-def test_example_siren_stand_in_default_hidden_features_is_64() -> None:
-    model = _ExampleSirenStandIn(n_sites=2)
-    assert model.net[0].out_features == 64
-    output = model(torch.rand(3, 1))
-    assert output.shape == (3, 4)

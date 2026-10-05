@@ -804,28 +804,3 @@ def _build_kitaev_operators(
     Xi[n_sites:, :n_sites] = torch.eye(n_sites)
 
     return H_base, H_mu_diag, Xi
-
-
-class _ExampleSirenStandIn(nn.Module):
-    """Minimal placeholder model, standing in for the project's real SirenPINN.
-
-    Replace with the actual SIREN-based model (built from ``SineLayer``)
-    when wiring this trainer into the real pipeline — this stand-in
-    exists purely so the example below is runnable end to end without
-    depending on that module.
-    """
-
-    def __init__(self, n_sites: int, hidden_features: int = 64) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(1, hidden_features),
-            nn.Tanh(),
-            nn.Linear(hidden_features, hidden_features),
-            nn.Tanh(),
-            nn.Linear(hidden_features, 2 * n_sites),
-        )
-
-    def forward(self, mu: torch.Tensor) -> torch.Tensor:
-        psi = self.net(mu)
-        normalised: torch.Tensor = psi / torch.norm(psi, dim=-1, keepdim=True)
-        return normalised

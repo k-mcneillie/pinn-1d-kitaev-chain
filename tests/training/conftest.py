@@ -10,7 +10,8 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader, TensorDataset
 
-from kitaev.training.trainer import _build_kitaev_operators, _ExampleSirenStandIn
+from kitaev.models import SirenPINN
+from kitaev.training.trainer import _build_kitaev_operators
 
 
 @pytest.fixture
@@ -33,7 +34,7 @@ def kitaev_operators(
 
     Args:
         accelerator: The test's Accelerator, whose device the operators
-            are moved to (mirroring what `main()` does in production).
+            are moved to (as the experiment scripts do).
         n_sites: Lattice size to build the operators for.
 
     Returns:
@@ -49,10 +50,16 @@ def kitaev_operators(
 
 @pytest.fixture
 def tiny_model_factory(accelerator: Accelerator):
-    """Factory for small, real `_ExampleSirenStandIn` models on-device."""
+    """Factory for small, real `SirenPINN` models on-device.
 
-    def _make(n_sites: int = 2, hidden_features: int = 4) -> _ExampleSirenStandIn:
-        return _ExampleSirenStandIn(n_sites, hidden_features).to(accelerator.device)
+    `n_sites` is the physical site count N; the model outputs a 2N vector.
+    """
+
+    def _make(n_sites: int = 2, hidden_features: int = 4) -> SirenPINN:
+        model = SirenPINN(
+            n_sites=2 * n_sites, hidden_features=hidden_features, hidden_layers=1
+        )
+        return model.to(accelerator.device)
 
     return _make
 
@@ -63,7 +70,7 @@ def tiny_loader_factory():
 
     Loaders are deliberately left on the CPU, unplaced: `fit()` calls
     `accelerator.prepare(loader)` itself, which is how batch placement
-    happens in production too (see `main()`).
+    happens in the experiment scripts too.
     """
 
     def _make(
@@ -85,8 +92,8 @@ def make_session(tmp_path: Path):
 
     `output_root=tmp_path` keeps every write inside pytest's per-test
     temporary directory instead of the real repository, and
-    `enable_mlflow=False` avoids the mlflow filesystem-backend
-    exception seen when running the real `main()` in this environment.
+    `enable_mlflow=False` avoids an mlflow filesystem-backend exception
+    in this environment.
     Both are ordinary constructor parameters, not a mock.
     """
 

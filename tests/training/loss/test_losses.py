@@ -7,9 +7,9 @@ import math
 import pytest
 import torch
 
-from kitaev.models import SirenPINNDualHead
+from kitaev.models import SirenPINN, SirenPINNDualHead
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
-from kitaev.training.trainer import _build_kitaev_operators, _ExampleSirenStandIn
+from kitaev.training.trainer import _build_kitaev_operators
 
 N_SITES = 2
 HIDDEN_FEATURES = 4
@@ -23,8 +23,10 @@ def kitaev_operators_cpu() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
 
 
 @pytest.fixture
-def tiny_model() -> _ExampleSirenStandIn:
-    return _ExampleSirenStandIn(N_SITES, HIDDEN_FEATURES)
+def tiny_model() -> SirenPINN:
+    return SirenPINN(
+        n_sites=2 * N_SITES, hidden_features=HIDDEN_FEATURES, hidden_layers=1
+    )
 
 
 @pytest.fixture
