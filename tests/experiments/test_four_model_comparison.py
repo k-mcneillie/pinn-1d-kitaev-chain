@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import _harness
 import four_model_comparison as fmc
 import numpy as np
 import pytest
@@ -78,7 +79,7 @@ def test_recipe_loss_gives_a_finite_scalar_on_its_model(name: str) -> None:
     recipe = fmc.RECIPES[name]
     torch.manual_seed(0)
     model = recipe.build_model()
-    loss_fn = recipe.build_loss(fmc.SMOKE_TWO_PHASE)
+    loss_fn = recipe.build_loss(_harness.SMOKE_TWO_PHASE)
     H_base, H_mu_diag, Xi = bdg_operator_split(fmc.N, hopping=fmc.T, pairing=fmc.DELTA)
 
     total, metrics = loss_fn(model, torch.rand(8, 1) * 4.0, H_base, H_mu_diag, Xi, 0)
