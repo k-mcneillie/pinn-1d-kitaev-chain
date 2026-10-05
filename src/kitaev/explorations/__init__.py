@@ -5,9 +5,11 @@ negative results the study reports stay reproducible.
 
 - :mod:`~kitaev.explorations.dual_head`: a SIREN with separate energy and
   eigenvector heads. Superseded by taking the energy as the Rayleigh quotient
-  of the predicted state (:class:`kitaev.models.SirenPINN`).
+  of the predicted state (:class:`kitaev.models.SirenPINN`). Its loss,
+  :class:`~kitaev.explorations.dual_head.SemiSupervisedLoss`, is superseded
+  by :class:`kitaev.training.loss.SemiSupervisedFSMLoss`.
 """
 
-from .dual_head import SirenPINNDualHead
+from .dual_head import SemiSupervisedLoss, SirenPINNDualHead
 
-__all__ = ["SirenPINNDualHead"]
+__all__ = ["SemiSupervisedLoss", "SirenPINNDualHead"]
