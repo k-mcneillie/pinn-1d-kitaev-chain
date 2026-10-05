@@ -104,7 +104,7 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data import SupervisedKitaevDataset, UnsupervisedMuGenerator
 from kitaev.data.mu_sampler import MuSampler
 from kitaev.data.sampling_region import SamplingRegion
@@ -124,7 +124,6 @@ from kitaev.training.loss import (
     SemiSupervisedFSMLoss,
 )
 from kitaev.training.sampling import SamplingConfig, build_sampling
-from kitaev.training.trainer import _build_kitaev_operators
 from kitaev.visualisation import (
     build_model_error_band,
     fsm_convergence_floor,
@@ -1284,7 +1283,7 @@ def run_one(
     device = accelerator.device
 
     H_base, H_mu_diag, Xi = (
-        x.to(device) for x in _build_kitaev_operators(N, hopping=T, pairing=DELTA)
+        x.to(device) for x in bdg_operator_split(N, hopping=T, pairing=DELTA)
     )
 
     two_phase = two_phase or _two_phase(smoke)

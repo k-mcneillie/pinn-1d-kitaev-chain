@@ -52,7 +52,7 @@ import torch
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data.sampling_region import SamplingRegion
 from kitaev.models import (
     ChiralToBdGAdapter,
@@ -64,7 +64,6 @@ from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss import ChiralFSMLoss, NambuFSMLoss
 from kitaev.training.sampling import SamplingConfig, build_sampling
-from kitaev.training.trainer import _build_kitaev_operators
 from kitaev.visualisation import (
     PALETTE,
     fsm_convergence_floor,
@@ -243,7 +242,7 @@ def train_one(
     device = acc.device
     H_base, H_mu_diag, Xi = (
         x.to(device=device, dtype=dtype)
-        for x in _build_kitaev_operators(n_sites, hopping=T, pairing=delta)
+        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta)
     )
 
     with _default_dtype(dtype):

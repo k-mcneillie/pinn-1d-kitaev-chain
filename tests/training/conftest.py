@@ -10,8 +10,8 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader, TensorDataset
 
+from kitaev.analytical import bdg_operator_split
 from kitaev.models import SirenPINN
-from kitaev.training.trainer import _build_kitaev_operators
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def kitaev_operators(
     Returns:
         Tuple of ``(H_base, H_mu_diag, Xi)`` on ``accelerator.device``.
     """
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(n_sites, hopping=1.0, pairing=0.5)
+    H_base, H_mu_diag, Xi = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
     return (
         H_base.to(accelerator.device),
         H_mu_diag.to(accelerator.device),

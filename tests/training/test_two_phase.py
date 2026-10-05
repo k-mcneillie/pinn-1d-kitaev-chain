@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
 from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 from kitaev.models import SirenPINNChiral, SirenPINNDualHead
@@ -15,7 +15,6 @@ from kitaev.training.config import TrainerConfig, TwoPhaseConfig
 from kitaev.training.loss import ChiralFSMLoss, SemiSupervisedLoss
 from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.training.trainer import (
-    _build_kitaev_operators,
     _concat_histories,
     run_two_phase,
 )
@@ -59,7 +58,7 @@ class _SemiSupervisedLoaders:
 
 @pytest.fixture
 def operators():
-    return _build_kitaev_operators(N_SITES, 1.0, 0.5)
+    return bdg_operator_split(N_SITES, 1.0, 0.5)
 
 
 @pytest.fixture

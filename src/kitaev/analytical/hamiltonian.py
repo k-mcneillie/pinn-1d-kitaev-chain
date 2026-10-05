@@ -254,9 +254,9 @@ def bdg_block_batched(
     to machine precision.
 
     Used to attach a Rayleigh-quotient energy to a bare-eigenvector model
-    via :class:`kitaev.models.RayleighEnergyAdapter`; it does not replace
-    the ``(H_base, H_mu_diag, Xi)`` triple that ``UnifiedTrainer`` and the
-    Nambu-basis losses build for themselves.
+    via :class:`kitaev.models.RayleighEnergyAdapter`; training instead uses
+    the fixed ``(H_base, H_mu_diag, Xi)`` triple from
+    :func:`bdg_operator_split`.
 
     Args:
         mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -293,3 +293,47 @@ def bdg_block_batched(
     block[:, n_sites + diag, n_sites + diag] = mu.unsqueeze(-1)
 
     return block
+
+
+def bdg_operator_split(
+    n_sites: int, hopping: float, pairing: float
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
+
+    ``H(mu) = H_base + mu * H_mu_diag`` is affine in ``mu``, so the trainer
+    and the Nambu-basis losses form the batched Hamiltonian from these two
+    fixed matrices. ``Xi`` is the particle-hole operator, which swaps the
+    particle and hole blocks. Built on the CPU; callers move them to their
+    device.
+
+    Args:
+        n_sites: Number of physical lattice sites, N.
+        hopping: Hopping amplitude, t.
+        pairing: Pairing amplitude, delta.
+
+    Returns:
+        Tuple of ``(H_base, H_mu_diag, Xi)``, each of shape
+        ``(2*n_sites, 2*n_sites)``.
+    """
+    dim = 2 * n_sites
+    H_base = torch.zeros((dim, dim), dtype=torch.float32)
+    for i in range(n_sites - 1):
+        H_base[i, i + 1] = H_base[i + 1, i] = -hopping
+        H_base[n_sites + i, n_sites + i + 1] = H_base[n_sites + i + 1, n_sites + i] = (
+            hopping
+        )
+        H_base[i, n_sites + i + 1] = pairing
+        H_base[n_sites + i + 1, i] = pairing
+        H_base[i + 1, n_sites + i] = -pairing
+        H_base[n_sites + i, i + 1] = -pairing
+
+    mu_diag = torch.zeros(dim, dtype=torch.float32)
+    mu_diag[:n_sites] = -1.0
+    mu_diag[n_sites:] = 1.0
+    H_mu_diag = torch.diag(mu_diag)
+
+    Xi = torch.zeros((dim, dim), dtype=torch.float32)
+    Xi[:n_sites, n_sites:] = torch.eye(n_sites)
+    Xi[n_sites:, :n_sites] = torch.eye(n_sites)
+
+    return H_base, H_mu_diag, Xi

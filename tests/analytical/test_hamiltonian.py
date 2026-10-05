@@ -7,7 +7,11 @@ import numpy as np
 import torch
 from numpy.linalg import eigvalsh
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_block_batched
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    bdg_block_batched,
+    bdg_operator_split,
+)
 
 
 class TestKitaevChainHamiltonian(TestCase):  # noqa: N806
@@ -214,6 +218,58 @@ class TestBdgBlockBatched(TestCase):  # noqa: N806
         out = bdg_block_batched(mu, 3)
         self.assertEqual(out.dtype, torch.float64)
         self.assertEqual(out.device, mu.device)
+
+
+class TestBdgOperatorSplit(TestCase):
+    """Tests for the constant (H_base, H_mu_diag, Xi) training operators."""
+
+    def test_shapes(self):
+        H_base, H_mu_diag, Xi = bdg_operator_split(4, hopping=1.0, pairing=0.5)
+        assert H_base.shape == (8, 8)
+        assert H_mu_diag.shape == (8, 8)
+        assert Xi.shape == (8, 8)
+
+    def test_h_base_is_symmetric(self):
+        H_base, _, _ = bdg_operator_split(4, hopping=1.0, pairing=0.5)
+        assert torch.allclose(H_base, H_base.T)
+
+    def test_h_mu_diag_sign_pattern(self):
+        n_sites = 4
+        _, H_mu_diag, _ = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        diagonal = H_mu_diag.diagonal()
+        assert torch.all(diagonal[:n_sites] == -1.0)
+        assert torch.all(diagonal[n_sites:] == 1.0)
+        off_diagonal = H_mu_diag - torch.diag(diagonal)
+        assert torch.all(off_diagonal == 0.0)
+
+    def test_xi_block_structure(self):
+        n_sites = 4
+        _, _, Xi = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        assert torch.equal(Xi[:n_sites, n_sites:], torch.eye(n_sites))
+        assert torch.equal(Xi[n_sites:, :n_sites], torch.eye(n_sites))
+        assert torch.all(Xi[:n_sites, :n_sites] == 0.0)
+        assert torch.all(Xi[n_sites:, n_sites:] == 0.0)
+        assert torch.equal(Xi, Xi.T)
+
+    def test_explicit_entries(self):
+        n_sites = 3
+        H_base, _, _ = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        assert H_base[0, 1] == -1.0
+        assert H_base[1, 0] == -1.0
+        assert H_base[0, n_sites + 1] == 0.5
+        assert H_base[n_sites + 1, 0] == 0.5
+        assert H_base[1, n_sites] == -0.5
+        assert H_base[n_sites, 1] == -0.5
+
+    def test_single_site_edge_case(self):
+        H_base, H_mu_diag, Xi = bdg_operator_split(1, hopping=1.0, pairing=0.5)
+        assert H_base.shape == (2, 2)
+        assert torch.all(H_base == 0.0)
+        assert H_mu_diag.shape == (2, 2)
+        assert Xi.shape == (2, 2)
 
 
 if __name__ == "__main__":

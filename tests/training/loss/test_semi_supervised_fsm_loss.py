@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev.analytical import bdg_operator_split
 from kitaev.models import SirenPINN
 from kitaev.training.loss.losses import SemiSupervisedFSMLoss
-from kitaev.training.trainer import _build_kitaev_operators
 
 from .test_nambu_fsm_loss import _ExactLowestEigenvector
 
@@ -22,7 +22,7 @@ METRIC_KEYS = {"e", "psi", "fsm", "var", "lam_mean", "physics_wt"}
 
 @pytest.fixture
 def operators() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    return _build_kitaev_operators(N_SITES, hopping=HOPPING, pairing=PAIRING)
+    return bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
 
 
 @pytest.fixture
@@ -46,9 +46,7 @@ def _exact_labels(
     mu_values: torch.Tensor, n_sites: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Exact lowest non-negative ``(E, psi)`` for each mu, matching the helper."""
-    H_base, H_mu_diag, _ = _build_kitaev_operators(
-        n_sites, hopping=HOPPING, pairing=PAIRING
-    )
+    H_base, H_mu_diag, _ = bdg_operator_split(n_sites, hopping=HOPPING, pairing=PAIRING)
     energies = []
     vectors = []
     for mu in mu_values.reshape(-1).tolist():
@@ -129,7 +127,7 @@ def test_data_terms_depend_only_on_the_labelled_rows(model, loss_fn, operators) 
 
 def test_exact_labels_drive_the_data_terms_to_zero(loss_fn) -> None:
     """Feeding exact (E, psi) from eigh sends loss_e and loss_psi to ~0."""
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(
+    H_base, H_mu_diag, Xi = bdg_operator_split(
         N_SITES, hopping=HOPPING, pairing=PAIRING
     )
     exact = _ExactLowestEigenvector(N_SITES)
@@ -202,7 +200,7 @@ def test_physics_weight_anneal_schedule(model, mu_batch, operators) -> None:
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     """Label-free: the exact lowest eigenvector leaves fsm ~ lambda_1^2, var ~ 0."""
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(
+    H_base, H_mu_diag, Xi = bdg_operator_split(
         N_SITES, hopping=HOPPING, pairing=PAIRING
     )
     exact = _ExactLowestEigenvector(N_SITES)
