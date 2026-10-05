@@ -35,6 +35,9 @@ GOLD = "#e9c46a"
 #: clear of CORAL so an overlaid model branch stands out against E_1.
 LEVEL_COLOURS = (INK, "#4a5a78", SLATE, "#b8c0d0", GOLD)
 
+#: Colour order for several models or sweeps drawn on one axis.
+SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
+
 #: The palette as a mapping, for callers that would rather look colours up
 #: by name than import the module-level constants.
 PALETTE = {"ink": INK, "coral": CORAL, "teal": TEAL, "slate": SLATE, "gold": GOLD}

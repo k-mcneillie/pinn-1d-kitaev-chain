@@ -28,6 +28,7 @@ from matplotlib.figure import Figure
 from kitaev.visualisation.style import (
     CORAL,
     INK,
+    SERIES_COLOURS,
     SLATE,
     TEAL,
     mark_transition,
@@ -38,8 +39,6 @@ from .conditioning import ConditioningSweep
 from .dispersion import SeedDispersion
 from .internalisation import InternalisationProfile
 from .residual_field import ResidualField
-
-_SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
 
 
 def _save(fig: Figure, save_path: str | Path | None, dpi: int) -> None:
@@ -133,7 +132,7 @@ def plot_conditioning(
         (axes[1], "sigma_min", r"Smallest residual gap $\sigma_{\min}$"),
     ):
         mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
-        for sweep, colour in zip(sweeps, _SERIES_COLOURS, strict=False):
+        for sweep, colour in zip(sweeps, SERIES_COLOURS, strict=False):
             ax.plot(
                 sweep.mu, getattr(sweep, attr), color=colour, lw=1.8, label=sweep.basis
             )
@@ -254,7 +253,7 @@ def plot_residual_field(
     mu_max = max(float(np.abs(f.mu).max()) for f in fields)
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
 
-    for field, colour in zip(fields, _SERIES_COLOURS, strict=False):
+    for field, colour in zip(fields, SERIES_COLOURS, strict=False):
         band_label = (
             field.label
             if field.n_seeds == 1

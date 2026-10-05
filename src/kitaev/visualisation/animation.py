@@ -31,15 +31,12 @@ from .style import (
     CORAL,
     INK,
     LEVEL_COLOURS,
+    SERIES_COLOURS,
     SLATE,
-    TEAL,
     mark_transition,
     use_house_style,
 )
 
-_LEVEL_COLOURS = LEVEL_COLOURS
-
-_SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
 _VALID_BASES = ("nambu", "chiral")
 
 
@@ -233,7 +230,7 @@ def animate_wavefunction_residual(
     fig, (ax_p, ax_h, ax_r) = _styled_figure(1, 3, figsize=(16, 4.8), dpi=dpi)
     fig.subplots_adjust(top=0.82, bottom=0.14, wspace=0.28)
     labels = list(movie.particle)
-    colours = _SERIES_COLOURS
+    colours = SERIES_COLOURS
     sites = np.arange(movie.particle_exact.shape[1])
 
     ceiling = max(
@@ -471,7 +468,7 @@ def animate_spectrum(
         ax.plot(
             [],
             [],
-            color=_LEVEL_COLOURS[k % len(_LEVEL_COLOURS)],
+            color=LEVEL_COLOURS[k % len(LEVEL_COLOURS)],
             lw=1.8 if k == 0 else 1.1,
             label=rf"$\sigma_{{{k + 1}}}$",
         )[0]

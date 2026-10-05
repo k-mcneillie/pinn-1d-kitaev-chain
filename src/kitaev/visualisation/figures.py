@@ -51,6 +51,7 @@ from .style import (
     GOLD,
     INK,
     LEVEL_COLOURS,
+    SERIES_COLOURS,
     SLATE,
     TEAL,
     annotate_phases,
@@ -60,8 +61,6 @@ from .style import (
 )
 
 _COMPONENT_COLOURS = (INK, TEAL, GOLD, CORAL, SLATE)
-_SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
-_LEVEL_COLOURS = LEVEL_COLOURS
 
 
 def _save(fig: Figure, save_path: str | Path | None, dpi: int) -> None:
@@ -573,7 +572,7 @@ def plot_model_comparison(
     """
     use_house_style()
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.6))
-    colours = list(itertools.islice(itertools.cycle(_SERIES_COLOURS), len(bands)))
+    colours = list(itertools.islice(itertools.cycle(SERIES_COLOURS), len(bands)))
 
     mu_max = max(float(np.abs(b.mu).max()) for b in bands)
     mark_transition(axes[0], hopping=hopping, mu_max=mu_max, two_sided=two_sided)
@@ -1172,7 +1171,7 @@ def plot_spectral_fan(
 
     n_levels = low.levels.shape[1]
     for k in range(n_levels):
-        colour = _LEVEL_COLOURS[k % len(_LEVEL_COLOURS)]
+        colour = LEVEL_COLOURS[k % len(LEVEL_COLOURS)]
         ax.plot(
             low.mu,
             low.levels[:, k],
