@@ -4,7 +4,30 @@ import torch
 
 from kitaev.analytical import chiral_block_matvec
 
-from . import BaseLoss
+from .base import BaseLoss
+
+
+def batched_hamiltonian(
+    H_base: torch.Tensor, H_mu_diag: torch.Tensor, mu_batch: torch.Tensor
+) -> torch.Tensor:
+    """``H(mu) = H_base + mu * H_mu_diag`` for a ``(B, 1)`` batch: ``(B, 2N, 2N)``."""
+    return H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+
+
+def align_sign(psi_pred: torch.Tensor, psi_target: torch.Tensor) -> torch.Tensor:
+    """``psi_target`` with each row's overall sign matched to ``psi_pred``.
+
+    An eigenvector is defined only up to an overall sign, and the physics
+    residuals are invariant under ``psi -> -psi``, so nothing else breaks
+    that ambiguity. Without this alignment an MSE against the "wrong" sign
+    reports a large, misleading error (4x the mean squared amplitude of a
+    unit vector) for a prediction that is in fact the correct eigenstate.
+    The sign is chosen without gradient; a zero overlap keeps ``+1``.
+    """
+    with torch.no_grad():
+        sign = torch.sign(torch.sum(psi_pred * psi_target, dim=1, keepdim=True))
+        sign = torch.where(sign == 0, torch.ones_like(sign), sign)
+    return sign * psi_target
 
 
 class PinnedFSMLoss(BaseLoss):
@@ -72,7 +95,7 @@ class PinnedFSMLoss(BaseLoss):
             pin_weight = 0.01
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -171,7 +194,7 @@ class NambuFSMLoss(BaseLoss):
         del Xi, epoch
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -305,7 +328,7 @@ class SemiSupervisedLoss(BaseLoss):
             physics_weight = 1.0
 
         E_pred, psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         residual = H_psi - E_pred * psi_pred
@@ -319,23 +342,8 @@ class SemiSupervisedLoss(BaseLoss):
         if energy_batch is not None and psi_batch is not None:
             n_labeled = energy_batch.shape[0]
             loss_e = torch.nn.functional.mse_loss(E_pred[:n_labeled], energy_batch)
-
-            # An eigenvector is only defined up to an overall sign, and
-            # nothing else in this loss breaks that ambiguity: loss_res and
-            # loss_ph are both invariant under psi_pred -> -psi_pred (the
-            # residual itself flips sign, but its square does not), so
-            # enforcing a consistent sign convention is left entirely to
-            # loss_psi. Without this alignment, an MSE against the "wrong"
-            # sign of psi_batch would report a large, misleading error
-            # (exactly 4x the mean squared amplitude of a unit-norm vector)
-            # for a psi_pred that is in fact the correct eigenstate.
-            with torch.no_grad():
-                sign = torch.sign(
-                    torch.sum(psi_pred[:n_labeled] * psi_batch, dim=1, keepdim=True)
-                )
-                sign = torch.where(sign == 0, torch.ones_like(sign), sign)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], sign * psi_batch
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
             )
         else:
             loss_e = torch.zeros((), device=mu_batch.device)
@@ -492,7 +500,7 @@ class SemiSupervisedFSMLoss(BaseLoss):
             physics_weight = 1.0
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -503,23 +511,8 @@ class SemiSupervisedFSMLoss(BaseLoss):
         if energy_batch is not None and psi_batch is not None:
             n_labeled = energy_batch.shape[0]
             loss_e = torch.nn.functional.mse_loss(E_rayleigh[:n_labeled], energy_batch)
-
-            # An eigenvector is only defined up to an overall sign, and
-            # nothing else in this loss breaks that ambiguity: loss_fsm and
-            # loss_var are both invariant under psi_pred -> -psi_pred (the
-            # residual flips sign, its square does not), so enforcing a
-            # consistent sign convention is left entirely to loss_psi.
-            # Without this alignment an MSE against the "wrong" sign of
-            # psi_batch would report a large, misleading error (exactly 4x
-            # the mean squared amplitude of a unit-norm vector) for a
-            # psi_pred that is in fact the correct eigenstate.
-            with torch.no_grad():
-                sign = torch.sign(
-                    torch.sum(psi_pred[:n_labeled] * psi_batch, dim=1, keepdim=True)
-                )
-                sign = torch.where(sign == 0, torch.ones_like(sign), sign)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], sign * psi_batch
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
             )
         else:
             loss_e = torch.zeros((), device=mu_batch.device)
