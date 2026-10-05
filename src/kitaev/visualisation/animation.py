@@ -34,6 +34,7 @@ from .style import (
     SERIES_COLOURS,
     SLATE,
     mark_transition,
+    seed_colours,
     use_house_style,
 )
 
@@ -308,14 +309,6 @@ def animate_wavefunction_residual(
     return anim
 
 
-def _seed_colours(n_seeds: int) -> list[Any]:
-    """Distinct per-seed colours from viridis, so a fan reads as a fan."""
-    if n_seeds <= 1:
-        return [CORAL]
-    ramp = plt.get_cmap("viridis")
-    return [ramp(x) for x in np.linspace(0.05, 0.9, n_seeds)]
-
-
 def animate_seed_fan(
     particle_by_seed: Sequence[npt.NDArray[np.float64]],
     hole_by_seed: Sequence[npt.NDArray[np.float64]],
@@ -359,7 +352,7 @@ def animate_seed_fan(
     h_stack = np.stack([np.asarray(d, dtype=float) for d in hole_by_seed])
     n_seeds = p_stack.shape[0]
     sites = np.arange(p_stack.shape[2])
-    seed_colours = _seed_colours(n_seeds)
+    colours = seed_colours(n_seeds)
 
     sectors = (
         (axes[0], p_stack, particle_exact, r"particle $|\psi^p_n|^2$"),
@@ -381,7 +374,7 @@ def animate_seed_fan(
         seed_line_sets.append(
             [
                 ax.plot(
-                    sites, stack[s, 0], color=seed_colours[s], lw=1.2, label=f"seed {s}"
+                    sites, stack[s, 0], color=colours[s], lw=1.2, label=f"seed {s}"
                 )[0]
                 for s in range(n_seeds)
             ]

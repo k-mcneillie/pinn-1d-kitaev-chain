@@ -57,6 +57,7 @@ from .style import (
     annotate_phases,
     mark_phase_split,
     mark_transition,
+    seed_colours,
     use_house_style,
 )
 
@@ -837,14 +838,6 @@ def plot_pair_density_waterfall(
 _DEFAULT_SLICE_MUS_IN_T = (0.0, 0.6, 1.4, 2.6)
 
 
-def _seed_ramp(n_seeds: int) -> list[Any]:
-    """Distinct per-seed colours from viridis, matching the fan animation."""
-    if n_seeds == 1:
-        return [plt.get_cmap("viridis")(0.25)]
-    ramp = plt.get_cmap("viridis")
-    return [ramp(0.08 + 0.84 * i / (n_seeds - 1)) for i in range(n_seeds)]
-
-
 def plot_seed_density_dispersion_maps(
     sweep: SeedDensitySweep,
     *,
@@ -951,7 +944,7 @@ def plot_seed_density_slices(
     sites = np.asarray(sweep.sites)
     targets = [v * hopping for v in mu_values_in_t]
     idxs = [int(np.argmin(np.abs(mu - t))) for t in targets]
-    colours = _seed_ramp(sweep.n_seeds)
+    colours = seed_colours(sweep.n_seeds)
 
     topological = np.abs(mu) < 2 * hopping
     # Particle/hole rows: reference is rho_n/2 inside the phase (a single
