@@ -3,13 +3,11 @@
 
 from __future__ import annotations
 
-import math
-
 import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
-from .layers import SineLayer
+from .layers import init_siren_head_, siren_backbone
 
 
 class SirenPINNDualHead(nn.Module):
@@ -64,9 +62,9 @@ class SirenPINNDualHead(nn.Module):
     calibrated for roughly unit-scale inputs: the first layer's weights
     are drawn from ``[-1/in_features, 1/in_features]``, which combined
     with ``omega_0=30`` assumes the pre-activation ``Wx`` stays of
-    order 1. This project's ``mu`` domain is ``[-3, 3]`` rather than
+    order 1. This project's ``mu`` domain is ``[-4t, 4t]`` rather than
     ``[-1, 1]``, so ``x`` is divided by ``input_scale`` (default
-    ``3.0``) before it reaches the first SIREN layer, bringing it back
+    ``4.0``) before it reaches the first SIREN layer, bringing it back
     into the scale the initialisation expects.
 
     Dual prediction heads
@@ -176,7 +174,7 @@ class SirenPINNDualHead(nn.Module):
         hidden_features: int = 32,
         hidden_layers: int = 2,
         hidden_omega_0: float = 2.0,
-        input_scale: float = 3.0,
+        input_scale: float = 4.0,
         energy_softplus_beta: float = 10.0,
     ) -> None:
         """Initialise the dual-head SIREN PINN.
@@ -195,13 +193,13 @@ class SirenPINNDualHead(nn.Module):
                 first SIREN layer. The standard SIREN initialisation
                 (see :class:`SineLayer`) is calibrated for roughly
                 unit-scale inputs; without this rescaling, an input
-                domain of e.g. ``mu`` in ``[-3, 3]`` combined with the
+                domain of e.g. ``mu`` in ``[-4, 4]`` combined with the
                 first layer's ``omega_0=30`` drives the first sine
                 activation through dozens of oscillation cycles at
                 initialisation, well outside the regime the SIREN
-                scheme was designed for. The default of ``3.0`` matches
+                scheme was designed for. The default of ``4.0`` matches
                 this project's standard ``mu`` sampling domain,
-                ``[-3, 3]``; override it if a different physical domain
+                ``[-4t, 4t]``; override it if a different physical domain
                 is used.
             energy_softplus_beta: Sharpness of the softplus applied to
                 the energy head's raw output (see "Energy
@@ -219,38 +217,15 @@ class SirenPINNDualHead(nn.Module):
         self.input_scale = input_scale
         self.energy_softplus_beta = energy_softplus_beta
 
-        layers = [
-            SineLayer(
-                self.in_features,
-                self.hidden_features,
-                is_first=True,
-                omega_0=30.0,
-            )
-        ]
-
-        for _ in range(hidden_layers):
-            layers.append(
-                SineLayer(
-                    self.hidden_features,
-                    self.hidden_features,
-                    is_first=False,
-                    omega_0=self.hidden_omega_0,
-                )
-            )
-
-        self.net = nn.Sequential(*layers)
+        self.net = siren_backbone(
+            self.in_features, self.hidden_features, hidden_layers, self.hidden_omega_0
+        )
 
         # Separate prediction heads.
         self.energy_head = nn.Linear(self.hidden_features, 1)
         self.psi_head = nn.Linear(self.hidden_features, self.n_sites)
-
-        # Use the SIREN-style scaling associated with the hidden-layer
-        # frequency for the linear prediction heads.
-        bound = math.sqrt(6.0 / self.hidden_features) / self.hidden_omega_0
-
-        with torch.no_grad():
-            self.energy_head.weight.uniform_(-bound, bound)
-            self.psi_head.weight.uniform_(-bound, bound)
+        init_siren_head_(self.energy_head, self.hidden_omega_0)
+        init_siren_head_(self.psi_head, self.hidden_omega_0)
 
     def forward(
         self,
@@ -305,58 +280,9 @@ class SirenPINNDualHead(nn.Module):
         )
         psi_pred = self.psi_head(features)
 
-        # Eigenvector normalisation
-        # -------------------------
-        # The psi head predicts an eigenvector in the BdG vector space:
-        #
-        #     Psi_pred in R^(2N)
-        #
-        # However, an eigenvector has an arbitrary overall scale. If Psi
-        # is an eigenvector of H, then c * Psi is also an eigenvector for
-        # any non-zero scalar c.
-        #
-        # Exact diagonalisation conventionally returns normalised
-        # eigenvectors satisfying:
-        #
-        #     ||Psi||^2 = 1
-        #
-        # We therefore enforce this known mathematical constraint directly
-        # in the architecture rather than asking the PINN loss to learn it.
-        #
-        # The normalisation maps the unconstrained prediction onto the
-        # unit sphere in the BdG vector space:
-        #
-        #     Psi_hat = Psi_pred / ||Psi_pred||_2
-        #
-        # For N = 20 sites, the BdG space has dimension 2N = 40, so the
-        # predicted eigenvector lies in R^40 and the normalised prediction
-        # lies on the 39-dimensional unit sphere:
-        #
-        #     S^39 = {Psi in R^40 : ||Psi||_2 = 1}.
-        #
-        # This is an architectural constraint on the representation of
-        # the eigenvector. It does NOT constrain the entire eigenvector
-        # space to a single state, nor does it determine which eigenvector
-        # the network should predict.
-        #
-        # The physical eigenvalue/eigenvector relationship is still
-        # enforced separately through the PINN physics residual:
-        #
-        #     H(mu) Psi_hat(mu) - E_pred(mu) Psi_hat(mu) = 0.
-        #
-        # One remaining ambiguity is the global sign: Psi and -Psi
-        # represent the same eigenstate. L2 normalisation removes the
-        # arbitrary magnitude but not this sign ambiguity.
-        #
-        # Normalisation is therefore an eigenvector constraint arising
-        # from the spectral problem, not a requirement of the SIREN
-        # architecture itself.
-        # ================================================================
-        psi_pred = F.normalize(
-            psi_pred,
-            p=2,
-            dim=1,
-            eps=1e-12,
-        )
+        # An eigenvector's scale is arbitrary, so unit norm is imposed here
+        # rather than learnt; the residual still selects which eigenvector,
+        # and the overall sign remains a gauge (psi and -psi).
+        psi_pred = F.normalize(psi_pred, p=2, dim=1, eps=1e-12)
 
         return energy_pred, psi_pred

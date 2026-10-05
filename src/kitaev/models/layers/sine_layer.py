@@ -5,6 +5,8 @@
 # ==========================
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -127,3 +129,37 @@ class SineLayer(nn.Module):
             ``sin(omega_0 * linear(x))``.
         """
         return torch.sin(self.omega_0 * self.linear(x))
+
+
+def siren_backbone(
+    in_features: int,
+    hidden_features: int,
+    hidden_layers: int,
+    hidden_omega_0: float,
+) -> nn.Sequential:
+    """The SIREN trunk shared by every model: a first layer, then hidden layers.
+
+    The first layer uses ``omega_0 = 30`` (the standard SIREN choice) and
+    each of the ``hidden_layers`` that follow uses ``hidden_omega_0``. Each
+    model adds its own output head.
+    """
+    layers = [SineLayer(in_features, hidden_features, is_first=True, omega_0=30.0)]
+    for _ in range(hidden_layers):
+        layers.append(
+            SineLayer(
+                hidden_features, hidden_features, is_first=False, omega_0=hidden_omega_0
+            )
+        )
+    return nn.Sequential(*layers)
+
+
+def init_siren_head_(head: nn.Linear, hidden_omega_0: float) -> None:
+    """Re-draw a linear output head's weight with the SIREN hidden-layer bound.
+
+    ``weight ~ U(-b, b)`` with ``b = sqrt(6 / in_features) / hidden_omega_0``.
+    In place, so a model with several heads creates them all before
+    initialising any, which fixes the order of random draws for a seed.
+    """
+    bound = math.sqrt(6.0 / head.in_features) / hidden_omega_0
+    with torch.no_grad():
+        head.weight.uniform_(-bound, bound)
