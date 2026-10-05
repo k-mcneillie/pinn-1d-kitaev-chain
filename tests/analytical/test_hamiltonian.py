@@ -271,6 +271,13 @@ class TestBdgOperatorSplit(TestCase):
         assert H_mu_diag.shape == (2, 2)
         assert Xi.shape == (2, 2)
 
+    def test_float64_build_keeps_full_precision(self):
+        # 0.3 is not exact in float32; a float64 build must not inherit that.
+        n_sites = 3
+        ops = bdg_operator_split(n_sites, hopping=1.0, pairing=0.3, dtype=torch.float64)
+        assert all(op.dtype == torch.float64 for op in ops)
+        assert ops[0][0, n_sites + 1].item() == 0.3
+
 
 if __name__ == "__main__":
     import pytest

@@ -241,8 +241,8 @@ def train_one(
     acc = Accelerator(cpu=True) if dtype == torch.float64 else Accelerator()
     device = acc.device
     H_base, H_mu_diag, Xi = (
-        x.to(device=device, dtype=dtype)
-        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta)
+        x.to(device)
+        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
     )
 
     with _default_dtype(dtype):

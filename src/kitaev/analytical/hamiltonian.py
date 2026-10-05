@@ -296,7 +296,11 @@ def bdg_block_batched(
 
 
 def bdg_operator_split(
-    n_sites: int, hopping: float, pairing: float
+    n_sites: int,
+    hopping: float,
+    pairing: float,
+    *,
+    dtype: torch.dtype = torch.float32,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """The constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
 
@@ -310,13 +314,16 @@ def bdg_operator_split(
         n_sites: Number of physical lattice sites, N.
         hopping: Hopping amplitude, t.
         pairing: Pairing amplitude, delta.
+        dtype: Build in this dtype directly. Casting a float32 build up
+            to float64 afterwards would keep float32 rounding of ``hopping``
+            and ``pairing``.
 
     Returns:
         Tuple of ``(H_base, H_mu_diag, Xi)``, each of shape
         ``(2*n_sites, 2*n_sites)``.
     """
     dim = 2 * n_sites
-    H_base = torch.zeros((dim, dim), dtype=torch.float32)
+    H_base = torch.zeros((dim, dim), dtype=dtype)
     for i in range(n_sites - 1):
         H_base[i, i + 1] = H_base[i + 1, i] = -hopping
         H_base[n_sites + i, n_sites + i + 1] = H_base[n_sites + i + 1, n_sites + i] = (
@@ -327,13 +334,13 @@ def bdg_operator_split(
         H_base[i + 1, n_sites + i] = -pairing
         H_base[n_sites + i, i + 1] = -pairing
 
-    mu_diag = torch.zeros(dim, dtype=torch.float32)
+    mu_diag = torch.zeros(dim, dtype=dtype)
     mu_diag[:n_sites] = -1.0
     mu_diag[n_sites:] = 1.0
     H_mu_diag = torch.diag(mu_diag)
 
-    Xi = torch.zeros((dim, dim), dtype=torch.float32)
-    Xi[:n_sites, n_sites:] = torch.eye(n_sites)
-    Xi[n_sites:, :n_sites] = torch.eye(n_sites)
+    Xi = torch.zeros((dim, dim), dtype=dtype)
+    Xi[:n_sites, n_sites:] = torch.eye(n_sites, dtype=dtype)
+    Xi[n_sites:, :n_sites] = torch.eye(n_sites, dtype=dtype)
 
     return H_base, H_mu_diag, Xi
