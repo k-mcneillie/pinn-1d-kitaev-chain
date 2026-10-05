@@ -31,7 +31,7 @@ def chiral_pointwise_residual(
 
     with ``(u, v)`` the model output at ``mu`` and
     ``lambda_R = u^T h(mu) v``. Used by
-    :class:`kitaev.data.streaming.AdaptiveSampling` to find the mu values
+    :class:`kitaev.training.sampling.AdaptiveSampling` to find the mu values
     where the model is currently doing worst.
 
     Args:
