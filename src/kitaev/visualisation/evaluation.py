@@ -1,8 +1,9 @@
-"""Post-training evaluation sweeps: comparing a trained dual-head model against
+"""Post-training evaluation sweeps: comparing a trained ``(E, psi)`` model against
 exact diagonalisation of the same Hamiltonian.
 
-Kept separate from `plots.py` so the numerical comparison (this module) can be
-tested, reused, and reasoned about independently of how it is visualised.
+Kept separate from :mod:`kitaev.visualisation.figures` so the numerical
+comparison (this module) can be tested, reused, and reasoned about
+independently of how it is visualised.
 """
 
 from __future__ import annotations

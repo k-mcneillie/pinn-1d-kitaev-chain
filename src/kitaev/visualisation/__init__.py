@@ -42,7 +42,6 @@ from .figures import (
     plot_wavefunction_grid,
     plot_wavefunction_waterfall,
 )
-from .plots import plot_energy_and_edge_weight, plot_loss_curves, plot_wavefunctions
 from .report import rerender_wavefunctions, save_run_figures
 from .style import (
     PALETTE,
@@ -79,9 +78,7 @@ __all__ = [
     "sweep_wavefunction_grid",
     "sweep_wavefunctions",
     "plot_eigenvector_agreement",
-    "plot_energy_and_edge_weight",
     "plot_energy_sweep",
-    "plot_loss_curves",
     "plot_loss_history",
     "plot_model_comparison",
     "plot_mu_reflection",
@@ -91,7 +88,6 @@ __all__ = [
     "plot_seed_density_slices",
     "plot_seed_edge_weight_envelope",
     "plot_spectral_fan",
-    "plot_wavefunctions",
     "plot_wavefunction_grid",
     "plot_wavefunction_waterfall",
     "rerender_wavefunctions",
