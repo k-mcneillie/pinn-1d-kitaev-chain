@@ -3,15 +3,13 @@
 
 from __future__ import annotations
 
-import math
-
 import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
 from kitaev.analytical import bdg_block_batched
 
-from .layers import SineLayer
+from .layers import init_siren_head_, siren_backbone
 
 
 class SirenPINN(nn.Module):
@@ -184,36 +182,13 @@ class SirenPINN(nn.Module):
         self.hidden_omega_0 = hidden_omega_0
         self.input_scale = input_scale
 
-        layers = [
-            SineLayer(
-                self.in_features,
-                self.hidden_features,
-                is_first=True,
-                omega_0=30.0,
-            )
-        ]
-
-        for _ in range(hidden_layers):
-            layers.append(
-                SineLayer(
-                    self.hidden_features,
-                    self.hidden_features,
-                    is_first=False,
-                    omega_0=self.hidden_omega_0,
-                )
-            )
-
-        self.net = nn.Sequential(*layers)
+        self.net = siren_backbone(
+            self.in_features, self.hidden_features, hidden_layers, self.hidden_omega_0
+        )
 
         # Single eigenvector prediction head.
         self.psi_head = nn.Linear(self.hidden_features, self.n_sites)
-
-        # Use the SIREN-style scaling associated with the hidden-layer
-        # frequency for the linear prediction head.
-        bound = math.sqrt(6.0 / self.hidden_features) / self.hidden_omega_0
-
-        with torch.no_grad():
-            self.psi_head.weight.uniform_(-bound, bound)
+        init_siren_head_(self.psi_head, self.hidden_omega_0)
 
     def forward(
         self,

@@ -3,13 +3,11 @@
 
 from __future__ import annotations
 
-import math
-
 import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
-from .layers import SineLayer
+from .layers import init_siren_head_, siren_backbone
 
 
 class SirenPINNDualHead(nn.Module):
@@ -219,38 +217,15 @@ class SirenPINNDualHead(nn.Module):
         self.input_scale = input_scale
         self.energy_softplus_beta = energy_softplus_beta
 
-        layers = [
-            SineLayer(
-                self.in_features,
-                self.hidden_features,
-                is_first=True,
-                omega_0=30.0,
-            )
-        ]
-
-        for _ in range(hidden_layers):
-            layers.append(
-                SineLayer(
-                    self.hidden_features,
-                    self.hidden_features,
-                    is_first=False,
-                    omega_0=self.hidden_omega_0,
-                )
-            )
-
-        self.net = nn.Sequential(*layers)
+        self.net = siren_backbone(
+            self.in_features, self.hidden_features, hidden_layers, self.hidden_omega_0
+        )
 
         # Separate prediction heads.
         self.energy_head = nn.Linear(self.hidden_features, 1)
         self.psi_head = nn.Linear(self.hidden_features, self.n_sites)
-
-        # Use the SIREN-style scaling associated with the hidden-layer
-        # frequency for the linear prediction heads.
-        bound = math.sqrt(6.0 / self.hidden_features) / self.hidden_omega_0
-
-        with torch.no_grad():
-            self.energy_head.weight.uniform_(-bound, bound)
-            self.psi_head.weight.uniform_(-bound, bound)
+        init_siren_head_(self.energy_head, self.hidden_omega_0)
+        init_siren_head_(self.psi_head, self.hidden_omega_0)
 
     def forward(
         self,

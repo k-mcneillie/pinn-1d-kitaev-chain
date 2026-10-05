@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from torch.nn import Linear
 
-from kitaev.models.layers import SineLayer
+from kitaev.models.layers import SineLayer, init_siren_head_, siren_backbone
 
 
 class TestSineLayer(TestCase):
@@ -61,6 +61,29 @@ class TestSineLayer(TestCase):
         """Test init_weights() can be called directly."""
         layer = SineLayer(2, 4)
         layer.init_weights()
+
+
+class TestSirenConstruction(TestCase):
+    """Tests for the shared SIREN trunk and head initialisation."""
+
+    def test_backbone_has_one_first_layer_then_hidden_layers(self):
+        net = siren_backbone(1, 16, 3, 2.0)
+        self.assertEqual(len(net), 4)
+        self.assertTrue(net[0].is_first)
+        self.assertEqual(net[0].omega_0, 30.0)
+        for layer in net[1:]:
+            self.assertFalse(layer.is_first)
+            self.assertEqual(layer.omega_0, 2.0)
+            self.assertEqual(layer.in_features, 16)
+
+    def test_head_init_fills_the_siren_bound(self):
+        torch.manual_seed(0)
+        head = Linear(64, 200)
+        init_siren_head_(head, hidden_omega_0=2.0)
+        bound = np.sqrt(6.0 / 64) / 2.0
+        weight = head.weight.abs()
+        self.assertLessEqual(weight.max().item(), bound)
+        self.assertGreater(weight.max().item(), 0.95 * bound)
 
 
 if __name__ == "__main__":
