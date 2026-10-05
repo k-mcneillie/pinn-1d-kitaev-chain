@@ -8,7 +8,6 @@ from .animation import (
     save_animation,
 )
 from .evaluation import (
-    EnergyEdgeWeightSweep,
     LowSpectrumSweep,
     ModelErrorBand,
     MuReflectionSweep,
@@ -19,7 +18,6 @@ from .evaluation import (
     fsm_convergence_floor,
     near_zero_pair_density,
     predicted_pair_density,
-    sweep_energy_and_edge_weight,
     sweep_low_spectrum,
     sweep_mu_reflection,
     sweep_seed_densities,
@@ -59,7 +57,6 @@ __all__ = [
     "animate_wavefunction_residual",
     "build_wavefunction_movie",
     "save_animation",
-    "EnergyEdgeWeightSweep",
     "LowSpectrumSweep",
     "ModelErrorBand",
     "MuReflectionSweep",
@@ -70,7 +67,6 @@ __all__ = [
     "fsm_convergence_floor",
     "near_zero_pair_density",
     "predicted_pair_density",
-    "sweep_energy_and_edge_weight",
     "sweep_low_spectrum",
     "sweep_mu_reflection",
     "sweep_seed_densities",
