@@ -29,15 +29,3 @@ class SamplingRegion:
     low: float
     high: float
     weight: float
-
-
-#: Region breakdown concentrating samples near the topological transition:
-#: a quarter of each batch drawn uniformly across the full domain, a
-#: quarter concentrated near each side of the transition (mu = -2,
-#: mu = +2), and a quarter drawn from the trivial-phase side.
-TRANSITION_FOCUSED_REGIONS: tuple[SamplingRegion, ...] = (
-    SamplingRegion(low=-3.0, high=3.0, weight=0.25),
-    SamplingRegion(low=-2.2, high=-1.8, weight=0.25),
-    SamplingRegion(low=1.8, high=2.2, weight=0.25),
-    SamplingRegion(low=2.0, high=3.0, weight=0.25),
-)
