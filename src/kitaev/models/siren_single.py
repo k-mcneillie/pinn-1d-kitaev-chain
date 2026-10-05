@@ -61,9 +61,9 @@ class SirenPINN(nn.Module):
     calibrated for roughly unit-scale inputs: the first layer's weights
     are drawn from ``[-1/in_features, 1/in_features]``, which combined
     with ``omega_0=30`` assumes the pre-activation ``Wx`` stays of
-    order 1. This project's ``mu`` domain is ``[-3, 3]`` rather than
+    order 1. This project's ``mu`` domain is ``[-4t, 4t]`` rather than
     ``[-1, 1]``, so ``x`` is divided by ``input_scale`` (default
-    ``3.0``) before it reaches the first SIREN layer, bringing it back
+    ``4.0``) before it reaches the first SIREN layer, bringing it back
     into the scale the initialisation expects.
 
     Eigenvector prediction head
@@ -145,7 +145,7 @@ class SirenPINN(nn.Module):
         hidden_features: int = 32,
         hidden_layers: int = 2,
         hidden_omega_0: float = 1.0,
-        input_scale: float = 3.0,
+        input_scale: float = 4.0,
     ) -> None:
         """Initialise the single-head SIREN PINN.
 
@@ -164,13 +164,13 @@ class SirenPINN(nn.Module):
                 first SIREN layer. The standard SIREN initialisation
                 (see :class:`SineLayer`) is calibrated for roughly
                 unit-scale inputs; without this rescaling, an input
-                domain of e.g. ``mu`` in ``[-3, 3]`` combined with the
+                domain of e.g. ``mu`` in ``[-4, 4]`` combined with the
                 first layer's ``omega_0=30`` drives the first sine
                 activation through dozens of oscillation cycles at
                 initialisation, well outside the regime the SIREN
-                scheme was designed for. The default of ``3.0`` matches
+                scheme was designed for. The default of ``4.0`` matches
                 this project's standard ``mu`` sampling domain,
-                ``[-3, 3]``; override it if a different physical domain
+                ``[-4t, 4t]``; override it if a different physical domain
                 is used.
         """
         super().__init__()
