@@ -31,7 +31,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, edge_weight
 
 
 @dataclass
@@ -63,13 +63,6 @@ class SeedDispersion:
     edge_weight_std: npt.NDArray[np.float64]
     n_seeds: int
     transition: float
-
-
-def _edge_sites(n_sites: int, n_edge_sites: int) -> npt.NDArray[np.int64]:
-    """Site indices counted as edge sites at both ends of the chain."""
-    return np.concatenate(
-        [np.arange(n_edge_sites), np.arange(n_sites - n_edge_sites, n_sites)]
-    )
 
 
 def sweep_seed_dispersion(
@@ -107,8 +100,6 @@ def sweep_seed_dispersion(
         raise ValueError("need at least two seeds to measure dispersion")
 
     mu_grid = np.asarray(mu_grid, dtype=float)
-    n_sites = hamiltonian.n_sites
-    edge = _edge_sites(n_sites, n_edge_sites)
     mu_tensor = torch.tensor(mu_grid[:, None], dtype=torch.float32, device=device)
 
     energies = []
@@ -118,13 +109,10 @@ def sweep_seed_dispersion(
         adapter.to(device).eval()
         with torch.no_grad():
             e_pred, psi_pred = adapter(mu_tensor)
-        density = (psi_pred.detach().cpu().numpy()) ** 2  # (n_mu, 2N)
+        psi = psi_pred.detach().cpu().numpy()  # (n_mu, 2N)
         energies.append(np.abs(e_pred.detach().cpu().numpy().reshape(-1)))
-        densities.append(density)
-        edge_weights.append(
-            density[:, :n_sites][:, edge].sum(axis=1)
-            + density[:, n_sites:][:, edge].sum(axis=1)
-        )
+        densities.append(psi**2)
+        edge_weights.append(edge_weight(psi, n_edge_sites))
 
     energy_stack = np.stack(energies)  # (n_seed, n_mu)
     density_stack = np.stack(densities)  # (n_seed, n_mu, 2N)

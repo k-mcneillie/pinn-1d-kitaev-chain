@@ -14,11 +14,7 @@ from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 from kitaev.models import SirenPINNDualHead
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
-from kitaev.training.trainer import (
-    UnifiedTrainer,
-    _build_kitaev_operators,
-    _ExampleSirenStandIn,
-)
+from kitaev.training.trainer import UnifiedTrainer
 
 _UNSET = object()
 
@@ -118,7 +114,7 @@ def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
 
     Separate from `trainer_factory` because `SemiSupervisedLoss` needs a
     dual-head model (predicting both energy and psi), unlike the
-    single-head `_ExampleSirenStandIn` used everywhere else in this file.
+    single-head `SirenPINN` used everywhere else in this file.
     """
 
     def _make(config=_UNSET) -> tuple[UnifiedTrainer, object]:
@@ -706,87 +702,3 @@ def test_finalise_model_keeps_final_state_when_restore_best_false(
     log_text = _read_log(session)
     assert "Loaded best model state" not in log_text
     assert "Keeping final-epoch state" in log_text
-
-
-# ---------------------------------------------------------------------------
-# _build_kitaev_operators
-# ---------------------------------------------------------------------------
-
-
-def test_build_kitaev_operators_shapes() -> None:
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(4, hopping=1.0, pairing=0.5)
-    assert H_base.shape == (8, 8)
-    assert H_mu_diag.shape == (8, 8)
-    assert Xi.shape == (8, 8)
-
-
-def test_build_kitaev_operators_h_base_is_symmetric() -> None:
-    H_base, _, _ = _build_kitaev_operators(4, hopping=1.0, pairing=0.5)
-    assert torch.allclose(H_base, H_base.T)
-
-
-def test_build_kitaev_operators_h_mu_diag_sign_pattern() -> None:
-    n_sites = 4
-    _, H_mu_diag, _ = _build_kitaev_operators(n_sites, hopping=1.0, pairing=0.5)
-
-    diagonal = H_mu_diag.diagonal()
-    assert torch.all(diagonal[:n_sites] == -1.0)
-    assert torch.all(diagonal[n_sites:] == 1.0)
-    off_diagonal = H_mu_diag - torch.diag(diagonal)
-    assert torch.all(off_diagonal == 0.0)
-
-
-def test_build_kitaev_operators_xi_block_structure() -> None:
-    n_sites = 4
-    _, _, Xi = _build_kitaev_operators(n_sites, hopping=1.0, pairing=0.5)
-
-    assert torch.equal(Xi[:n_sites, n_sites:], torch.eye(n_sites))
-    assert torch.equal(Xi[n_sites:, :n_sites], torch.eye(n_sites))
-    assert torch.all(Xi[:n_sites, :n_sites] == 0.0)
-    assert torch.all(Xi[n_sites:, n_sites:] == 0.0)
-    assert torch.equal(Xi, Xi.T)
-
-
-def test_build_kitaev_operators_explicit_entries() -> None:
-    n_sites = 3
-    H_base, _, _ = _build_kitaev_operators(n_sites, hopping=1.0, pairing=0.5)
-
-    assert H_base[0, 1] == -1.0
-    assert H_base[1, 0] == -1.0
-    assert H_base[0, n_sites + 1] == 0.5
-    assert H_base[n_sites + 1, 0] == 0.5
-    assert H_base[1, n_sites] == -0.5
-    assert H_base[n_sites, 1] == -0.5
-
-
-def test_build_kitaev_operators_single_site_edge_case() -> None:
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(1, hopping=1.0, pairing=0.5)
-    assert H_base.shape == (2, 2)
-    assert torch.all(H_base == 0.0)
-    assert H_mu_diag.shape == (2, 2)
-    assert Xi.shape == (2, 2)
-
-
-# ---------------------------------------------------------------------------
-# _ExampleSirenStandIn
-# ---------------------------------------------------------------------------
-
-
-def test_example_siren_stand_in_forward_output_shape() -> None:
-    model = _ExampleSirenStandIn(n_sites=3, hidden_features=8)
-    output = model(torch.rand(5, 1))
-    assert output.shape == (5, 6)
-
-
-def test_example_siren_stand_in_output_is_unit_l2_normalised() -> None:
-    model = _ExampleSirenStandIn(n_sites=3, hidden_features=8)
-    output = model(torch.rand(5, 1))
-    norms = torch.norm(output, dim=-1)
-    assert torch.allclose(norms, torch.ones(5), atol=1e-5)
-
-
-def test_example_siren_stand_in_default_hidden_features_is_64() -> None:
-    model = _ExampleSirenStandIn(n_sites=2)
-    assert model.net[0].out_features == 64
-    output = model(torch.rand(3, 1))
-    assert output.shape == (3, 4)

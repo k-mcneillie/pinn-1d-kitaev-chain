@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev.analytical import bdg_operator_split
 from kitaev.models import SirenPINN, SirenPINNNambuFolded
 from kitaev.training.loss.losses import NambuFSMLoss
-from kitaev.training.trainer import _build_kitaev_operators
 
 N_SITES = 4
 HOPPING = 1.0
@@ -20,7 +20,7 @@ METRIC_KEYS = {"fsm", "var", "lam_mean"}
 
 @pytest.fixture
 def operators() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    return _build_kitaev_operators(N_SITES, hopping=HOPPING, pairing=PAIRING)
+    return bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ class _ExactLowestEigenvector(torch.nn.Module):
         self.n_sites = n_sites
 
     def forward(self, mu_batch: torch.Tensor) -> torch.Tensor:
-        H_base, H_mu_diag, _ = _build_kitaev_operators(
+        H_base, H_mu_diag, _ = bdg_operator_split(
             self.n_sites, hopping=HOPPING, pairing=PAIRING
         )
         vectors = []
@@ -147,7 +147,7 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     """Feeding the exact lowest eigenvector leaves fsm ~ lambda_1^2 and var ~ 0."""
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(
+    H_base, H_mu_diag, Xi = bdg_operator_split(
         N_SITES, hopping=HOPPING, pairing=PAIRING
     )
     exact = _ExactLowestEigenvector(N_SITES)

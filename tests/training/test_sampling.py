@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from kitaev.analytical import bdg_operator_split
 from kitaev.data.mu_sampler import MuSampler
 from kitaev.data.sampling_region import SamplingRegion
 from kitaev.models import SirenPINNChiral
@@ -20,7 +21,7 @@ from kitaev.training.sampling import (
     build_sampling,
     streaming_dataloader,
 )
-from kitaev.training.trainer import UnifiedTrainer, _build_kitaev_operators
+from kitaev.training.trainer import UnifiedTrainer
 
 REGIONS = (
     SamplingRegion(low=0.05, high=4.0, weight=1.0),
@@ -235,7 +236,7 @@ def test_trainer_invokes_callbacks_each_epoch_in_order(
 ) -> None:
     n_sites = 4
     model = SirenPINNChiral(n_sites=n_sites, hidden_features=8, hidden_layers=1)
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(n_sites, 1.0, 0.5)
+    H_base, H_mu_diag, Xi = bdg_operator_split(n_sites, 1.0, 0.5)
     loader, strategy_callbacks = build_sampling(
         SamplingConfig(mode="infinite", batch_size=32, steps_per_epoch=2), REGIONS
     )

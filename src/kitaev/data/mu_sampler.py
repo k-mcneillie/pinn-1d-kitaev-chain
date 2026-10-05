@@ -7,8 +7,9 @@ from torch import Tensor
 
 from .sampling_region import SamplingRegion
 
+#: The study's training domain, -4t < mu < 4t at t = 1, as one uniform region.
 DEFAULT_KITAEV_REGIONS: tuple[SamplingRegion, ...] = (
-    SamplingRegion(low=-3.0, high=3.0, weight=1),
+    SamplingRegion(low=-4.0, high=4.0, weight=1),
 )
 
 

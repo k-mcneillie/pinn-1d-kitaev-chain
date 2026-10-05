@@ -7,7 +7,13 @@ import numpy as np
 import torch
 from numpy.linalg import eigvalsh
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_block_batched
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    bdg_block_batched,
+    bdg_operator_split,
+    edge_sites,
+    edge_weight,
+)
 
 
 class TestKitaevChainHamiltonian(TestCase):  # noqa: N806
@@ -214,6 +220,125 @@ class TestBdgBlockBatched(TestCase):  # noqa: N806
         out = bdg_block_batched(mu, 3)
         self.assertEqual(out.dtype, torch.float64)
         self.assertEqual(out.device, mu.device)
+
+
+class TestBdgOperatorSplit(TestCase):
+    """Tests for the constant (H_base, H_mu_diag, Xi) training operators."""
+
+    def test_shapes(self):
+        H_base, H_mu_diag, Xi = bdg_operator_split(4, hopping=1.0, pairing=0.5)
+        assert H_base.shape == (8, 8)
+        assert H_mu_diag.shape == (8, 8)
+        assert Xi.shape == (8, 8)
+
+    def test_h_base_is_symmetric(self):
+        H_base, _, _ = bdg_operator_split(4, hopping=1.0, pairing=0.5)
+        assert torch.allclose(H_base, H_base.T)
+
+    def test_h_mu_diag_sign_pattern(self):
+        n_sites = 4
+        _, H_mu_diag, _ = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        diagonal = H_mu_diag.diagonal()
+        assert torch.all(diagonal[:n_sites] == -1.0)
+        assert torch.all(diagonal[n_sites:] == 1.0)
+        off_diagonal = H_mu_diag - torch.diag(diagonal)
+        assert torch.all(off_diagonal == 0.0)
+
+    def test_xi_block_structure(self):
+        n_sites = 4
+        _, _, Xi = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        assert torch.equal(Xi[:n_sites, n_sites:], torch.eye(n_sites))
+        assert torch.equal(Xi[n_sites:, :n_sites], torch.eye(n_sites))
+        assert torch.all(Xi[:n_sites, :n_sites] == 0.0)
+        assert torch.all(Xi[n_sites:, n_sites:] == 0.0)
+        assert torch.equal(Xi, Xi.T)
+
+    def test_explicit_entries(self):
+        n_sites = 3
+        H_base, _, _ = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
+
+        assert H_base[0, 1] == -1.0
+        assert H_base[1, 0] == -1.0
+        assert H_base[0, n_sites + 1] == 0.5
+        assert H_base[n_sites + 1, 0] == 0.5
+        assert H_base[1, n_sites] == -0.5
+        assert H_base[n_sites, 1] == -0.5
+
+    def test_single_site_edge_case(self):
+        H_base, H_mu_diag, Xi = bdg_operator_split(1, hopping=1.0, pairing=0.5)
+        assert H_base.shape == (2, 2)
+        assert torch.all(H_base == 0.0)
+        assert H_mu_diag.shape == (2, 2)
+        assert Xi.shape == (2, 2)
+
+    def test_float64_build_keeps_full_precision(self):
+        # 0.3 is not exact in float32; a float64 build must not inherit that.
+        n_sites = 3
+        ops = bdg_operator_split(n_sites, hopping=1.0, pairing=0.3, dtype=torch.float64)
+        assert all(op.dtype == torch.float64 for op in ops)
+        assert ops[0][0, n_sites + 1].item() == 0.3
+
+
+class TestEdgeWeight(TestCase):
+    """Tests for the end-site probability of a [particle | hole] vector."""
+
+    def test_counts_both_sectors_at_both_ends_only(self):
+        n_sites, dim = 6, 12
+        psi = np.zeros((4, dim))
+        psi[0, 0] = 1.0  # particle, left end
+        psi[1, n_sites + n_sites - 1] = 1.0  # hole, right end
+        psi[2, 3] = 1.0  # particle, bulk
+        psi[3] = 1.0 / np.sqrt(dim)  # uniform: 8 of 12 entries are edge
+        np.testing.assert_allclose(edge_weight(psi, 2), [1.0, 1.0, 0.0, 8 / 12])
+
+    def test_matches_edge_sites_and_broadcasts(self):
+        np.testing.assert_array_equal(edge_sites(6, 2), [0, 1, 4, 5])
+        psi = np.random.default_rng(0).normal(size=(3, 5, 12))
+        self.assertEqual(edge_weight(psi).shape, (3, 5))
+
+
+class TestBdgEncodingsAgree(TestCase):
+    """The three encodings of H(mu) are one matrix, and Xi is its PH symmetry.
+
+    Distinct t and delta (and delta not exact in binary) so a swapped or
+    rescaled term cannot hide.
+    """
+
+    N_SITES = 6
+    HOPPING = 1.3
+    PAIRING = 0.3
+    MUS = (-3.5, -2.0, -0.7, 0.0, 1.1, 2.0, 3.9)
+
+    def setUp(self):
+        self.H_base, self.H_mu_diag, self.Xi = (
+            op.numpy()
+            for op in bdg_operator_split(
+                self.N_SITES, self.HOPPING, self.PAIRING, dtype=torch.float64
+            )
+        )
+
+    def test_split_batched_and_reference_builds_agree(self):
+        reference = KitaevChainHamiltonian(self.N_SITES, self.HOPPING, self.PAIRING)
+        batched = bdg_block_batched(
+            torch.tensor(self.MUS, dtype=torch.float64),
+            self.N_SITES,
+            self.HOPPING,
+            self.PAIRING,
+        ).numpy()
+        for i, mu in enumerate(self.MUS):
+            exact = reference.build(mu)
+            np.testing.assert_allclose(self.H_base + mu * self.H_mu_diag, exact)
+            np.testing.assert_allclose(batched[i], exact)
+
+    def test_xi_is_an_orthogonal_particle_hole_symmetry(self):
+        # Xi H Xi = -H with Xi orthogonal: why the particle-hole residual
+        # equals the variance term and carries no independent gradient.
+        np.testing.assert_allclose(self.Xi @ self.Xi.T, np.eye(2 * self.N_SITES))
+        for mu in self.MUS:
+            H = self.H_base + mu * self.H_mu_diag
+            np.testing.assert_allclose(self.Xi @ H @ self.Xi, -H, atol=1e-15)
 
 
 if __name__ == "__main__":

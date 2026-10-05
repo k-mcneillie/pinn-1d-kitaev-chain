@@ -42,7 +42,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, edge_weight
 
 from .callbacks import TrainingCallback
 from .utils import TrainingHistory
@@ -120,14 +120,6 @@ class BdGEvaluationProbe(TrainingCallback):
         self.mu_grid = np.asarray(mu_grid, dtype=float)
         self._transition = 2.0 * hopping
 
-        edge = np.concatenate(
-            [
-                np.arange(n_edge_sites),
-                np.arange(n_sites - n_edge_sites, n_sites),
-            ]
-        )
-        self._edge_sites = edge
-
         hamiltonian = KitaevChainHamiltonian(
             n_sites=n_sites, hopping=hopping, pairing=pairing
         )
@@ -138,10 +130,7 @@ class BdGEvaluationProbe(TrainingCallback):
         for i, mu in enumerate(self.mu_grid):
             eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
             self._e_exact[i] = eigenvalues[n_sites]
-            psi = eigenvectors[:, n_sites]
-            self._edge_exact[i] = (psi[:n_sites][edge] ** 2).sum() + (
-                psi[n_sites:][edge] ** 2
-            ).sum()
+            self._edge_exact[i] = edge_weight(eigenvectors[:, n_sites], n_edge_sites)
             self._near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
 
         self._calls = 0
@@ -190,16 +179,12 @@ class BdGEvaluationProbe(TrainingCallback):
 
         abs_err = np.abs(e_pred - self._e_exact)
         # The transition sits at |mu| = 2t, so the phase split is on the
-        # magnitude: this stays correct for a two-sided grid (e.g. the
-        # dual-head model's [-3, 3] domain), where mu < -2t is trivial too.
+        # magnitude: this stays correct for a two-sided grid (e.g. the full
+        # [-4t, 4t] domain), where mu < -2t is trivial too.
         topological = np.abs(self.mu_grid) < self._transition
         trivial = ~topological
 
-        n_sites = self.n_sites
-        edge = self._edge_sites
-        edge_pred = (psi_unit[:, :n_sites][:, edge] ** 2).sum(axis=1) + (
-            psi_unit[:, n_sites:][:, edge] ** 2
-        ).sum(axis=1)
+        edge_pred = edge_weight(psi_unit, self.n_edge_sites)
         edge_err = np.abs(edge_pred - self._edge_exact)
 
         projection = np.einsum("gij,gi->gj", self._near_zero, psi_unit)

@@ -7,9 +7,9 @@ import math
 import pytest
 import torch
 
-from kitaev.models import SirenPINNDualHead
+from kitaev.analytical import bdg_operator_split
+from kitaev.models import SirenPINN, SirenPINNDualHead
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedLoss
-from kitaev.training.trainer import _build_kitaev_operators, _ExampleSirenStandIn
 
 N_SITES = 2
 HIDDEN_FEATURES = 4
@@ -19,12 +19,14 @@ SEMI_SUPERVISED_METRIC_KEYS = {"e", "psi", "res", "ph", "physics_wt"}
 
 @pytest.fixture
 def kitaev_operators_cpu() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    return _build_kitaev_operators(N_SITES, hopping=1.0, pairing=0.5)
+    return bdg_operator_split(N_SITES, hopping=1.0, pairing=0.5)
 
 
 @pytest.fixture
-def tiny_model() -> _ExampleSirenStandIn:
-    return _ExampleSirenStandIn(N_SITES, HIDDEN_FEATURES)
+def tiny_model() -> SirenPINN:
+    return SirenPINN(
+        n_sites=2 * N_SITES, hidden_features=HIDDEN_FEATURES, hidden_layers=1
+    )
 
 
 @pytest.fixture

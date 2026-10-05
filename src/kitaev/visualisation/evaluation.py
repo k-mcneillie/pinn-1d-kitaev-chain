@@ -14,7 +14,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, edge_sites, edge_weight
 
 
 @dataclass
@@ -289,7 +289,7 @@ class SeedDensitySweep:
         """
         n_sites = len(self.sites)
         if end == "both":
-            cols = _edge_sites(n_sites, n_edge_sites)
+            cols = edge_sites(n_sites, n_edge_sites)
         elif end == "left":
             cols = np.arange(n_edge_sites)
         elif end == "right":
@@ -309,13 +309,6 @@ def _model_dtype(model: torch.nn.Module) -> torch.dtype:
     """The model's parameter dtype, or the default if it is parameter-free."""
     param = next(model.parameters(), None)
     return param.dtype if param is not None else torch.get_default_dtype()
-
-
-def _edge_sites(n_sites: int, n_edge_sites: int) -> npt.NDArray[np.int64]:
-    """Site indices counted as "edge" at both ends of the chain."""
-    return np.concatenate(
-        [np.arange(n_edge_sites), np.arange(n_sites - n_edge_sites, n_sites)]
-    )
 
 
 def sweep_energy_and_edge_weight(
@@ -347,21 +340,14 @@ def sweep_energy_and_edge_weight(
     Returns:
         The populated sweep result.
     """
-    n_sites = hamiltonian.n_sites
-    split_index = n_sites
-    edge_sites = _edge_sites(n_sites, n_edge_sites)
+    split_index = hamiltonian.n_sites
 
     energy_exact = np.zeros_like(mu_sweep)
     edge_weight_exact = np.zeros_like(mu_sweep)
     for i, mu in enumerate(mu_sweep):
         eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
         energy_exact[i] = eigenvalues[split_index]
-        psi = eigenvectors[:, split_index]
-        particle_prob = psi[:n_sites] ** 2
-        hole_prob = psi[n_sites:] ** 2
-        edge_weight_exact[i] = (
-            particle_prob[edge_sites].sum() + hole_prob[edge_sites].sum()
-        )
+        edge_weight_exact[i] = edge_weight(eigenvectors[:, split_index], n_edge_sites)
 
     model.eval()
     with torch.no_grad():
@@ -370,13 +356,9 @@ def sweep_energy_and_edge_weight(
         )
         energy_pred_t, psi_pred_t = model(mu_tensor)
         energy_pred = energy_pred_t.cpu().numpy().flatten()
-        prob_pred = (psi_pred_t**2).cpu().numpy()
+        psi_pred = psi_pred_t.cpu().numpy()
 
-    particle_prob_pred = prob_pred[:, :n_sites]
-    hole_prob_pred = prob_pred[:, n_sites:]
-    edge_weight_pred = particle_prob_pred[:, edge_sites].sum(axis=1) + hole_prob_pred[
-        :, edge_sites
-    ].sum(axis=1)
+    edge_weight_pred = edge_weight(psi_pred, n_edge_sites)
 
     return EnergyEdgeWeightSweep(
         mu_sweep=mu_sweep,
@@ -636,7 +618,6 @@ def sweep_spectrum(
     mu_grid = np.asarray(mu_grid, dtype=float)
     n_sites = hamiltonian.n_sites
     split_index = n_sites
-    edge_sites = _edge_sites(n_sites, n_edge_sites)
 
     energy_exact = np.zeros_like(mu_grid)
     edge_weight_exact = np.zeros_like(mu_grid)
@@ -644,10 +625,7 @@ def sweep_spectrum(
     for i, mu in enumerate(mu_grid):
         eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
         energy_exact[i] = eigenvalues[split_index]
-        psi = eigenvectors[:, split_index]
-        edge_weight_exact[i] = (psi[:n_sites][edge_sites] ** 2).sum() + (
-            psi[n_sites:][edge_sites] ** 2
-        ).sum()
+        edge_weight_exact[i] = edge_weight(eigenvectors[:, split_index], n_edge_sites)
         near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
 
     model.eval()
@@ -665,9 +643,7 @@ def sweep_spectrum(
     energy_pred = np.abs(energy_pred_signed)
     abs_error = np.abs(energy_pred - energy_exact)
 
-    edge_weight_pred = (psi_unit[:, :n_sites][:, edge_sites] ** 2).sum(axis=1) + (
-        psi_unit[:, n_sites:][:, edge_sites] ** 2
-    ).sum(axis=1)
+    edge_weight_pred = edge_weight(psi_unit, n_edge_sites)
 
     projection = np.einsum("gij,gi->gj", near_zero, psi_unit)
     subspace_fidelity = np.linalg.norm(projection, axis=1)

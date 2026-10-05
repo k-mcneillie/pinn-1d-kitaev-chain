@@ -3,7 +3,6 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -12,13 +11,9 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader
 
-from kitaev.data.generators.unsupervised import UnsupervisedMuGenerator
-from kitaev.data.mu_sampler import MuSampler
-from kitaev.data.sampling_region import TRANSITION_FOCUSED_REGIONS
-
 from .callbacks import TrainingCallback
 from .config import TrainerConfig, TwoPhaseConfig
-from .loss import BaseLoss, PinnedFSMLoss
+from .loss import BaseLoss
 from .utils import EarlyStopping, EpochAccumulator, TrainingHistory
 
 
@@ -29,9 +24,8 @@ class UnifiedTrainer:
     This class never constructs, queries, or stores a ``torch.device``.
     All placement (CPU/CUDA/MPS/multi-GPU/TPU, and optionally mixed
     precision) is the responsibility of the ``Accelerator`` instance
-    passed in, which is created once by the caller — see the
-    ``if __name__ == "__main__"`` block at the bottom of this module for
-    where that instantiation belongs in a full pipeline. Model,
+    passed in, which is created once by the caller (see
+    ``experiments/four_model_comparison.py``). Model,
     optimiser, and (if given) scheduler are handed to
     ``accelerator.prepare`` in the constructor; dataloaders are prepared
     lazily inside :meth:`fit`, since they are not always known at
@@ -767,135 +761,3 @@ def run_two_phase(
     )
 
     return model, _concat_histories(phase_one.history, phase_two.history)
-
-
-# ======================================================================
-# 4. Example usage
-# ======================================================================
-
-
-def _build_kitaev_operators(
-    n_sites: int, hopping: float, pairing: float
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Builds the batched-Hamiltonian pieces (H_base, H_mu_diag, Xi) on the CPU.
-
-    These are moved onto ``accelerator.device`` once, by the caller, in
-    the example below — building them here on the CPU keeps this helper
-    itself free of any device decision, consistent with the rest of the
-    module.
-
-    Args:
-        n_sites: Number of physical lattice sites, N.
-        hopping: Hopping amplitude, t.
-        pairing: Pairing amplitude, delta.
-
-    Returns:
-        Tuple of ``(H_base, H_mu_diag, Xi)``, each of shape
-        ``(2*n_sites, 2*n_sites)``.
-    """
-    dim = 2 * n_sites
-    H_base = torch.zeros((dim, dim), dtype=torch.float32)
-    for i in range(n_sites - 1):
-        H_base[i, i + 1] = H_base[i + 1, i] = -hopping
-        H_base[n_sites + i, n_sites + i + 1] = H_base[n_sites + i + 1, n_sites + i] = (
-            hopping
-        )
-        H_base[i, n_sites + i + 1] = pairing
-        H_base[n_sites + i + 1, i] = pairing
-        H_base[i + 1, n_sites + i] = -pairing
-        H_base[n_sites + i, i + 1] = -pairing
-
-    mu_diag = torch.zeros(dim, dtype=torch.float32)
-    mu_diag[:n_sites] = -1.0
-    mu_diag[n_sites:] = 1.0
-    H_mu_diag = torch.diag(mu_diag)
-
-    Xi = torch.zeros((dim, dim), dtype=torch.float32)
-    Xi[:n_sites, n_sites:] = torch.eye(n_sites)
-    Xi[n_sites:, :n_sites] = torch.eye(n_sites)
-
-    return H_base, H_mu_diag, Xi
-
-
-class _ExampleSirenStandIn(nn.Module):
-    """Minimal placeholder model, standing in for the project's real SirenPINN.
-
-    Replace with the actual SIREN-based model (built from ``SineLayer``)
-    when wiring this trainer into the real pipeline — this stand-in
-    exists purely so the example below is runnable end to end without
-    depending on that module.
-    """
-
-    def __init__(self, n_sites: int, hidden_features: int = 64) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(1, hidden_features),
-            nn.Tanh(),
-            nn.Linear(hidden_features, hidden_features),
-            nn.Tanh(),
-            nn.Linear(hidden_features, 2 * n_sites),
-        )
-
-    def forward(self, mu: torch.Tensor) -> torch.Tensor:
-        psi = self.net(mu)
-        normalised: torch.Tensor = psi / torch.norm(psi, dim=-1, keepdim=True)
-        return normalised
-
-
-def main() -> None:  # pragma: no cover
-    """End-to-end example: build operators, model, and trainer, then fit.
-
-    This is the "step 3, right before training" orchestration point
-    referred to earlier: the single place a ``torch.device`` decision
-    (via ``Accelerator``) is made, with every downstream object either
-    constructed already on that device or handed to
-    ``accelerator.prepare`` so it becomes so.
-    """
-
-    repo_root = Path(__file__).resolve().parents[3]
-    session = Session(
-        name="Test",
-        output_root=repo_root / "results" / "logs",
-    )
-
-    accelerator = Accelerator()
-
-    n_sites = 20
-    H_base, H_mu_diag, Xi = _build_kitaev_operators(n_sites, hopping=1.0, pairing=0.5)
-    H_base = H_base.to(accelerator.device)
-    H_mu_diag = H_mu_diag.to(accelerator.device)
-    Xi = Xi.to(accelerator.device)
-
-    sampler = MuSampler(TRANSITION_FOCUSED_REGIONS)
-    generator = UnsupervisedMuGenerator(sampler=sampler)
-    train_loader = generator.dataloader(total_samples=4096, batch_size=1024)
-    val_loader = generator.dataloader(total_samples=512, batch_size=1024)
-
-    model = _ExampleSirenStandIn(n_sites=n_sites)
-    loss_fn = PinnedFSMLoss(total_epochs=3000, anneal_duration=2000)
-    optimiser = optim.AdamW(model.parameters(), lr=8e-4, weight_decay=1e-6)
-    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimiser, T_max=3000)
-    config = TrainerConfig(
-        epochs=3000, print_freq=500, patience=300, grad_clip_norm=1.0
-    )
-
-    trainer = UnifiedTrainer(
-        session=session,
-        accelerator=accelerator,
-        model=model,
-        loss_fn=loss_fn,
-        optimiser=optimiser,
-        scheduler=scheduler,
-        config=config,
-    )
-
-    trained_model = trainer.fit(
-        train_loader, H_base, H_mu_diag, Xi, val_loader=val_loader
-    )
-
-    print(trained_model)
-    print({key: values[-1] for key, values in trainer.history.as_dict().items()})
-
-
-if __name__ == "__main__":  # pragma: no cover
-    main()

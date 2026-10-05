@@ -254,9 +254,9 @@ def bdg_block_batched(
     to machine precision.
 
     Used to attach a Rayleigh-quotient energy to a bare-eigenvector model
-    via :class:`kitaev.models.RayleighEnergyAdapter`; it does not replace
-    the ``(H_base, H_mu_diag, Xi)`` triple that ``UnifiedTrainer`` and the
-    Nambu-basis losses build for themselves.
+    via :class:`kitaev.models.RayleighEnergyAdapter`; training instead uses
+    the fixed ``(H_base, H_mu_diag, Xi)`` triple from
+    :func:`bdg_operator_split`.
 
     Args:
         mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -293,3 +293,81 @@ def bdg_block_batched(
     block[:, n_sites + diag, n_sites + diag] = mu.unsqueeze(-1)
 
     return block
+
+
+def bdg_operator_split(
+    n_sites: int,
+    hopping: float,
+    pairing: float,
+    *,
+    dtype: torch.dtype = torch.float32,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
+
+    ``H(mu) = H_base + mu * H_mu_diag`` is affine in ``mu``, so the trainer
+    and the Nambu-basis losses form the batched Hamiltonian from these two
+    fixed matrices. ``Xi`` is the particle-hole operator, which swaps the
+    particle and hole blocks. Built on the CPU; callers move them to their
+    device.
+
+    Args:
+        n_sites: Number of physical lattice sites, N.
+        hopping: Hopping amplitude, t.
+        pairing: Pairing amplitude, delta.
+        dtype: Build in this dtype directly. Casting a float32 build up
+            to float64 afterwards would keep float32 rounding of ``hopping``
+            and ``pairing``.
+
+    Returns:
+        Tuple of ``(H_base, H_mu_diag, Xi)``, each of shape
+        ``(2*n_sites, 2*n_sites)``.
+    """
+    dim = 2 * n_sites
+    H_base = torch.zeros((dim, dim), dtype=dtype)
+    for i in range(n_sites - 1):
+        H_base[i, i + 1] = H_base[i + 1, i] = -hopping
+        H_base[n_sites + i, n_sites + i + 1] = H_base[n_sites + i + 1, n_sites + i] = (
+            hopping
+        )
+        H_base[i, n_sites + i + 1] = pairing
+        H_base[n_sites + i + 1, i] = pairing
+        H_base[i + 1, n_sites + i] = -pairing
+        H_base[n_sites + i, i + 1] = -pairing
+
+    mu_diag = torch.zeros(dim, dtype=dtype)
+    mu_diag[:n_sites] = -1.0
+    mu_diag[n_sites:] = 1.0
+    H_mu_diag = torch.diag(mu_diag)
+
+    Xi = torch.zeros((dim, dim), dtype=dtype)
+    Xi[:n_sites, n_sites:] = torch.eye(n_sites, dtype=dtype)
+    Xi[n_sites:, :n_sites] = torch.eye(n_sites, dtype=dtype)
+
+    return H_base, H_mu_diag, Xi
+
+
+def edge_sites(n_sites: int, n_edge_sites: int) -> np.ndarray:
+    """Indices of the outermost ``n_edge_sites`` sites at each end of the chain."""
+    return np.concatenate(
+        [np.arange(n_edge_sites), np.arange(n_sites - n_edge_sites, n_sites)]
+    )
+
+
+def edge_weight(psi: np.ndarray, n_edge_sites: int = 2) -> np.ndarray:
+    """Probability on the chain's end sites, particle plus hole sector.
+
+    Args:
+        psi: Nambu-basis vectors laid out ``[particle | hole]``, shape
+            ``(..., 2N)``.
+        n_edge_sites: Sites counted at each end of the chain.
+
+    Returns:
+        The edge weight, shape ``psi.shape[:-1]``.
+    """
+    n_sites = psi.shape[-1] // 2
+    sites = edge_sites(n_sites, n_edge_sites)
+    density = psi**2
+    particle = density[..., :n_sites][..., sites].sum(axis=-1)
+    hole = density[..., n_sites:][..., sites].sum(axis=-1)
+    weight: np.ndarray = particle + hole
+    return weight
