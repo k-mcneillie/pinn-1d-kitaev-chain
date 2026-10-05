@@ -5,9 +5,8 @@ from .losses import (
     PinnedFSMLoss,
     SemiSupervisedFSMLoss,
     SemiSupervisedLoss,
-    chiral_pointwise_residual,
-    nambu_pointwise_residual,
 )
+from .residuals import chiral_pointwise_residual, nambu_pointwise_residual
 
 __all__ = [
     "BaseLoss",

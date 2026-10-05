@@ -682,7 +682,6 @@ RECIPES: dict[str, Recipe] = {
             n_sites=2 * N, hidden_features=64, hidden_layers=2, input_scale=4.0
         ),
         build_loss=lambda tp: PinnedFSMLoss(
-            total_epochs=tp.adam_epochs,
             anneal_duration=max(1, int(tp.adam_epochs * 2 / 3)),
         ),
         build_adapt=lambda m: RayleighEnergyAdapter(
@@ -759,7 +758,6 @@ RECIPES: dict[str, Recipe] = {
             n_sites=2 * N, hidden_features=64, hidden_layers=2, input_scale=4.0
         ),
         build_loss=lambda tp: SemiSupervisedFSMLoss(
-            total_epochs=tp.adam_epochs,
             anneal_duration=max(1, tp.adam_epochs // 3),
         ),
         build_adapt=lambda m: RayleighEnergyAdapter(

@@ -2,9 +2,32 @@ from __future__ import annotations
 
 import torch
 
-from kitaev.analytical import bdg_block_batched, chiral_block_matvec
+from kitaev.analytical import chiral_block_matvec
 
-from . import BaseLoss
+from .base import BaseLoss
+
+
+def batched_hamiltonian(
+    H_base: torch.Tensor, H_mu_diag: torch.Tensor, mu_batch: torch.Tensor
+) -> torch.Tensor:
+    """``H(mu) = H_base + mu * H_mu_diag`` for a ``(B, 1)`` batch: ``(B, 2N, 2N)``."""
+    return H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+
+
+def align_sign(psi_pred: torch.Tensor, psi_target: torch.Tensor) -> torch.Tensor:
+    """``psi_target`` with each row's overall sign matched to ``psi_pred``.
+
+    An eigenvector is defined only up to an overall sign, and the physics
+    residuals are invariant under ``psi -> -psi``, so nothing else breaks
+    that ambiguity. Without this alignment an MSE against the "wrong" sign
+    reports a large, misleading error (4x the mean squared amplitude of a
+    unit vector) for a prediction that is in fact the correct eigenstate.
+    The sign is chosen without gradient; a zero overlap keeps ``+1``.
+    """
+    with torch.no_grad():
+        sign = torch.sign(torch.sum(psi_pred * psi_target, dim=1, keepdim=True))
+        sign = torch.where(sign == 0, torch.ones_like(sign), sign)
+    return sign * psi_target
 
 
 class PinnedFSMLoss(BaseLoss):
@@ -18,26 +41,20 @@ class PinnedFSMLoss(BaseLoss):
     residual term are also included.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training
-            run is expected to last.
         anneal_duration: Number of epochs over which ``pin_weight``
             decays from ``1.0`` to ``0.01``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated
-                training run is expected to last.
             anneal_duration: Number of epochs over which ``pin_weight``
                 decays from ``1.0`` to ``0.01``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
@@ -72,7 +89,7 @@ class PinnedFSMLoss(BaseLoss):
             pin_weight = 0.01
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -171,7 +188,7 @@ class NambuFSMLoss(BaseLoss):
         del Xi, epoch
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -239,26 +256,20 @@ class SemiSupervisedLoss(BaseLoss):
     unsupervised-only batch.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training
-            run is expected to last.
         anneal_duration: Number of epochs over which ``physics_weight``
             rises from ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated
-                training run is expected to last.
             anneal_duration: Number of epochs over which
                 ``physics_weight`` rises from ``0.01`` to ``1.0``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
@@ -305,7 +316,7 @@ class SemiSupervisedLoss(BaseLoss):
             physics_weight = 1.0
 
         E_pred, psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         residual = H_psi - E_pred * psi_pred
@@ -319,23 +330,8 @@ class SemiSupervisedLoss(BaseLoss):
         if energy_batch is not None and psi_batch is not None:
             n_labeled = energy_batch.shape[0]
             loss_e = torch.nn.functional.mse_loss(E_pred[:n_labeled], energy_batch)
-
-            # An eigenvector is only defined up to an overall sign, and
-            # nothing else in this loss breaks that ambiguity: loss_res and
-            # loss_ph are both invariant under psi_pred -> -psi_pred (the
-            # residual itself flips sign, but its square does not), so
-            # enforcing a consistent sign convention is left entirely to
-            # loss_psi. Without this alignment, an MSE against the "wrong"
-            # sign of psi_batch would report a large, misleading error
-            # (exactly 4x the mean squared amplitude of a unit-norm vector)
-            # for a psi_pred that is in fact the correct eigenstate.
-            with torch.no_grad():
-                sign = torch.sign(
-                    torch.sum(psi_pred[:n_labeled] * psi_batch, dim=1, keepdim=True)
-                )
-                sign = torch.where(sign == 0, torch.ones_like(sign), sign)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], sign * psi_batch
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
             )
         else:
             loss_e = torch.zeros((), device=mu_batch.device)
@@ -423,26 +419,20 @@ class SemiSupervisedFSMLoss(BaseLoss):
     unused: this loss has no ``Xi`` term.
 
     Attributes:
-        total_epochs: Total number of epochs the associated training run
-            is expected to last.
         anneal_duration: Number of epochs over which ``w_phys`` rises from
             ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
-        total_epochs: int = 3000,
         anneal_duration: int = 2000,
     ) -> None:
         """Initialises the loss with its annealing schedule.
 
         Args:
-            total_epochs: Total number of epochs the associated training
-                run is expected to last.
             anneal_duration: Number of epochs over which ``w_phys`` rises
                 from ``0.01`` to ``1.0``.
         """
-        self.total_epochs = total_epochs
         self.anneal_duration = anneal_duration
 
     def __call__(
@@ -492,7 +482,7 @@ class SemiSupervisedFSMLoss(BaseLoss):
             physics_weight = 1.0
 
         psi_pred = model(mu_batch)
-        H_batch = H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -503,23 +493,8 @@ class SemiSupervisedFSMLoss(BaseLoss):
         if energy_batch is not None and psi_batch is not None:
             n_labeled = energy_batch.shape[0]
             loss_e = torch.nn.functional.mse_loss(E_rayleigh[:n_labeled], energy_batch)
-
-            # An eigenvector is only defined up to an overall sign, and
-            # nothing else in this loss breaks that ambiguity: loss_fsm and
-            # loss_var are both invariant under psi_pred -> -psi_pred (the
-            # residual flips sign, its square does not), so enforcing a
-            # consistent sign convention is left entirely to loss_psi.
-            # Without this alignment an MSE against the "wrong" sign of
-            # psi_batch would report a large, misleading error (exactly 4x
-            # the mean squared amplitude of a unit-norm vector) for a
-            # psi_pred that is in fact the correct eigenstate.
-            with torch.no_grad():
-                sign = torch.sign(
-                    torch.sum(psi_pred[:n_labeled] * psi_batch, dim=1, keepdim=True)
-                )
-                sign = torch.where(sign == 0, torch.ones_like(sign), sign)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], sign * psi_batch
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
             )
         else:
             loss_e = torch.zeros((), device=mu_batch.device)
@@ -653,97 +628,3 @@ class ChiralFSMLoss(BaseLoss):
             "var": loss_var.item(),
             "lam_mean": lam_rayleigh.abs().mean().item(),
         }
-
-
-def chiral_pointwise_residual(
-    model: torch.nn.Module,
-    mu_batch: torch.Tensor,
-    n_sites: int,
-    *,
-    hopping: float = 1.0,
-    pairing: float = 0.5,
-) -> torch.Tensor:
-    """Per-sample chiral physics residual for residual-adaptive sampling.
-
-    This is the same folded-spectrum + eigenvector-consistency quantity
-    :class:`ChiralFSMLoss` sums into a scalar, but kept **per mu**:
-
-        residual(mu) = ||h(mu) v||^2 + ||h(mu)^T u||^2
-                     + ||h(mu) v - lambda_R u||^2
-                     + ||h(mu)^T u - lambda_R v||^2
-
-    with ``(u, v)`` the model output at ``mu`` and
-    ``lambda_R = u^T h(mu) v``. Used by
-    :class:`kitaev.data.streaming.AdaptiveSampling` to find the mu values
-    where the model is currently doing worst.
-
-    Args:
-        model: A chiral model returning ``(u, v)`` for a mu batch.
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)``.
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
-
-    Returns:
-        A tensor of shape ``(batch_size,)`` of non-negative residuals.
-    """
-    del n_sites  # inferred from the model output; kept for signature parity
-
-    u, v = model(mu_batch)
-    h_v = chiral_block_matvec(mu_batch, v, hopping=hopping, pairing=pairing)
-    ht_u = chiral_block_matvec(
-        mu_batch, u, hopping=hopping, pairing=pairing, adjoint=True
-    )
-    lam = torch.sum(u * h_v, dim=1, keepdim=True)
-
-    fsm = (h_v**2).sum(dim=1) + (ht_u**2).sum(dim=1)
-    var = ((h_v - lam * u) ** 2).sum(dim=1) + ((ht_u - lam * v) ** 2).sum(dim=1)
-    residual: torch.Tensor = fsm + var
-    return residual
-
-
-def nambu_pointwise_residual(
-    model: torch.nn.Module,
-    mu_batch: torch.Tensor,
-    n_sites: int,
-    *,
-    hopping: float = 1.0,
-    pairing: float = 0.5,
-) -> torch.Tensor:
-    """Per-sample Nambu-basis eigen-residual, the counterpart of the chiral one.
-
-    This is the quantity :class:`NambuFSMLoss` averages into a scalar, kept
-    **per mu** so it can drive residual-adaptive sampling or serve as a
-    difficulty map for the interpretability pipeline::
-
-        residual(mu) = ||H(mu) psi||^2 + ||H(mu) psi - E_R psi||^2
-
-    with ``psi`` the model output at ``mu`` and ``E_R = psi^T H(mu) psi`` the
-    Rayleigh quotient. ``H(mu)`` is rebuilt from ``mu_batch`` via
-    :func:`kitaev.analytical.bdg_block_batched`, so no ``(H_base, H_mu_diag)``
-    pair has to be threaded through.
-
-    Args:
-        model: A model returning a ``(batch_size, 2 * n_sites)`` unit-norm
-            Nambu eigenvector for a mu batch, e.g.
-            :class:`kitaev.models.SirenPINN` or
-            :class:`kitaev.models.SirenPINNNambuFolded`. A dual-head model
-            must be wrapped so its ``forward`` returns only ``psi``.
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)``.
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
-
-    Returns:
-        A tensor of shape ``(batch_size,)`` of non-negative residuals.
-    """
-    psi = model(mu_batch)
-    h_batch = bdg_block_batched(mu_batch, n_sites, hopping, pairing)
-
-    h_psi = torch.bmm(h_batch, psi.unsqueeze(-1)).squeeze(-1)
-    e_rayleigh = torch.sum(psi * h_psi, dim=1, keepdim=True)
-
-    fsm = (h_psi**2).sum(dim=1)
-    var = ((h_psi - e_rayleigh * psi) ** 2).sum(dim=1)
-    residual: torch.Tensor = fsm + var
-    return residual

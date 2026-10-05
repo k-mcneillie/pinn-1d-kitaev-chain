@@ -33,7 +33,7 @@ def model() -> SirenPINN:
 
 @pytest.fixture
 def loss_fn() -> SemiSupervisedFSMLoss:
-    return SemiSupervisedFSMLoss(total_epochs=100, anneal_duration=10)
+    return SemiSupervisedFSMLoss(anneal_duration=10)
 
 
 @pytest.fixture
@@ -152,7 +152,7 @@ def test_exact_labels_drive_the_data_terms_to_zero(loss_fn) -> None:
 
 def test_loss_psi_is_invariant_to_the_label_sign(model, operators) -> None:
     """Flipping psi_batch -> -psi_batch leaves loss_psi unchanged (detached align)."""
-    loss_fn = SemiSupervisedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedFSMLoss(anneal_duration=10)
     H_base, H_mu_diag, Xi = operators
     torch.manual_seed(3)
     mu_batch = torch.rand(6, 1) * 8.0 - 4.0
@@ -185,7 +185,7 @@ def test_loss_psi_is_invariant_to_the_label_sign(model, operators) -> None:
 
 def test_physics_weight_anneal_schedule(model, mu_batch, operators) -> None:
     H_base, H_mu_diag, Xi = operators
-    loss_fn = SemiSupervisedFSMLoss(total_epochs=100, anneal_duration=10)
+    loss_fn = SemiSupervisedFSMLoss(anneal_duration=10)
 
     _, m0 = loss_fn(model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
     _, m_mid = loss_fn(model, mu_batch, H_base, H_mu_diag, Xi, epoch=5)
