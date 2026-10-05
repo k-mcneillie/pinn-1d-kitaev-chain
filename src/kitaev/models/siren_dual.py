@@ -280,58 +280,9 @@ class SirenPINNDualHead(nn.Module):
         )
         psi_pred = self.psi_head(features)
 
-        # Eigenvector normalisation
-        # -------------------------
-        # The psi head predicts an eigenvector in the BdG vector space:
-        #
-        #     Psi_pred in R^(2N)
-        #
-        # However, an eigenvector has an arbitrary overall scale. If Psi
-        # is an eigenvector of H, then c * Psi is also an eigenvector for
-        # any non-zero scalar c.
-        #
-        # Exact diagonalisation conventionally returns normalised
-        # eigenvectors satisfying:
-        #
-        #     ||Psi||^2 = 1
-        #
-        # We therefore enforce this known mathematical constraint directly
-        # in the architecture rather than asking the PINN loss to learn it.
-        #
-        # The normalisation maps the unconstrained prediction onto the
-        # unit sphere in the BdG vector space:
-        #
-        #     Psi_hat = Psi_pred / ||Psi_pred||_2
-        #
-        # For N = 20 sites, the BdG space has dimension 2N = 40, so the
-        # predicted eigenvector lies in R^40 and the normalised prediction
-        # lies on the 39-dimensional unit sphere:
-        #
-        #     S^39 = {Psi in R^40 : ||Psi||_2 = 1}.
-        #
-        # This is an architectural constraint on the representation of
-        # the eigenvector. It does NOT constrain the entire eigenvector
-        # space to a single state, nor does it determine which eigenvector
-        # the network should predict.
-        #
-        # The physical eigenvalue/eigenvector relationship is still
-        # enforced separately through the PINN physics residual:
-        #
-        #     H(mu) Psi_hat(mu) - E_pred(mu) Psi_hat(mu) = 0.
-        #
-        # One remaining ambiguity is the global sign: Psi and -Psi
-        # represent the same eigenstate. L2 normalisation removes the
-        # arbitrary magnitude but not this sign ambiguity.
-        #
-        # Normalisation is therefore an eigenvector constraint arising
-        # from the spectral problem, not a requirement of the SIREN
-        # architecture itself.
-        # ================================================================
-        psi_pred = F.normalize(
-            psi_pred,
-            p=2,
-            dim=1,
-            eps=1e-12,
-        )
+        # An eigenvector's scale is arbitrary, so unit norm is imposed here
+        # rather than learnt; the residual still selects which eigenvector,
+        # and the overall sign remains a gauge (psi and -psi).
+        psi_pred = F.normalize(psi_pred, p=2, dim=1, eps=1e-12)
 
         return energy_pred, psi_pred
