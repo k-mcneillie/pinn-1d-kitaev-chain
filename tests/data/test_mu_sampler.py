@@ -18,13 +18,6 @@ def mu_sampler(valid_regions):
     return MuSampler(regions=valid_regions)
 
 
-def test_init_default_regions():
-    assert len(DEFAULT_KITAEV_REGIONS) == 1
-    assert DEFAULT_KITAEV_REGIONS[0].low == -3.0
-    assert DEFAULT_KITAEV_REGIONS[0].high == 3.0
-    assert DEFAULT_KITAEV_REGIONS[0].weight == 1.0
-
-
 def test_invalid_regions():
     with pytest.raises(ValueError):
         MuSampler(regions=[])

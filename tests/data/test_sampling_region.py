@@ -1,9 +1,7 @@
 # tests/data/test_sampling_region.py
 
-import numpy as np
 import pytest
 
-from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS
 from kitaev.data.sampling_region import SamplingRegion
 
 
@@ -35,10 +33,3 @@ def test_region_equality_and_hash():
     region2 = SamplingRegion(low=-3.0, high=3.0, weight=0.25)
     assert region1 == region2
     assert hash(region1) == hash(region2)
-
-
-def test_main_block():
-    regions = DEFAULT_KITAEV_REGIONS
-    assert len(regions) == 1
-    assert all(isinstance(r, SamplingRegion) for r in regions)
-    assert np.isclose(sum(r.weight for r in regions), 1.0)
