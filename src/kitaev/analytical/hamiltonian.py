@@ -344,3 +344,30 @@ def bdg_operator_split(
     Xi[n_sites:, :n_sites] = torch.eye(n_sites, dtype=dtype)
 
     return H_base, H_mu_diag, Xi
+
+
+def edge_sites(n_sites: int, n_edge_sites: int) -> np.ndarray:
+    """Indices of the outermost ``n_edge_sites`` sites at each end of the chain."""
+    return np.concatenate(
+        [np.arange(n_edge_sites), np.arange(n_sites - n_edge_sites, n_sites)]
+    )
+
+
+def edge_weight(psi: np.ndarray, n_edge_sites: int = 2) -> np.ndarray:
+    """Probability on the chain's end sites, particle plus hole sector.
+
+    Args:
+        psi: Nambu-basis vectors laid out ``[particle | hole]``, shape
+            ``(..., 2N)``.
+        n_edge_sites: Sites counted at each end of the chain.
+
+    Returns:
+        The edge weight, shape ``psi.shape[:-1]``.
+    """
+    n_sites = psi.shape[-1] // 2
+    sites = edge_sites(n_sites, n_edge_sites)
+    density = psi**2
+    particle = density[..., :n_sites][..., sites].sum(axis=-1)
+    hole = density[..., n_sites:][..., sites].sum(axis=-1)
+    weight: np.ndarray = particle + hole
+    return weight

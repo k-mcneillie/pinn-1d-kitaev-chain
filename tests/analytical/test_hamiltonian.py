@@ -11,6 +11,8 @@ from kitaev.analytical import (
     KitaevChainHamiltonian,
     bdg_block_batched,
     bdg_operator_split,
+    edge_sites,
+    edge_weight,
 )
 
 
@@ -277,6 +279,24 @@ class TestBdgOperatorSplit(TestCase):
         ops = bdg_operator_split(n_sites, hopping=1.0, pairing=0.3, dtype=torch.float64)
         assert all(op.dtype == torch.float64 for op in ops)
         assert ops[0][0, n_sites + 1].item() == 0.3
+
+
+class TestEdgeWeight(TestCase):
+    """Tests for the end-site probability of a [particle | hole] vector."""
+
+    def test_counts_both_sectors_at_both_ends_only(self):
+        n_sites, dim = 6, 12
+        psi = np.zeros((4, dim))
+        psi[0, 0] = 1.0  # particle, left end
+        psi[1, n_sites + n_sites - 1] = 1.0  # hole, right end
+        psi[2, 3] = 1.0  # particle, bulk
+        psi[3] = 1.0 / np.sqrt(dim)  # uniform: 8 of 12 entries are edge
+        np.testing.assert_allclose(edge_weight(psi, 2), [1.0, 1.0, 0.0, 8 / 12])
+
+    def test_matches_edge_sites_and_broadcasts(self):
+        np.testing.assert_array_equal(edge_sites(6, 2), [0, 1, 4, 5])
+        psi = np.random.default_rng(0).normal(size=(3, 5, 12))
+        self.assertEqual(edge_weight(psi).shape, (3, 5))
 
 
 class TestBdgEncodingsAgree(TestCase):
