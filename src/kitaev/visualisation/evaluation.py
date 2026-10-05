@@ -15,7 +15,12 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, edge_sites, edge_weight
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    edge_sites,
+    edge_weight,
+    exact_reference,
+)
 
 
 @dataclass
@@ -533,17 +538,9 @@ def sweep_spectrum(
         The populated :class:`SpectralSweep`.
     """
     mu_grid = np.asarray(mu_grid, dtype=float)
-    n_sites = hamiltonian.n_sites
-    split_index = n_sites
-
-    energy_exact = np.zeros_like(mu_grid)
-    edge_weight_exact = np.zeros_like(mu_grid)
-    near_zero = np.zeros((mu_grid.size, 2 * n_sites, 2))
-    for i, mu in enumerate(mu_grid):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        energy_exact[i] = eigenvalues[split_index]
-        edge_weight_exact[i] = edge_weight(eigenvectors[:, split_index], n_edge_sites)
-        near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
+    energy_exact, edge_weight_exact, near_zero = exact_reference(
+        hamiltonian, mu_grid, n_edge_sites
+    )
 
     model.eval()
     with torch.no_grad():
