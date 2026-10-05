@@ -279,6 +279,48 @@ class TestBdgOperatorSplit(TestCase):
         assert ops[0][0, n_sites + 1].item() == 0.3
 
 
+class TestBdgEncodingsAgree(TestCase):
+    """The three encodings of H(mu) are one matrix, and Xi is its PH symmetry.
+
+    Distinct t and delta (and delta not exact in binary) so a swapped or
+    rescaled term cannot hide.
+    """
+
+    N_SITES = 6
+    HOPPING = 1.3
+    PAIRING = 0.3
+    MUS = (-3.5, -2.0, -0.7, 0.0, 1.1, 2.0, 3.9)
+
+    def setUp(self):
+        self.H_base, self.H_mu_diag, self.Xi = (
+            op.numpy()
+            for op in bdg_operator_split(
+                self.N_SITES, self.HOPPING, self.PAIRING, dtype=torch.float64
+            )
+        )
+
+    def test_split_batched_and_reference_builds_agree(self):
+        reference = KitaevChainHamiltonian(self.N_SITES, self.HOPPING, self.PAIRING)
+        batched = bdg_block_batched(
+            torch.tensor(self.MUS, dtype=torch.float64),
+            self.N_SITES,
+            self.HOPPING,
+            self.PAIRING,
+        ).numpy()
+        for i, mu in enumerate(self.MUS):
+            exact = reference.build(mu)
+            np.testing.assert_allclose(self.H_base + mu * self.H_mu_diag, exact)
+            np.testing.assert_allclose(batched[i], exact)
+
+    def test_xi_is_an_orthogonal_particle_hole_symmetry(self):
+        # Xi H Xi = -H with Xi orthogonal: why the particle-hole residual
+        # equals the variance term and carries no independent gradient.
+        np.testing.assert_allclose(self.Xi @ self.Xi.T, np.eye(2 * self.N_SITES))
+        for mu in self.MUS:
+            H = self.H_base + mu * self.H_mu_diag
+            np.testing.assert_allclose(self.Xi @ H @ self.Xi, -H, atol=1e-15)
+
+
 if __name__ == "__main__":
     import pytest
 
