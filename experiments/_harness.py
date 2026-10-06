@@ -18,7 +18,7 @@ import contextlib
 import csv
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +74,7 @@ MU_GRID = np.linspace(-4.0, 4.0, 240)
 # converged run-of-record budgets are per model (see the RECIPES table),
 # each taken from the 20260829 pilot sweep: structural_nambu plateaus by
 # ~9k, chiral settles by ~12k, semi_supervised converges early (label
-# driven, restore_best), nambu_baseline follows structural_nambu.
+# driven), nambu_baseline follows structural_nambu.
 TWO_PHASE = TwoPhaseConfig(
     adam_epochs=9000,
     adam_lr=8e-4,
@@ -93,14 +93,15 @@ SMOKE_TWO_PHASE = TwoPhaseConfig(
     lbfgs_history_size=10,
     lbfgs_line_search_fn="strong_wolfe",
 )
-# restore_best=False is the default: the label-free models run their full
-# fixed budget and the final-epoch state is the one scored and
-# checkpointed. Best-validation selection is unwanted for them because the
-# label-free loss plateaus at its energy-squared floor long before the
-# eigenvector stops sharpening, so a rollback would freeze a worse
-# wavefunction. The best epoch is still recorded per run (see the
-# provenance columns in run_one). Individual recipes override this via
-# Recipe.restore_best -- semi_supervised does, being label-driven.
+# restore_best=False: every model runs its full fixed budget and the
+# final-epoch state is the one scored and checkpointed. Best-validation
+# selection is unwanted because the label-free loss plateaus at its
+# energy-squared floor long before the eigenvector stops sharpening, so a
+# rollback would freeze a worse wavefunction. semi_supervised is no
+# exception: its physics-weight anneal makes the early epochs an artificial
+# validation-loss minimum (the physics residual is still discounted there),
+# so a rollback would land on a barely-physics-trained checkpoint. The best
+# epoch is still recorded per run (see the provenance columns in run_one).
 TWO_PHASE_BASE = TrainerConfig(
     epochs=1, print_freq=1000, patience=None, grad_clip_norm=1.0, restore_best=False
 )
@@ -277,21 +278,12 @@ class Recipe:
     # loss (it sums two residual terms), None for losses with no such floor
     # (semi_supervised's supervised residual bottoms out at zero).
     fsm_floor_factor: float | None = 1.0
-    # Per-recipe override of the shared restore_best=False protocol. The
-    # label-free structural models all run their full fixed budget and keep
-    # the final-epoch state. semi_supervised is the exception: it is the
-    # only model that consumes exact labels, its folded-spectrum-dominated
-    # validation loss bottoms out long before the budget ends, and holding
-    # it to restore_best=False measures a hobbled version of it rather than
-    # the approach itself. It therefore keeps its best-validation state.
-    restore_best: bool = False
     # Per-model AdamW epoch budget for the converged run of record, each set
     # to the model's own plateau from the --budget-sweep pilot. None falls
     # back to TWO_PHASE.adam_epochs. Ignored under --smoke and overridden by
     # --budget-sweep. See the module docstring for why the budget is not
     # shared across models.
     adam_epochs: int | None = None
-    run_kwargs: dict = field(default_factory=dict)
 
 
 def _siren(cls: type, n_outputs: int) -> Any:
@@ -380,12 +372,7 @@ RECIPES: dict[str, Recipe] = {
         # The one label-consuming model, kept to show what a handful of exact
         # labels buys over a pure physics residual. Same SirenPINN backbone
         # and Rayleigh-quotient energy as nambu_baseline; only the loss
-        # differs (labels + anneal vs the four-term pin). Scored at the
-        # final epoch like the label-free models (restore_best=False): the
-        # physics-weight anneal makes early epochs an artificial validation-loss
-        # minimum (the physics residual is still discounted there), so
-        # restore_best would roll back to a barely-physics-trained checkpoint.
-        restore_best=False,
+        # differs (labels + anneal vs the four-term pin).
         structural_fold=False,
     ),
 }
@@ -490,7 +477,6 @@ def train(
             lbfgs_train_loader=loaders.lbfgs_train,
             lbfgs_unlabeled_loader=loaders.lbfgs_unlabeled,
             lbfgs_callbacks=[probe],
-            **recipe.run_kwargs,
         )
     wall = time.perf_counter() - t0
     return TrainedRun(

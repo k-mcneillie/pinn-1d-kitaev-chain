@@ -31,14 +31,12 @@ directory, so a run never overwrites an earlier one and the
 interpretability notebook can load it from the same place as the
 checkpoints.
 
-Each label-free model runs its full fixed budget and the final-epoch state
-is the one scored, checkpointed, and figured (``restore_best=False``).
+Every model runs its full fixed budget and the final-epoch state is the
+one scored, checkpointed, and figured (``restore_best=False``).
 Best-validation selection is avoided because the label-free loss plateaus
-at its energy-squared floor while the eigenvector is still sharpening.
-``semi_supervised`` is the exception: it consumes exact labels, its
-validation loss bottoms out well before the budget ends, and it keeps its
-best-validation state (``restore_best=True``) so the comparison measures
-the approach rather than a hobbled version of it. Every CSV row carries
+at its energy-squared floor while the eigenvector is still sharpening, and
+``semi_supervised``'s physics-weight anneal makes its early epochs an
+artificial validation-loss minimum. Every CSV row carries
 provenance for the state it describes -- ``completed``,
 ``final_epoch``, ``best_val_epoch`` / ``best_val_loss``,
 ``state_dict_sha256`` -- and a convergence read-out: ``var_tail_decades``
@@ -605,7 +603,6 @@ def run_one(
     smoke: bool,
     session: Session,
     two_phase: TwoPhaseConfig | None = None,
-    light: bool = False,
     artefact_tag: str | None = None,
 ) -> dict:
     """Train one (model, seed) under the shared config; return a metric row.
@@ -618,9 +615,6 @@ def run_one(
         two_phase: Override the two-phase schedule. Defaults to the smoke
             or full schedule per ``smoke``. Used by the budget sweep to
             vary only the AdamW epoch count.
-        light: Skip the per-run figures and checkpoint entirely. Off by
-            default; nothing in this script sets it, but it is kept as an
-            escape hatch for callers that only want the metric row.
         artefact_tag: Extra path segment between the model name and
             ``seed_<seed>`` for the checkpoint and figure directories, so
             repeated (model, seed) runs at different settings do not
@@ -633,17 +627,16 @@ def run_one(
         recipe,
         seed=seed,
         two_phase=two_phase,
-        base_config=replace(TWO_PHASE_BASE, restore_best=recipe.restore_best),
+        base_config=TWO_PHASE_BASE,
         session=session,
         smoke=smoke,
     )
     trained, adapter, history, device = run.model, run.adapter, run.history, run.device
 
-    # Provenance: the returned model is the final-epoch state for every
-    # recipe except semi_supervised (restore_best=True -> best-validation
-    # state); these columns pin down which state that was and whether the
-    # budget was long enough. Derived from the concatenated two-phase
-    # history, so no extra trainer plumbing.
+    # Provenance: the returned model is the final-epoch state; these columns
+    # record when the best validation loss fell and whether the budget was
+    # long enough. Derived from the concatenated two-phase history, so no
+    # extra trainer plumbing.
     expected_epochs = two_phase.adam_epochs + max(0, two_phase.lbfgs_epochs)
     final_epoch = len(history["train_loss"])
     val_loss_series = history.get("val_loss", [])
@@ -664,21 +657,20 @@ def run_one(
         and infidelity_tail_decades < CONVERGENCE_DECADE_TOL
     )
 
-    if not light:
-        # One checkpoint + figure set per (model, seed), or per (model, tag,
-        # seed) when artefact_tag is set (the budget sweep).
-        artefact_seg = (
-            (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
-        )
-        save_run_artefacts(
-            run,
-            recipe,
-            session,
-            artefact_seg,
-            seed=seed,
-            split_epoch=two_phase.adam_epochs,
-            model_label=recipe.plot_label,
-        )
+    # One checkpoint + figure set per (model, seed), or per (model, tag,
+    # seed) when artefact_tag is set (the budget sweep).
+    artefact_seg = (
+        (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
+    )
+    save_run_artefacts(
+        run,
+        recipe,
+        session,
+        artefact_seg,
+        seed=seed,
+        split_epoch=two_phase.adam_epochs,
+        model_label=recipe.plot_label,
+    )
 
     row = {
         "model": recipe.name,
@@ -704,7 +696,7 @@ def run_one(
         "epochs": final_epoch,
         "wall_seconds": round(run.wall_seconds, 1),
         # provenance / convergence
-        "restore_best": recipe.restore_best,
+        "restore_best": TWO_PHASE_BASE.restore_best,
         "completed": final_epoch >= expected_epochs,
         "final_epoch": final_epoch,
         "best_val_epoch": best_val_epoch,

@@ -54,6 +54,13 @@ def test_model_order_lists_every_recipe_once() -> None:
     assert sorted(fmc.MODEL_ORDER) == sorted(fmc.RECIPES)
 
 
+def test_every_model_is_scored_at_the_final_epoch() -> None:
+    # The fixed-budget protocol: no early stopping, no best-validation
+    # rollback, for every recipe alike (semi_supervised included).
+    assert _harness.TWO_PHASE_BASE.restore_best is False
+    assert _harness.TWO_PHASE_BASE.patience is None
+
+
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
 def test_recipe_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> None:
     recipe = fmc.RECIPES[name]
