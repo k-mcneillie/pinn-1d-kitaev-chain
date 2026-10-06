@@ -118,7 +118,7 @@ See `FINDINGS.md` for the full metric set.
 |---|---|---|---|---|
 | Energy MAE | $2.3\times10^{-4}\ (2.6\times10^{-4})$ | $3.4\times10^{-5}\ (1.1\times10^{-4})$ | $1.0\times10^{-5}\ (5.9\times10^{-5})$ | $2.9\times10^{-6}\ (1.2\times10^{-5})$ |
 | Subspace infidelity $1 - \lVert P_M\psi\rVert$ | $2.7\times10^{-4}\ (4.5\times10^{-4})$ | $2.6\times10^{-5}\ (3.1\times10^{-4})$ | $4.4\times10^{-6}\ (3.5\times10^{-5})$ | $4.5\times10^{-6}\ (2.1\times10^{-5})$ |
-| Single-vector density MAE | $1.6\times10^{-2}\ (2.0\times10^{-2})$ | $2.6\times10^{-2}\ (3.0\times10^{-2})$ | $2.7\times10^{-2}$ (seed range $2.4\times10^{-5}$ to $4.3\times10^{-2}$) | $1.5\times10^{-4}\ (3.2\times10^{-4})$ |
+| Single-vector density MAE | $1.6\times10^{-2}\ (1.6\times10^{-2})$ | $2.6\times10^{-2}\ (3.0\times10^{-2})$ | $4.1\times10^{-2}\ (4.3\times10^{-2})$ | $1.5\times10^{-4}\ (3.2\times10^{-4})$ |
 
 ## Repository layout
 
