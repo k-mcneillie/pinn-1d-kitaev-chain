@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 
 import torch
 import torch.nn as nn
@@ -18,37 +19,18 @@ from .utils import EarlyStopping, EpochAccumulator, TrainingHistory
 
 
 class UnifiedTrainer:
-    """Trains a PINN model against a physics loss, with device handling
-    delegated to accelerate.
+    """Trains a PINN model against a physics loss with one optimiser.
 
-    This class never constructs, queries, or stores a ``torch.device``.
-    All placement (CPU/CUDA/MPS/multi-GPU/TPU, and optionally mixed
-    precision) is the responsibility of the ``Accelerator`` instance
-    passed in, which is created once by the caller (see
-    ``experiments/four_model_comparison.py``). Model,
-    optimiser, and (if given) scheduler are handed to
-    ``accelerator.prepare`` in the constructor; dataloaders are prepared
-    lazily inside :meth:`fit`, since they are not always known at
-    construction time.
-
-    This is the single training entrypoint for the project regardless of
-    whether ``loss_fn`` is purely label-free (``PinnedFSMLoss``, trained
-    from ``train_loader`` alone) or semi-supervised (``SemiSupervisedFSMLoss``,
-    trained from a small labelled ``train_loader`` plus a much larger
-    ``unlabeled_loader`` passed to :meth:`fit`) — swapping between the two
-    is a choice of ``loss_fn`` and dataloaders, not a different training
-    loop, which is what keeps ablations across losses comparable.
+    The one training loop for every loss in the study, so that runs across
+    losses stay comparable: a label-free loss trains from ``train_loader``
+    alone, and a semi-supervised loss from a labelled ``train_loader`` plus
+    a label-free ``unlabeled_loader`` (see :meth:`fit`). Device placement
+    belongs to the caller's ``Accelerator``, which prepares the model,
+    optimiser and scheduler here and the dataloaders in :meth:`fit`.
 
     Attributes:
-        accelerator: The shared ``Accelerator`` instance handling device
-            placement and (optionally) distributed training.
-        loss_fn: The physics loss to optimise against.
-        config: Training hyperparameters, see :class:`TrainerConfig`.
-        history: Full per-epoch metric history for the run.
+        history: Per-epoch metric history for the run.
         model: The (accelerate-wrapped) model being trained.
-        optimiser: The (accelerate-wrapped) optimiser.
-        scheduler: The (accelerate-wrapped) learning-rate scheduler, or
-            ``None`` if none was supplied.
     """
 
     def __init__(
@@ -63,37 +45,21 @@ class UnifiedTrainer:
         callbacks: Sequence[TrainingCallback] = (),
         start_epoch: int = 1,
     ) -> None:
-        """Wires together the trainer's collaborators and prepares them via accelerate.
+        """Prepares the model, optimiser and scheduler through accelerate.
 
         Args:
-            accelerator: A single, shared ``Accelerator`` instance. Must
-                be created exactly once per process, upstream of this
-                trainer.
-            model: The model to train. Its parameters must already have
-                been used to construct ``optimiser`` before this call.
+            session: The run's :class:`sesh.Session`, used for logging.
+            accelerator: The process's one shared ``Accelerator``.
+            model: The model to train, already used to build ``optimiser``.
             loss_fn: The physics loss to optimise.
-            optimiser: A fully constructed optimiser over
-                ``model.parameters()``. Constructing it is left to the
-                caller so any optimiser/hyperparameter choice is
-                possible without extending this class.
-            scheduler: An optional, fully constructed learning-rate
-                scheduler wrapping ``optimiser``.
-            config: Training hyperparameters. Defaults to
-                ``TrainerConfig()`` if omitted.
-            callbacks: Optional :class:`~kitaev.training.callbacks.TrainingCallback`
-                objects, invoked in order at the start and end of every
-                epoch. Used by the streaming sampling strategies in
-                :mod:`kitaev.training.sampling` to update what the next
-                epoch samples; empty (no hooks) by default.
-            start_epoch: The epoch number the loop counts from. Defaults
-                to ``1``; :func:`run_two_phase` passes
-                ``adam_epochs + 1`` for the L-BFGS phase so the second
-                phase continues the first phase's epoch numbering rather
-                than restarting at ``1``. This matters for any
-                :class:`~kitaev.training.loss.BaseLoss` with an
-                epoch-keyed schedule (e.g. ``SemiSupervisedFSMLoss``'s
-                ``physics_weight`` anneal), which would otherwise reset
-                when the second phase begins.
+            optimiser: An optimiser over ``model.parameters()``.
+            scheduler: An optional learning-rate scheduler on ``optimiser``.
+            config: Training hyperparameters; ``TrainerConfig()`` if omitted.
+            callbacks: :class:`~kitaev.training.callbacks.TrainingCallback`
+                objects run, in order, at the start and end of each epoch.
+            start_epoch: The first epoch number. :func:`run_two_phase` starts
+                the L-BFGS phase at ``adam_epochs + 1``, so an epoch-keyed
+                loss schedule carries on across the hand-over.
         """
         self.session = session
         self.accelerator = accelerator
@@ -128,49 +94,29 @@ class UnifiedTrainer:
         val_loader: DataLoader | None = None,
         unlabeled_loader: DataLoader | None = None,
     ) -> nn.Module:
-        """Runs the full training loop and returns the best (or final) model.
+        """Runs the training loop and returns the trained model.
 
         Args:
-            train_loader: Yields batches whose first element is a
-                ``mu`` tensor. A batch may optionally carry exact
-                labels as its second and third elements, ``energy``
-                and ``psi`` (as produced by, e.g.,
-                ``SupervisedKitaevDataset.dataloader``) — when present,
-                these are forwarded to ``loss_fn`` as the
-                ``energy_batch``/``psi_batch`` keyword arguments, for
-                losses that declare them (e.g. ``SemiSupervisedFSMLoss``).
-                Prepared internally via ``accelerator.prepare``, so it
-                should not be pre-prepared by the caller.
-            H_base: Mu-independent part of the batched Hamiltonian.
-                Should already be on ``self.accelerator.device``.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives the full Hamiltonian
-                at a given mu. Should already be on
-                ``self.accelerator.device``.
-            Xi: Particle-hole symmetry operator. Should already be on
-                ``self.accelerator.device``.
-            val_loader: Optional validation dataloader, same shape
-                convention as ``train_loader``. When given, enables
-                checkpointing of the best model and (if configured)
-                early stopping.
-            unlabeled_loader: Optional dataloader of label-free
-                ``mu`` batches (e.g. from
-                ``UnsupervisedMuGenerator.dataloader``), for
-                semi-supervised training. When given, each step draws
-                one batch from it, cycling once exhausted, and
-                concatenates its ``mu`` values onto ``train_loader``'s
-                (and, separately, ``val_loader``'s) ``mu`` batch before
-                calling ``loss_fn`` — letting a single loss combine a
-                small labelled batch with a much larger label-free one,
-                as ``SemiSupervisedFSMLoss`` does. Has no effect on a
-                ``train_loader``/``val_loader`` batch that carries no
-                labels of its own beyond widening the physics-only
-                batch.
+            train_loader: Batches of ``mu``, optionally followed by exact
+                ``energy`` and ``psi`` labels, which reach ``loss_fn`` as
+                ``energy_batch``/``psi_batch``. Prepared here, so pass it
+                unprepared.
+            H_base: Mu-independent part of the Hamiltonian, on device.
+            H_mu_diag: Diagonal operator, ``H = H_base + mu * H_mu_diag``,
+                on device.
+            Xi: Particle-hole operator, on device.
+            val_loader: Optional validation loader, batched like
+                ``train_loader``. It enables best-state tracking and, if
+                configured, early stopping.
+            unlabeled_loader: Optional label-free ``mu`` loader for
+                semi-supervised training. Each step appends one of its
+                batches, cycling as needed, to the train batch's ``mu``
+                (and, through a separate cycle, the validation batch's).
 
         Returns:
-            The trained model, unwrapped from any accelerate wrapping.
-            If validation was used, this is the best checkpoint seen;
-            otherwise it is the model's final-epoch state.
+            The unwrapped model: the best validation state when
+            ``config.restore_best`` is set and validation ran, otherwise
+            the final-epoch state.
         """
 
         self.session.info(
@@ -255,28 +201,21 @@ class UnifiedTrainer:
         epoch: int,
         unlabeled_cycle: Iterator[tuple[torch.Tensor, ...]] | None = None,
     ) -> dict[str, float]:
-        """Runs one full pass over ``data_loader``, either training or evaluating.
+        """Runs one pass over ``data_loader``, training or evaluating.
 
         Args:
-            data_loader: Prepared dataloader to iterate over. Each
-                batch's first element is treated as ``mu``; a second
-                and third element, if present, are treated as exact
-                ``(energy, psi)`` labels for that batch and forwarded
-                to ``loss_fn``.
+            data_loader: Prepared dataloader, batched as in :meth:`fit`.
             H_base: See :meth:`fit`.
             H_mu_diag: See :meth:`fit`.
             Xi: See :meth:`fit`.
-            train: If ``True``, runs optimiser steps and puts the model
-                in train mode; if ``False``, runs under
-                ``torch.no_grad()`` in eval mode.
+            train: Whether to take optimiser steps in train mode, or only
+                evaluate in eval mode under ``torch.no_grad()``.
             epoch: Current epoch number.
-            unlabeled_cycle: Optional never-ending iterator over a
-                label-free dataloader (see :meth:`fit`). One batch is
-                drawn per step and its ``mu`` values are concatenated
-                onto ``data_loader``'s own ``mu`` batch.
+            unlabeled_cycle: Optional endless label-free batch iterator;
+                one batch's ``mu`` is appended to each step's batch.
 
         Returns:
-            Averaged metrics for the epoch, including a ``"loss"`` key.
+            The epoch's averaged metrics, including ``"loss"``.
         """
         self.model.train(train)
         accumulator = EpochAccumulator()
@@ -285,213 +224,85 @@ class UnifiedTrainer:
             for batch in data_loader:
                 # Already on the correct device via accelerate.
                 mu_batch = batch[0]
-                energy_batch = batch[1] if len(batch) > 1 else None
-                psi_batch = batch[2] if len(batch) > 2 else None
-
                 if unlabeled_cycle is not None:
                     unlabeled_mu = next(unlabeled_cycle)[0]
                     mu_batch = torch.cat([mu_batch, unlabeled_mu], dim=0)
 
+                # Exact labels reach the loss by keyword, and only when the
+                # batch carries them, so a label-free loss never sees them.
+                labels = dict(
+                    zip(("energy_batch", "psi_batch"), batch[1:3], strict=False)
+                )
+                evaluate = partial(
+                    self.loss_fn,
+                    self.model,
+                    mu_batch,
+                    H_base,
+                    H_mu_diag,
+                    Xi,
+                    epoch=epoch,
+                    **labels,
+                )
+
                 if train:
-                    loss_value, metrics = self._train_step(
-                        mu_batch,
-                        H_base,
-                        H_mu_diag,
-                        Xi,
-                        epoch=epoch,
-                        energy_batch=energy_batch,
-                        psi_batch=psi_batch,
-                    )
+                    loss_value, metrics = self._train_step(evaluate)
                 else:
-                    loss, metrics = self._call_loss(
-                        mu_batch,
-                        H_base,
-                        H_mu_diag,
-                        Xi,
-                        epoch,
-                        energy_batch=energy_batch,
-                        psi_batch=psi_batch,
-                    )
+                    loss, metrics = evaluate()
                     loss_value = loss.item()
                 accumulator.update({**metrics, "loss": loss_value})
 
         return accumulator.averages()
 
-    def _call_loss(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Invokes ``loss_fn``, forwarding labels only when they are present.
-
-        ``energy_batch``/``psi_batch`` are omitted from the call
-        entirely when ``None``, rather than passed as ``None``, so that
-        losses which (like ``PinnedFSMLoss``) do not declare these
-        keyword arguments at all keep working unmodified.
-        """
-        extra_kwargs: dict[str, torch.Tensor] = {}
-        if energy_batch is not None:
-            extra_kwargs["energy_batch"] = energy_batch
-        if psi_batch is not None:
-            extra_kwargs["psi_batch"] = psi_batch
-        return self.loss_fn(
-            self.model, mu_batch, H_base, H_mu_diag, Xi, epoch=epoch, **extra_kwargs
-        )
-
     def _train_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
+        self, evaluate: Callable[[], tuple[torch.Tensor, dict[str, float]]]
     ) -> tuple[float, dict[str, float]]:
-        """Dispatches a single optimisation step to the correct routine.
+        """Takes one optimiser step on the loss ``evaluate`` computes.
 
-        L-BFGS requires a closure-based step; every other optimiser uses
-        the standard zero-grad/backward/step sequence. Both routines use
-        ``accelerator.backward`` rather than ``loss.backward()``
-        directly, since accelerate must intercept the backward pass to
-        correctly handle mixed precision or distributed gradient
-        synchronisation if either is enabled.
-
-        Args:
-            mu_batch: Batch of mu values.
-            H_base: See :meth:`fit`.
-            H_mu_diag: See :meth:`fit`.
-            Xi: See :meth:`fit`.
-            epoch: Current epoch number.
-            energy_batch: Optional exact energies for (a leading subset
-                of) ``mu_batch``, forwarded to ``loss_fn`` when given.
-            psi_batch: Optional exact eigenvectors for (a leading
-                subset of) ``mu_batch``, forwarded to ``loss_fn`` when
-                given.
+        L-BFGS may run the zero-grad/loss/backward closure several times
+        per step, on the one batch ``evaluate`` is bound to; any other
+        optimiser runs it once, then clips and steps. The loss and metrics
+        come back through the closure, because accelerate's
+        ``AcceleratedOptimizer.step`` discards its return value.
 
         Returns:
-            Tuple of ``(loss_value, metrics)`` for this batch.
+            ``(loss_value, metrics)`` for this batch.
         """
-        if self._is_lbfgs:
-            return self._lbfgs_step(
-                mu_batch,
-                H_base,
-                H_mu_diag,
-                Xi,
-                epoch=epoch,
-                energy_batch=energy_batch,
-                psi_batch=psi_batch,
-            )
-        return self._standard_step(
-            mu_batch,
-            H_base,
-            H_mu_diag,
-            Xi,
-            epoch=epoch,
-            energy_batch=energy_batch,
-            psi_batch=psi_batch,
-        )
-
-    def _standard_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[float, dict[str, float]]:
-        """Runs a single zero-grad/backward/step optimisation step."""
-        self.optimiser.zero_grad()
-        loss, metrics = self._call_loss(
-            mu_batch,
-            H_base,
-            H_mu_diag,
-            Xi,
-            epoch,
-            energy_batch=energy_batch,
-            psi_batch=psi_batch,
-        )
-        self.accelerator.backward(loss)
-        if self.config.grad_clip_norm is not None:
-            self.accelerator.clip_grad_norm_(
-                self.model.parameters(), self.config.grad_clip_norm
-            )
-        self.optimiser.step()
-        return loss.item(), metrics
-
-    def _lbfgs_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[float, dict[str, float]]:
-        """Runs a single L-BFGS step via its closure-based interface.
-
-        Both the loss and the metrics dict are captured from inside the
-        closure via mutable containers, since ``optimiser.step(closure)``
-        may invoke the closure multiple times internally, and
-        accelerate's ``AcceleratedOptimizer.step`` discards the
-        closure's return value rather than passing it back.
-        ``energy_batch``/``psi_batch`` are drawn once, outside the
-        closure, so every internal re-evaluation of the closure sees
-        the same labels rather than a freshly cycled batch.
-        """
-        captured_metrics: dict[str, float] = {}
-        captured_loss = float("nan")
+        loss_value = float("nan")
+        metrics: dict[str, float] = {}
 
         def closure() -> torch.Tensor:
-            nonlocal captured_loss
+            nonlocal loss_value, metrics
             self.optimiser.zero_grad()
-            closure_loss, closure_metrics = self._call_loss(
-                mu_batch,
-                H_base,
-                H_mu_diag,
-                Xi,
-                epoch,
-                energy_batch=energy_batch,
-                psi_batch=psi_batch,
-            )
-            self.accelerator.backward(closure_loss)
-            captured_loss = closure_loss.item()
-            captured_metrics.clear()
-            captured_metrics.update(closure_metrics)
-            return closure_loss
+            loss, metrics = evaluate()
+            self.accelerator.backward(loss)
+            loss_value = loss.item()
+            return loss
 
-        self.optimiser.step(closure)
-        return captured_loss, captured_metrics
+        if self._is_lbfgs:
+            self.optimiser.step(closure)
+        else:
+            closure()
+            if self.config.grad_clip_norm is not None:
+                self.accelerator.clip_grad_norm_(
+                    self.model.parameters(), self.config.grad_clip_norm
+                )
+            self.optimiser.step()
+        return loss_value, metrics
 
     @staticmethod
     def _cycle(
         loader: DataLoader,
     ) -> Iterator[tuple[torch.Tensor, ...]]:
-        """Yields batches from ``loader`` forever, re-iterating (and thus
-        re-shuffling, if configured) once each pass is exhausted.
+        """Yields ``loader``'s batches forever, re-iterating it each pass.
 
-        Used instead of ``itertools.cycle`` so batches are not cached in
-        memory to be replayed; each pass is a fresh call to
-        ``iter(loader)``.
+        Unlike ``itertools.cycle`` it caches nothing, so a shuffling loader
+        reshuffles every pass.
         """
         while True:
             yield from loader
 
     def _run_callbacks(self, hook: str, epoch: int) -> None:
-        """Invokes ``hook`` on every registered callback, in order.
-
-        Args:
-            hook: Either ``"on_epoch_start"`` or ``"on_epoch_end"``.
-            epoch: The 1-based epoch number to pass through.
-        """
+        """Calls ``hook`` (``"on_epoch_start"``/``"on_epoch_end"``) on each callback."""
         if not self.callbacks:
             return
         unwrapped_model = self.accelerator.unwrap_model(self.model)
@@ -499,13 +310,7 @@ class UnifiedTrainer:
             getattr(callback, hook)(epoch, unwrapped_model, self.history)
 
     def _record(self, split: str, metrics: dict[str, float]) -> None:
-        """Appends a split's averaged metrics into the training history.
-
-        Args:
-            split: Either ``"train"`` or ``"val"``, used as the metric
-                key prefix.
-            metrics: Averaged metrics for the epoch.
-        """
+        """Appends a split's epoch metrics to the history as ``{split}_{key}``."""
         for key, value in metrics.items():
             self.history.record(f"{split}_{key}", value)
 
@@ -515,14 +320,10 @@ class UnifiedTrainer:
         train_metrics: dict[str, float],
         val_metrics: dict[str, float] | None,
     ) -> None:
-        """Logs a single formatted progress line for the given epoch.
+        """Logs one progress line for ``epoch``.
 
-        Metrics whose key ends in ``_wt`` (e.g. ``pin_wt``, ``physics_wt``)
-        are annealing-schedule weights rather than loss components: they
-        are pulled out of the main ``.6f``-formatted list and appended at
-        the end at 3 decimal places instead, so any :class:`BaseLoss`
-        subclass that reports one gets consistent log formatting without
-        this method needing to know its specific name.
+        Keys ending in ``_wt`` (``pin_wt``, ``physics_wt``) are schedule
+        weights, not loss components, so they go last, at three decimals.
         """
 
         def is_weight_key(key: str) -> bool:
@@ -550,14 +351,10 @@ class UnifiedTrainer:
         self.session.info(message)
 
     def _finalise_model(self) -> nn.Module:
-        """Loads the best checkpoint (if any) and returns the unwrapped model.
+        """Restores the best validation state, if one was kept, and unwraps.
 
-        Returns:
-            The unwrapped model. When ``config.restore_best`` is ``True``
-            and validation ran, this is the lowest-validation-loss state;
-            otherwise it is the final-epoch state. When validation ran
-            but ``restore_best`` is ``False``, the best epoch is logged
-            for provenance but not restored.
+        With ``restore_best=False`` the best validation epoch is only
+        logged, for provenance.
         """
         unwrapped_model: nn.Module = self.accelerator.unwrap_model(self.model)
         if self._early_stopping.best_state is not None:
