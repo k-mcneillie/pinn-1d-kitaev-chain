@@ -45,6 +45,11 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 # Every pytest run reports coverage of src/, to the terminal and coverage.xml.
 addopts = "-ra --strict-markers --cov=src --cov-report=term-missing --cov-report=xml"
+filterwarnings = [
+    # Some tests build an animation without rendering it; matplotlib warns
+    # when such an animation is garbage-collected.
+    "ignore:Animation was deleted without rendering anything:UserWarning",
+]
 
 [tool.coverage.run]
 source = ["src"]
