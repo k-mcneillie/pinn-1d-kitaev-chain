@@ -1,0 +1,662 @@
+# Findings: physics-informed eigensolvers for the 1-D Kitaev chain
+
+This file is the canonical record of results for the project. Entries are
+organised by topic. Analytical claims are stated as propositions with a short
+proof or a pointer to one; empirical claims cite the run they come from, and
+every number in a table is computed from that run's CSV. Long-form derivations
+are kept in working notes under `docs/markdown/`, which are not tracked in the
+repository; entries cite them by file name.
+
+Conventions: spinless Kitaev chain with open boundaries, `N = 20` sites unless
+stated, hopping `t = 1`, `p`-wave pairing `Δ = 0.5 t`. The phase is topological
+for `|μ| < 2t`, with the transition at `|μ| = 2t`. The Bogoliubov–de Gennes
+(BdG) Hamiltonian `H(μ) = H_base + μ H_μ` is a real symmetric `2N × 2N` matrix
+in the Nambu basis `Ψ = (c_1 … c_N, c_1† … c_N†)ᵀ`, with particle–hole
+symmetry `Ξ H(μ) Ξ = −H(μ)`, `Ξ = τ_x ⊗ I_N`. The learning target is the map
+`μ ↦ (E(μ), ψ(μ))` to the lowest non-negative BdG eigenpair over
+`−4t < μ < 4t`.
+
+Contents:
+
+1. Scope and framing
+2. The particle–hole penalty is redundant
+3. The folded-spectrum objective is flat over the near-zero manifold
+4. Invariants and the single-vector density
+5. The chiral basis determines the eigenvector
+6. Four-model comparison (run of record)
+7. Budget sensitivity
+8. Origin of the loss reduction
+9. Secondary observations
+10. System-size behaviour of the chiral model (provisional)
+11. Full-SVD chiral extension (not converged)
+12. Methods notes and corrections
+13. Open items
+14. Run inventory
+
+---
+
+## 1. Scope and framing
+
+The Kitaev chain is exactly solvable: `numpy.linalg.eigh` on a `40 × 40`
+matrix, or the analytic transfer-matrix solution. A neural surrogate offers no
+efficiency gain here. The study is methodological. It uses a small, fully
+controlled problem to measure how symmetry constraints, placed in the loss, in
+the architecture or in the representation, affect a physics-informed neural
+network (PINN) solving a parametric spectral problem with a
+symmetry-protected degeneracy.
+
+The four models form a diagnostic sequence in three steps: remove the labels,
+localise the failure, change the representation.
+
+| # | model | basis | supervision | objective | constraints carried by |
+|---|---|---|---|---|---|
+| 1 | `semi_supervised` (`SirenPINN` + `SemiSupervisedFSMLoss`) | Nambu | 700 `eigh` labels | 2 data terms + 2 physics terms, one anneal | labels and soft penalties |
+| 2 | `nambu_baseline` (`SirenPINN` + `PinnedFSMLoss`) | Nambu | none | `fsm + var + 0.1·ph + w(epoch)·pin` | four soft physics terms |
+| 3 | `structural_nambu` (`SirenPINNNambuFolded` + `NambuFSMLoss`) | Nambu, folded `μ` domain | none | `fsm + var` | symmetry arguments |
+| 4 | `chiral` (`SirenPINNChiral` + `ChiralFSMLoss`) | chiral (`N × N` block) | none | `fsm + var` | the representation |
+
+Model 3 is the diagnostic control. It stays in the Nambu basis and removes, by
+symmetry argument alone, the redundant particle–hole term, the soft pin and the
+learned `μ`-parity. It fails to resolve the topological eigenvector in the same
+way as Model 2 (Section 6), which rules out loss design as the cause. Model 4
+changes the representation, and the per-site eigenvector is recovered.
+
+Shared methodology:
+
+- a SIREN backbone (first-layer `ω_0 = 30`, two hidden layers of 64 units,
+  input divided by `4.0`), 11 048 parameters;
+- the single-particle energy formed as the Rayleigh quotient of the predicted
+  state, never as a network output;
+- two-phase optimisation (`run_two_phase`): AdamW with a cosine schedule, then
+  L-BFGS on a frozen collocation pool;
+- a fixed epoch budget with the final-epoch state scored, and no
+  validation-loss early stopping or best-validation rollback;
+- one model-agnostic scorer (`BdGEvaluationProbe`) on a fixed 240-point `μ`
+  grid;
+- region-weighted collocation sampling.
+
+---
+
+## 2. The particle–hole penalty is redundant
+
+**Proposition 1.** For any particle–hole-symmetric `H` (`Ξ H Ξ = −H`, with `Ξ`
+a real orthogonal involution) and any pair `(ψ, E)`,
+
+```
+‖H(Ξψ) + E(Ξψ)‖ = ‖−Ξ(Hψ − Eψ)‖ = ‖Hψ − Eψ‖.
+```
+
+A particle–hole residual added to a BdG PINN loss therefore equals the
+eigenvector-consistency (Rayleigh-variance) residual in value and in gradient
+at every optimisation step. The identity extends to any residual built from
+orthogonally invariant norms of `Hψ`, `Hψ − Eψ` or `ψ`, including the
+folded-spectrum term. It requires `Ξ H Ξ = −H` to machine precision, which
+holds when the pairing block of the assembled `H` is exactly antisymmetric; a
+unit test guards this.
+
+*Proof:* the display above, using `HΞ = −ΞH` and `‖Ξx‖ = ‖x‖`. Long form in
+`docs/markdown/derivations/particle-hole-redundancy.md`.
+
+*Empirical signature:* in `nambu_baseline` the logged `ph` and `var` terms
+coincide for the whole run, to `|ph − var| ~ 2×10⁻⁹`.
+
+**Consequence.** The four-term objective
+`L_fsm + L_var + 0.1·L_ph + w(epoch)·L_pin` equals
+`L_fsm + 1.1·L_var + w(epoch)·L_pin`, so it has three independent terms. The
+step from Model 2 to Model 3 consists of two substantive changes: the annealed
+pin `L_pin` is removed (it was the only term selecting the `+E` branch, which
+becomes a gauge fixed at evaluation), and `E(−μ) = E(μ)` becomes structural.
+Describing the step as a reduction from four terms to two overstates it.
+
+---
+
+## 3. The folded-spectrum objective is flat over the near-zero manifold
+
+**Setup.** In the topological phase the open chain hosts one Majorana bound
+state at each end. On a finite chain their tails hybridise, and the pair
+splits to energies `±λ₁` with
+
+```
+λ₁(μ) ≃ C(μ) e^{−N/ξ(μ)},   ξ(μ)⁻¹ = −ln|z_⋆(μ)|,
+```
+
+where `z_⋆` is the larger-modulus root of `(t+Δ) z² + μ z + (t−Δ) = 0`
+(`kitaev.analytical.majorana_decay_rate`). At `μ = 0`, `|z_⋆| = 1/√3` and
+`ξ = 2/ln 3 ≈ 1.82` sites. For even `N` the exact splitting is
+`λ₁(0) = (4/3)·3^{−N/2}`, which is `2.3×10⁻⁵` at `N = 20`. The next
+eigenvalue is of order `t` at every `N` (`λ₂/λ₁ ≈ 4.6×10⁴` at `N = 20`,
+`μ = 0`), so the near-zero eigenspace `M = span{ψ₊, ψ₋}` is an isolated
+two-dimensional manifold.
+
+**Proposition 2.** Parametrise a unit vector in `M` by an internal angle,
+`φ(θ) = cos θ · ψ₊ + sin θ · ψ₋`. Then
+
+```
+L_fsm(φ(θ)) = ‖H φ(θ)‖²       = λ₁²                (independent of θ),
+L_var(φ(θ)) = ‖Hφ − E_R φ‖²   = λ₁² sin²(2θ)       ≤ λ₁².
+```
+
+`L_fsm` is exactly invariant under rotations within `M`. `L_var` vanishes at
+the energy eigenstates (`sin 2θ = 0`), so the minimiser over `M` is the
+correct vector, but the selecting term has depth `λ₁² ~ e^{−2N/ξ}`:
+
+| `N` | `λ₁(0)` | selecting depth `λ₁(0)²` |
+|----:|--------:|-------------------------:|
+| 10 | `5.5×10⁻³` | `3.0×10⁻⁵` |
+| 20 | `2.3×10⁻⁵` | `5.1×10⁻¹⁰` |
+| 40 | `3.8×10⁻¹⁰` | `1.5×10⁻¹⁹` |
+| 80 | `1.1×10⁻¹⁹` | `1.2×10⁻³⁸` |
+
+At `N = 20` the depth is more than seven orders of magnitude below the
+training-loss floor (about `1.3×10⁻²`, set by `⟨E₁²⟩` over the sampled `μ`)
+and comparable to float32 round-off of that floor. By `N ≈ 40` it is below
+float64 round-off. Beyond that point the objective carries no information
+that distinguishes the energy eigenstate from any other member of `M`, at any
+budget or precision. The general observation that neural eigensolvers
+struggle with degeneracy takes an exact form here: the objective is flat,
+with a depth tied to a physical length scale and a predicted dependence on
+`N`.
+
+*Proof:* expand `H φ(θ) = λ₁ (cos θ · ψ₊ − sin θ · ψ₋)`. Long form in
+`docs/markdown/derivations/topological-eigenvector-ambiguity.md` and
+`docs/markdown/derivations/under-determination-and-n-scaling.md`.
+
+**The flatness belongs to the representation.** Every label-free objective
+built on `H` in the Nambu basis inherits it. Variational energy minimisation
+applied to `H²` is the folded-spectrum objective. Gram–Schmidt deflation
+within `M` returns an arbitrary orthonormal frame. The `structural_nambu`
+control runs the same `fsm + var` loss with two terms and fails in the same
+way. The folded-spectrum choice is otherwise sound: at spectral shift
+`σ = 0` the residual is minimised over the unit sphere by the
+smallest-`|E|` eigenvector, an extremal eigenpair of `H²` with an `O(t²)`
+curvature gap, so the interior-eigenvalue difficulty of general folded
+spectrum does not arise
+(`docs/markdown/derivations/folded-spectrum-vs-vmc-and-deflation.md`).
+
+---
+
+## 4. Invariants and the single-vector density
+
+In the topological phase the quantities of interest divide into two kinds.
+
+- **Gauge-invariant quantities** are unchanged by a rotation within `M`:
+  the subspace fidelity `‖P_M ψ_pred‖`, the combined edge weight
+  `W_edge = tr(P_M P_edge)`, `|E_R|`, and the manifold density
+  `ρ(n) = (P_M)_{nn}`, which sums to `tr P_M = 2`. Every model recovers these
+  without labels (Section 6).
+- **The single-vector site density `|ψ_pred(n)|²`** is not a well-posed
+  per-`μ` target for a Nambu-basis folded-spectrum model. The prediction lies
+  in the correct manifold (`‖P_M ψ‖ ≈ 1`) at an arbitrary internal angle `θ`,
+  in practice a one-sided, Majorana-like profile. It matches neither the
+  column returned by `eigh` (an energy eigenstate whose sign and `ψ₊/ψ₋`
+  choice jump with `μ`) nor the invariant `ρ/2`.
+
+**Proposition 3.** `ρ(n)/2` is the density of a member of `M` averaged over
+the internal angle `θ`. Among unit vectors in `M`, the energy eigenstates
+`{±ψ₊, ±ψ₋}` are the only ones whose per-site density equals `ρ(n)/2`, up to
+`e^{−N/ξ}`. Every other member deviates at order one:
+
+```
+|φ(θ)(n)|² − ρ(n)/2 = ½ sin(2θ) (γ_L(n)² − γ_R(n)²) + O(e^{−N/ξ}),
+```
+
+with `γ_L`, `γ_R` the left- and right-localised Majorana profiles.
+
+*Proof:* `docs/markdown/derivations/manifold-density-rho.md`.
+
+**Reporting rule.** Where the spectrum is degenerate, report the subspace:
+`‖P_M ψ‖`, `W_edge`, `ρ(n)`. Topological-phase figures compare against
+`ρ(n)/2`. In the trivial phase the target is non-degenerate, and the per-site
+vector is a valid test once the `±E` branch is aligned to the reference.
+
+---
+
+## 5. The chiral basis determines the eigenvector
+
+The Kitaev chain is in symmetry class BDI: in addition to particle–hole
+symmetry it has a chiral symmetry. A fixed unitary `Ω` rotates `H(μ)` to the
+sublattice-ordered Majorana basis, `Ω H(μ) Ω† = i M(μ)`, with `M` real
+antisymmetric. The chiral symmetry `S = diag(+I_N, −I_N)` forces
+
+```
+M(μ) = [[0, h(μ)], [−h(μ)ᵀ, 0]],   h(μ) real N × N bidiagonal,
+h_{nn} = −μ,  h_{n,n+1} = −(t+Δ),  h_{n+1,n} = −(t−Δ).
+```
+
+The non-negative BdG spectrum is the singular-value spectrum of `h(μ)`. The
+`2N × 2N` eigenproblem becomes the singular value decomposition (SVD) of one
+real bidiagonal `N × N` matrix that is linear in `μ`
+(`docs/markdown/derivations/nambu-to-chiral-derivation.md`).
+
+Consequences of the change of basis:
+
+1. **Halved dimension.** One non-negative `σ_k` carries both Nambu spinors
+   through `ψ_c^± = ((u_k ± v_k)/2, (u_k ∓ v_k)/2)`.
+2. **The `±E` pairing is a theorem**, `spec H = {±σ_k(h)}`, so no
+   particle–hole term arises.
+3. **`E ≥ 0` is structural.** The energy is the Rayleigh quotient
+   `σ_R = u₁ᵀ h v₁`, non-negative once one global sign is fixed. No softplus
+   pin is needed.
+4. **Normalisation is structural.** For a chiral-symmetric `H`, every
+   eigenstate at `±σ ≠ 0` has equal weight on the two sublattices, so
+   `‖u‖ = ‖v‖ = 1` is an identity. The Nambu models normalise the stacked
+   `2N` vector jointly, because normalising its halves separately would
+   impose the false constraint `‖particle‖ = ‖hole‖`
+   (`docs/markdown/derivations/eigenvector-normalisation-convention.md`).
+5. **`μ → −μ` is a fold of a single vector.** `h(−μ) = −D h(μ) D` with
+   `D = diag((−1)ⁿ)`, so `u₁(−μ) = −D u₁(μ)`, `v₁(−μ) = +D v₁(μ)` and
+   `σ_k(−μ) = σ_k(μ)`. Feeding `|μ|` to the backbone makes `E(−μ) = E(μ)`
+   exact and halves the training domain. The factor `−D` is
+   sign-discontinuous at `μ = 0` unless `u₁(0)` is supported on odd sites;
+   this is a gauge artefact at a single point, excluded by sampling
+   `μ ∈ [0.05 t, 4t]`. The Nambu structural fold has no such point.
+6. **The near-zero eigenvector is determined.** The two-fold near-zero
+   degeneracy of `H` is the particle–hole pair `(+λ₁, −λ₁)`. The SVD
+   represents it by one singular value `σ₁ = λ₁`, which is simple and
+   separated from `σ₂ = O(t)` by a factor of order `10⁴` that does not close
+   with `N`. A simple singular value has singular vectors unique up to one
+   shared sign (fixed by `resolve_singular_branch`). Since `u₁` and `v₁`
+   localise at opposite ends, the reconstruction
+   `ψ_c⁺ = ((u₁+v₁)/2, (u₁−v₁)/2)` carries weight at both ends: it is the
+   balanced energy eigenstate `ψ₊`, with density `ρ/2`. The selection gap
+   changes from `O(λ₁)` to `O(t)`, at every `N`.
+7. **The objective reduces to `L_fsm + L_var`** on the `N × N` block, with
+   equal weights, no schedule and no tunable parameters.
+8. **The physics can be read from `h(μ)`:** the transition `|μ| = 2t` (from
+   the characteristic equation, independent of `Δ`), the localisation length
+   `ξ⁻¹ = −ln max|z_±|`, and the `ℤ₂` diagnostic `sign det h(μ)`.
+
+Supporting notes: `docs/markdown/derivations/chiral-basis-what-it-buys.md`,
+`docs/markdown/derivations/parity-vs-energy-eigenstate.md`.
+
+The failure of `nambu_baseline` and `structural_nambu` to recover the
+per-site topological eigenvector is treated as settled: it is proved in
+Section 3 and observed in Section 6. Later analyses study the chiral model on
+its own.
+
+---
+
+## 6. Four-model comparison (run of record)
+
+Run of record: `results/logs/20260830_canonical_four-model-comparison/`. Five
+seeds per model, final-epoch state (`restore_best = False`), no early
+stopping. All four recipes share the backbone, the Rayleigh-quotient energy,
+the probe, the metric set and the 240-point `μ` grid.
+
+*Provenance.* The CSV is assembled from two runs, as recorded in the
+session's `PROVENANCE.md`. The `nambu_baseline`, `structural_nambu` and
+`chiral` rows are those of `20260829_144215_four-model-comparison`. The
+`semi_supervised` rows come from `20260830_100538_four-model-comparison`,
+which replaced an earlier dual-head model with the single-head
+Rayleigh-quotient one.
+
+*Epoch budget* (AdamW + L-BFGS): `semi_supervised` 4000 + 300,
+`nambu_baseline` and `structural_nambu` 9000 + 300, `chiral` 12 000 + 300.
+The budgets follow from the single-seed sweeps of Section 7. The final-epoch
+protocol matters most for `semi_supervised`: once its physics weight has
+annealed to 1 its validation loss is dominated by the folded-spectrum term,
+reaches a minimum at epoch 136–239 and then rises, so best-validation
+selection would cut training to a few hundred epochs.
+
+Entries are the median over the five seeds, with the worst seed in
+parentheses.
+
+| metric | `semi_supervised` | `nambu_baseline` | `structural_nambu` | `chiral` |
+|---|---|---|---|---|
+| energy MAE, topological | `2.3e-4 (2.6e-4)` | `3.4e-5 (1.1e-4)` | `1.0e-5 (5.9e-5)` | `2.9e-6 (1.2e-5)` |
+| energy MAE, trivial | `2.4e-5 (2.7e-5)` | `3.6e-6 (9.6e-5)` | `1.3e-6 (1.2e-5)` | `5.5e-7 (1.1e-6)` |
+| subspace infidelity `1 − ‖P_M ψ‖`, mean over `μ` | `2.7e-4 (4.5e-4)` | `2.6e-5 (3.1e-4)` | `4.4e-6 (3.5e-5)` | `4.5e-6 (2.1e-5)` |
+| subspace infidelity, worst `μ` | `6.7e-3 (1.0e-2)` | `2.7e-4 (4.9e-2)` | `7.7e-5 (2.8e-3)` | `9.6e-5 (2.8e-4)` |
+| pair-density MAE, topological | `1.7e-3 (2.2e-3)` | `4.5e-4 (8.4e-4)` | `4.1e-4 (1.1e-3)` | `1.1e-4 (2.2e-4)` |
+| single-vector density MAE, topological | `1.6e-2 (1.6e-2)` | `2.6e-2 (3.0e-2)` | `4.1e-2 (4.3e-2)` | `1.5e-4 (3.2e-4)` |
+| `μ`-reflection residual, max over `μ` of `abs(E_R(−μ) − E_R(μ))` | `2.0e-3 (2.5e-3)` | `3.4e-4 (7.8e-2)` | `4.8e-7 (6.0e-7)` | `0 (0)` |
+| independent loss terms / tunable weights | 4 / one anneal | 3 / one weight, one anneal | 2 / none | 2 / none |
+
+Readings:
+
+1. **Every label-free model recovers the gauge-invariant quantities**, at or
+   below the semi-supervised model's error: energy MAE between `5×10⁻⁷` and
+   `3×10⁻⁵` across both phases, mean subspace infidelity of order `10⁻⁵` or
+   below, pair-density MAE of order `10⁻⁴`. The near-zero plateau and the
+   kink at `|μ| = 2t` are captured. The failure in reading 2 is specific to
+   the single vector.
+2. **The single-vector topological density separates the chiral model from
+   the three Nambu-basis models** by a factor of about 100 to 270 in the
+   median (`1.5×10⁻⁴` against `1.6×10⁻²` to `4.1×10⁻²`). For the chiral
+   model the single-vector and pair-density errors are both of order `10⁻⁴`:
+   the prediction is the balanced member. For the Nambu models the
+   single-vector error is one to two orders above the pair-density error, so
+   the error lies in the undetermined angle `θ`, as Proposition 2 predicts.
+3. **No Nambu-basis seed reaches a balanced member.** The single-vector
+   density MAE of `structural_nambu` lies between `2.7×10⁻²` and `4.3×10⁻²`
+   on all five seeds, and that of `nambu_baseline` between `1.8×10⁻²` and
+   `3.0×10⁻²`. The seeds settle on different one-sided profiles (the spread
+   visible in the seed-density figures), which is the behaviour expected of
+   a flat objective whose angle is set by the initialisation. The chiral
+   seeds all give the same balanced profile (`1.8×10⁻⁵` to `3.2×10⁻⁴`). The
+   pair density of `structural_nambu`, a gauge-invariant quantity, varies
+   more across seeds (`2.4×10⁻⁵` to `1.1×10⁻³`). An earlier version of this
+   record reported the pair-density minimum as a single-vector value and
+   described the single-vector error as bimodal; the CSV does not support
+   that description.
+4. **The `μ`-reflection residual is zero for the chiral model**, because the
+   folded backbone evaluates `E(−μ)` and `E(μ)` as one computation. It is at
+   float32 round-off for `structural_nambu` (two backbone passes) and is
+   learned for the other two, where it reaches `7.8×10⁻²` on one
+   `nambu_baseline` seed.
+5. **An earlier trivial-phase advantage did not survive multi-seed
+   re-running.** Single runs with an intermediate sampling configuration had
+   suggested that the chiral model was about 700 times more accurate than
+   `structural_nambu` in the trivial phase (`6.5×10⁻⁶` against `4.6×10⁻³`),
+   which was attributed to the conditioning of the dense `2N × 2N` residual.
+   At fixed budget over five seeds, with the transition shoulders sampled
+   properly, both reach a trivial-phase energy MAE of order `10⁻⁶`. The gap
+   was a sampling artefact. The chiral model keeps a modest advantage
+   (`5.5×10⁻⁷` against `1.3×10⁻⁶`). The `structural_nambu` model card has
+   been corrected accordingly.
+6. **Structural constraints bound the worst case; soft constraints do not.**
+   The worst-`μ` subspace infidelity stays at or below `2.8×10⁻³` on every
+   seed of `structural_nambu` and `chiral`. It reaches `4.9×10⁻²` on one
+   `nambu_baseline` seed and lies between `4×10⁻³` and `1.0×10⁻²` on every
+   `semi_supervised` seed. In the earlier 3300-epoch pilot
+   (`20260828_185352`) the soft-constraint models were worse: up to `0.29`
+   for `nambu_baseline` and `0.77` for the old dual-head `semi_supervised`.
+   The large values are localised at a few `μ` near the parity crossings and
+   the transition.
+7. **Failures of the soft-constraint models are partly correlated within a
+   seed.** In the pilot, the two `nambu_baseline` seeds with the largest
+   energy error also had the largest reflection residual (`0.02`, `0.08`)
+   and the largest subspace infidelity. In the run of record the largest
+   energy error and the largest subspace infidelity again fall on one seed
+   (seed 1), while the largest reflection residual falls on another
+   (seed 2). The structural models show no comparable outlying seed.
+8. **The chiral model does not resolve the exponentially small splitting.**
+   Inside the topological phase its predicted `σ₁(μ)` has a floor of about
+   `3×10⁻⁵`, its own noise level, while the true `λ₁` is between `10⁻⁷` and
+   `10⁻⁵` over most of the phase. The model gets the near-zero subspace, the
+   energy magnitude and the balanced eigenvector; it does not reproduce the
+   finite-size hybridisation gap.
+9. **The magnitude of the training loss is not a measure of quality.** Its
+   floor is set by the loss family and the sampling: about `0.053` for
+   `chiral` (twice `⟨σ₁²⟩`, from `‖hv‖² + ‖hᵀu‖²`), and about
+   `0.012`–`0.013` for the three Nambu-basis models (`⟨E₁²⟩`). The chiral
+   model has the highest final training loss and the best accuracy against
+   exact diagonalisation. Only the tail slope and the probe metrics are
+   informative.
+
+**Labels do not resolve the topological eigenvector.** The `ψ`-label term of
+`semi_supervised` acts on 700 gauge-fixed `eigh` rows, but it fixes only the
+global sign of `ψ`; it does not select a member of the near-zero manifold.
+Its single-vector topological density MAE (`1.6×10⁻²`) is in the same range
+as the label-free Nambu models. Replacing the dual-head model with the
+single-head Rayleigh-quotient model removed the seeds on which the subspace
+was lost (worst-`μ` infidelity `0.6` reduced to `10⁻²`) and put the model on
+the same protocol as the label-free ones.
+
+---
+
+## 7. Budget sensitivity
+
+Single-seed (seed 0) sweeps over 3300, 6300, 9300 and 12 300 total epochs:
+`results/logs/20260829_081741_four-model-comparison-budget-sweep/` and
+`results/logs/20260829_145835_four-model-comparison-budget-sweep/`.
+
+| model | full-domain energy MAE, 3300 → 12 300 epochs | behaviour |
+|---|---|---|
+| `chiral` | `5.2×10⁻⁵ → 3.5×10⁻⁶` | monotone descent; consistency residual still falling at every budget |
+| `structural_nambu` | `2.0×10⁻⁴ → 1.8×10⁻⁵` | plateau by about 9300 |
+| `nambu_baseline` | `2.7×10⁻⁴ → 2.5×10⁻⁵` | largely flat by about 9300 |
+| `semi_supervised` (old dual-head model, `restore_best = True`) | `2.7×10⁻⁴ → 1.9×10⁻⁴` | insensitive to budget |
+
+Two consequences follow. First, the unequal budgets of the run of record are
+justified: the two Nambu-basis label-free models would not benefit from more
+epochs. Second, the chiral model's numbers in Section 6 are upper bounds on
+its error: its consistency residual was still descending at 12 300 epochs on
+every seed (the tail slope `var_tail_decades` is between `0.5` and `1.2` in
+the run-of-record CSV).
+
+Longer training does not make the Nambu objective select a balanced member:
+at the 9300-epoch budget of the run of record every `structural_nambu` seed
+remains one-sided (Section 6, reading 3).
+
+---
+
+## 8. Origin of the loss reduction
+
+| | `nambu_baseline` (`PinnedFSMLoss`) | `chiral` (`ChiralFSMLoss`) |
+|---|---|---|
+| physics terms | `fsm`, `var` | `fsm`, `var` |
+| redundant term | `0.1·ph` (equal to `var`, Proposition 1) | none |
+| soft branch pin | `w(epoch)·pin`, annealed from `1.0` to `0.01` | none |
+| tunable parameters | one fixed weight, one anneal schedule | none |
+
+Model 3 already removes `ph` and `pin` by symmetry argument while staying in
+the Nambu basis, so the reduction to a two-term objective without schedule or
+weights does not depend on the change of basis. The change of basis adds what
+Model 3 cannot reach: the determined eigenvector, the halved dimension and
+the single-vector `μ`-fold.
+
+**General prescription.** When the target degeneracy of a PINN eigensolver is
+protected by a group `G`, decompose the output space into irreducible
+representations of `G`. In the block containing the target the degeneracy is
+lifted (here, to a simple smallest singular value), the eigenvector becomes
+determined, and the loss no longer needs terms that enforce `G`. The argument
+is group-theoretic and should transfer to other symmetry classes. It is
+demonstrated once here, and the literature search for this project did not
+find it stated as a general recipe for PINN eigensolvers.
+
+---
+
+## 9. Secondary observations
+
+1. **A structural constraint can leave a residual gauge.** With the norm,
+   the `±E` pairing and the `μ`-parity structural, a branch gauge
+   `(u, v) → (u, −v)` remained. It is invisible in every gauge-invariant
+   metric and appears only in the split of a single vector between particle
+   and hole sectors. In `structural_nambu` the trivial-phase sectors were
+   swapped until an evaluation-time `Ξ`-branch alignment was added. In
+   `chiral` the gauge is closed structurally by `resolve_singular_branch`.
+2. **A flat loss does not indicate a converged model.** `L_fsm` reaches its
+   floor `⟨λ₁²⟩` by about epoch 150 and stays there, while the probe-measured
+   errors keep falling for thousands of epochs. Stopping on the total loss
+   would end training an order of magnitude early in accuracy. This is the
+   reason for the fixed epoch budget.
+3. **L-BFGS requires a stationary objective.** Run with strong-Wolfe line
+   search on a frozen collocation pool, it lowers `L_var` by a further order
+   of magnitude (about `3×10⁻⁵` to `4×10⁻⁷`) in a few hundred iterations
+   while the total loss appears flat. On a streaming objective the
+   quasi-Newton curvature estimate has no fixed function to approximate.
+4. **A redundant loss term has a cost** (Section 2): it adds computation, and
+   the loss appears to enforce more physics than it does.
+5. **The chiral model's branch gauge is weak at finite-size zero-mode
+   points.** `det h(μ)` changes sign `N` times for `|μ| < 2√(t²−Δ²)`
+   (`≈ 1.73 t`), so `σ_min(μ) → 0` at isolated interior points. There the
+   consistency term is weighted by `σ₁` and nearly vanishes, and a seed can
+   acquire a local flip of the relative sign of `u` and `v`. The subspace
+   infidelity then has a spike at that `μ` only. The effect is discrete and
+   seed-dependent, occurs at isolated points, and does not change the
+   direction of either singular vector. The fold point `μ = 0` is a second
+   instance (`docs/markdown/notes/more-info.md`).
+
+---
+
+## 10. System-size behaviour of the chiral model (provisional)
+
+Experiment `experiments/chiral_n_sweep.py`, session
+`results/logs/20260829_144145_chiral-n-sweep/`: `N ∈ {5, 10, 25, 50, 75,
+100}`, three seeds, `chiral` (9000 + 300 epochs) and `structural_nambu`
+(6000 + 300, trained for provenance; the analysis concerns the chiral model).
+
+**Status.** These numbers are provisional. Every run of this session was
+scored at a best-validation state instead of the final epoch (Section 12,
+item 1), so the protocol differs from Section 6. The sweep must be re-run
+before the values below are quoted.
+
+Observations from the existing session (median over seeds):
+
+- **Energy is recovered at every `N`.** The chiral topological energy MAE is
+  between `2×10⁻⁶` and `3×10⁻⁵` across the ladder. The `O(t)` singular gap
+  that protects `σ₁` does not close with `N`.
+- **The worst-`μ` subspace infidelity of the chiral model stays bounded.** It
+  is at most `1.9×10⁻²` over the ladder (`1.6×10⁻²` median at `N = 100`). For
+  `structural_nambu` it rises from below `10⁻³` at `N ≤ 25` to `3×10⁻²` at
+  `N = 50`, `0.10` (worst seed `0.65`) at `N = 75` and `0.08` (worst seed
+  `0.25`) at `N = 100`: the Nambu model loses the near-zero subspace at some
+  `μ` once `N ≳ 50`.
+- **`N = 5`.** The localisation length `ξ ≈ 1.8` sites is a large fraction
+  of the chain, so the near-zero pair is only weakly separated from the bulk,
+  and the fold point `μ = 0` occupies a visible part of the topological
+  window. The chiral advantage in single-vector density narrows but remains
+  (`5.0×10⁻⁴` against `1.3×10⁻¹` for `structural_nambu`), and the chiral
+  error is concentrated near `μ = 0`. Gauge-invariant recovery is unaffected.
+- **A large-`N` chiral density gap, not yet explained.** The difference
+  between the chiral single-vector and pair-density MAE is below `10⁻³` up
+  to `N = 50` (`3.7×10⁻⁵` there) and then rises to `1.1×10⁻²` at `N = 75`
+  and `8.7×10⁻³` at `N = 100`. Dilution of a per-site average would lower
+  the value as `N` grows, so it is not the cause. Two candidate causes have not been
+  separated: the number of interior `σ_min → 0` points grows with `N`
+  (Section 9, item 5), and the fixed 9000-epoch budget becomes insufficient
+  for larger `N` (Section 7 shows the chiral model does not plateau). The
+  best-validation scoring is a third possible contributor.
+
+One caveat applies to the `structural_nambu` rows. The per-site density MAE
+averaged over all `N` sites depends on length, because the edge modes occupy
+about `2ξ` sites at every `N`, so no monotonicity claim should be read from
+those rows directly
+(`docs/markdown/derivations/under-determination-and-n-scaling.md`).
+
+---
+
+## 11. Full-SVD chiral extension (not converged)
+
+This work lives on the `chiral-full-svd` branch and is outside the scope of
+the four-model study. It is recorded here as a partial result.
+
+The single-triple chiral model fixes the near-zero subspace and the balanced
+eigenstate. It does not provide a signed, smooth left or right Majorana
+wavefunction in the degenerate phase. The variant `SirenPINNChiralFull` with
+`ChiralSVDLoss` targets this by emitting the whole decomposition
+`h(μ) = U(μ) Σ(μ) V(μ)ᵀ`, with `U ∈ SO(N)` from the matrix exponential of a
+skew generator, `Σ ≥ 0` from a softplus, and a single Frobenius residual
+`⟨‖hV − UΣ‖_F²⟩`.
+
+Analytical results
+(`docs/markdown/derivations/chiral-svd-determinant-and-fold.md`):
+
+- `det h(μ) = gᴺ U_N(−μ/2g)` with `g = √(t²−Δ²)` and `U_N` the Chebyshev
+  polynomial of the second kind, so `det h` changes sign `N` times for
+  `|μ| < 2g`. An unconstrained `SO(N) × ℝ₊ × SO(N)` frame has
+  `det = Π σ_k ≥ 0` and cannot represent `h(μ)` where `det h < 0`, which is
+  about the inner 86 % of the topological phase. The remedy is an analytic
+  reflection of the last column, `V = V_so · diag(1, …, 1, s(μ))` with
+  `s(μ) = sign det h(μ)`.
+- The `μ → −μ` fold acts on the whole frame: `U(−μ) = −D U(μ)`,
+  `V(−μ) = D V(μ)`, `Σ(−μ) = Σ(μ)`. The determinant bookkeeping assumes even
+  `N`.
+- The agreement of the frame's `det_sign` with the analytic value is `1.000`
+  on the full grid from early in training in every run.
+
+Empirical status (`N = 20`, CPU, because the matrix exponential is not
+supported on MPS):
+
+| session | epochs, seeds | outcome |
+|---|---|---|
+| `20260830_164847` | 3000 + 100, 1 seed | topological energy MAE `8.5×10⁻²`; spectrum MAE `5.1×10⁻²` |
+| `20260830_174935` | 3000, seeds 0–1 | full-domain energy MAE `1.3×10⁻¹` and `3.3×10⁻¹` |
+| `20260830_194617` | 12 000, seeds 0–2, `reweight_eps = 10⁻²` | at 10 000 epochs: spectrum MAE about `8.7×10⁻²`, lowest-pair energy MAE about `5.7×10⁻²`, subspace infidelity about `0.10` |
+
+The best result is one to two orders of magnitude short of the single-triple
+chiral model on every shared metric. Fitting a full orthogonal frame is a
+stiffer optimisation than fitting one singular triple.
+
+---
+
+## 12. Methods notes and corrections
+
+These items were found during the code review of October 2026. Each records
+what was affected.
+
+1. **The system-size sweep was scored at a best-validation state.**
+   `chiral_n_sweep.py` built its trainer configuration from the
+   `TrainerConfig` defaults, which set `restore_best = True`. With a
+   validation loader present, each phase of each run ended by restoring its
+   lowest-validation-loss state, contrary to the fixed-budget protocol of
+   Section 1. In session `20260829_144145` all 36 runs were restored in both
+   phases. The AdamW state came from as early as epoch 4353 of 9000
+   (`chiral`) and 2880 of 6000 (`structural_nambu`). The L-BFGS state came
+   from a median of the 11th (`chiral`) and 7th (`structural_nambu`) of 300
+   epochs, and from the first five epochs in 17 of the 36 runs, so the
+   second phase contributed little to the scored models. Session
+   `20260905_083358` (float64, unfinished) has the same defect. Fixed in
+   `7dc25be`: both experiment scripts now share one configuration with
+   `restore_best = False` and no early stopping. The four-model runs of
+   Sections 6 and 7 set `restore_best = False` explicitly and are not
+   affected. Section 10 is provisional until the sweep is re-run.
+2. **Float64 training used a float32-rounded pairing.** The training
+   operators `(H_base, H_μ, Ξ)` were assembled in float32 and then cast, so a
+   float64 run with a pairing that float32 cannot represent exactly trained
+   on a perturbed value (for example `Δ = 0.3` became `0.30000001192…`).
+   `Δ = 0.5` is exact in float32, so no run at the study's parameters is
+   affected. Fixed in `7b3041b`.
+3. **Three analysis routines failed on float64 models.**
+   `sweep_seed_dispersion`, `sweep_residual_field` and
+   `build_wavefunction_movie` built their `μ` grid in float32 and raised a
+   dtype error on a float64 model. They produced no wrong values. Fixed in
+   `d934034`; every sweep now uses the model's own dtype.
+4. **Seed colours differed between the static figures and the seed-fan
+   animation.** The two used different colour ramps, so a seed's colour in
+   the animation did not match its colour in the publication figure. Both
+   now use `style.seed_colours`, which is the static figures' ramp
+   (`f632ff2`). Animations rendered before this change should not be compared
+   with the static figures by colour.
+5. **The `structural_nambu` model card carried an outdated trivial-phase
+   claim** (Section 6, reading 5). Corrected in `e380407`. Cards written by
+   earlier runs retain the old text.
+6. **`notebooks/xai/n-sweep-analysis.ipynb` could not be run**, because it
+   imported names that `chiral_n_sweep.py` no longer provided. The imports
+   work again. Its stored outputs are those of session `20260829_144145` and
+   inherit item 1.
+
+---
+
+## 13. Open items
+
+- **Re-run the system-size sweep** under the fixed-budget protocol
+  (Section 12, item 1), then assemble the intended deliverables: the
+  per-seed density comparison across `N` (chiral seeds coinciding, Nambu
+  seeds spread over one-sided profiles) and `σ₁`, `σ₂` against `N` on a
+  semilog axis.
+- **Explain the large-`N` chiral density gap** (Section 10) by separating
+  the zero-mode-point and budget hypotheses, for example with a longer budget
+  at `N = 75`.
+- **Second system.** Repeat the comparison on the SSH chain, or on a Kitaev
+  chain with next-nearest-neighbour hopping, to test the general prescription
+  of Section 8 outside a single example
+  (`docs/markdown/plans/ssh-second-system-plan.md`).
+- **Baselines.** Add an `eigh` spline through the diagnostic grid and a
+  label-trained regressor to the comparison table, to isolate the
+  contribution of the physics residual.
+- **Analytic figures that need no training.** The `θ`-flatness of
+  Proposition 2 across `N ∈ {10, 20, 30, 40}` against the `N`-independent
+  chiral selection gap, and the selecting depth against `e^{−2N/ξ}` with the
+  float32 and float64 round-off levels marked.
+- **Full-SVD model** (Section 11). Reach the accuracy of the single-triple
+  model before reporting signed per-mode wavefunctions.
+
+---
+
+## 14. Run inventory
+
+All sessions are under `results/logs/`, which is not tracked.
+
+| session | content | use |
+|---|---|---|
+| `20260828_185352_four-model-comparison` | first five-seed four-model run, 3300 epochs, old dual-head `semi_supervised` | superseded for numbers; source of the pilot observations in Section 6, readings 6 and 7 |
+| `20260829_081741_four-model-comparison-budget-sweep` | seed-0 budget sweep, `chiral` and `structural_nambu` | Section 7 |
+| `20260829_145835_four-model-comparison-budget-sweep` | seed-0 budget sweep, `nambu_baseline` and old `semi_supervised` | Section 7 |
+| `20260829_144215_four-model-comparison` | five-seed four-model run at the per-recipe budgets | source of three models' rows in the run of record |
+| `20260830_100538_four-model-comparison` | single-head `SemiSupervisedFSMLoss`, five seeds | source of the `semi_supervised` rows in the run of record |
+| `20260830_canonical_four-model-comparison` | run of record, assembled from the two sessions above; `PROVENANCE.md` | Section 6 |
+| `20260829_144145_chiral-n-sweep` | `N ∈ {5, …, 100}`, three seeds, complete ladder, best-validation scoring | Section 10 (provisional) |
+| `20260905_083358_chiral-n-sweep` | float64 sweep over `N ∈ {8, …, 56}`, unfinished, best-validation scoring | not used |
+| `20260830_164847_chiral-svd-experiment` and seven `*_chiral-svd-spectrum` sessions (30–31 August) | full-SVD attempts (`chiral-full-svd` branch) | Section 11 summarises three; the sessions from `20260830_204859` onwards have not been analysed here |
