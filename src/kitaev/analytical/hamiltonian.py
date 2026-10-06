@@ -1,5 +1,5 @@
-"""kitaev/analytical/hamiltonian.py
-"""
+"""kitaev/analytical/hamiltonian.py"""
+
 # ==========================
 # Import Packages
 # ==========================
