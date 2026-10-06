@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import torch
 from torch.utils.data import DataLoader
 
 from kitaev.analytical import KitaevChainHamiltonian
@@ -41,6 +42,11 @@ from kitaev.training.loss import (
     SemiSupervisedFSMLoss,
 )
 from kitaev.training.sampling import SamplingConfig, build_sampling
+from kitaev.visualisation import (
+    model_dtype,
+    near_zero_pair_density,
+    predicted_pair_density,
+)
 
 # --------------------------------------------------------------------------
 # Shared physical parameters
@@ -374,3 +380,62 @@ RECIPES: dict[str, Recipe] = {
         structural_fold=False,
     ),
 }
+
+
+# --------------------------------------------------------------------------
+# Scoring
+# --------------------------------------------------------------------------
+def topo_density_maes(
+    adapter: Any,
+    *,
+    n_sites: int = N,
+    delta: float = DELTA,
+    device: Any = "cpu",
+) -> tuple[float, float]:
+    """Topological-phase site-density error: gauge-invariant vs raw.
+
+    Returns ``(pair_density_mae, raw_density_mae)``, both MAEs over the
+    ``|mu| < 2t`` grid of ``MU_GRID`` with each state unit-normalised:
+
+    - ``pair_density_mae`` -- error of the gauge-invariant site density
+      ``P_nn``, the particle-block diagonal of the projector onto the
+      near-zero 2D subspace. For the model this is the diagonal of the
+      projector onto ``span{psi, Xi psi}`` (Gram-Schmidt orthonormalised);
+      for the reference it is the sum of squares of the two smallest-|E|
+      exact eigenvectors. Basis-independent, so it is invariant to any
+      rotation within the degenerate manifold; bounded by the subspace
+      infidelity and expected to fall with the training budget for every
+      model.
+    - ``raw_density_mae`` -- per-site ``|Delta p_n| + |Delta h_n|`` of the
+      raw sector densities ``|psi_k|^2`` against a single ``eigh``
+      representative (``vecs[:, n_sites]``). Gauge-*dependent* in the
+      topological phase: neither the folded-spectrum loss nor ``eigh``
+      pins a representative within the near-degenerate ``+-sigma_1`` pair.
+      Expected to plateau for the Nambu models (the flat direction is
+      never resolved) and to fall for the chiral model (its ``N x N`` SVD
+      residual has no flat direction).
+
+    ``raw_density_mae - pair_density_mae`` is, to leading order, the part
+    of the density error confined to the gauge degree of freedom.
+    """
+    adapter.eval()
+    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    mu = MU_GRID[np.abs(MU_GRID) < TRANSITION]
+    with torch.no_grad():
+        mu_tensor = torch.tensor(mu[:, None], dtype=model_dtype(adapter), device=device)
+        psi = adapter(mu_tensor)[1].detach().cpu().numpy()
+    psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
+
+    raw_gap = np.empty((mu.size, n_sites))
+    pair_gap = np.empty((mu.size, n_sites))
+    for i, m in enumerate(mu):
+        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
+        # projector diagonal (particle sector) vs one eigh representative
+        p_exact, _ = near_zero_pair_density(w, vecs, n_sites)
+        ref = vecs[:, n_sites] ** 2
+        p_pred, _ = predicted_pair_density(psi[i], n_sites)
+        pair_gap[i] = np.abs(p_pred - p_exact)
+        raw_gap[i] = np.abs(psi[i, :n_sites] ** 2 - ref[:n_sites]) + np.abs(
+            psi[i, n_sites:] ** 2 - ref[n_sites:]
+        )
+    return float(np.mean(pair_gap)), float(np.mean(raw_gap))

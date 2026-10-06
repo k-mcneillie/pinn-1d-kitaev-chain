@@ -58,11 +58,16 @@ from _harness import (
     TWO_PHASE,
     TWO_PHASE_BASE,
     T,
+    topo_density_maes,
 )
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    bdg_operator_split,
+    exact_reference,
+)
 from kitaev.training import BdGEvaluationProbe, run_two_phase
 from kitaev.visualisation import (
     PALETTE,
@@ -109,17 +114,17 @@ def evaluate(
 ) -> tuple[float, float, float, float, float]:
     """One eigh sweep -> (e_mae_topo, infid_mean, infid_max, pair_mae, raw_mae).
 
-    ``pair_mae`` uses the projector diagonal of the 2-D near-zero subspace
-    (gauge-invariant); ``raw_mae`` compares a single predicted vector's
-    per-site density against one eigh eigenvector (gauge-dependent). Both
-    are averaged over ``|mu| < 2t``. The ``mu`` grid is built in the
-    adapter's own dtype (see ``model_dtype``), matching the probe
-    (``kitaev.training.probes.BdGEvaluationProbe``) and the visualisation
-    sweeps (``kitaev.visualisation.evaluation``) so a ``--float64`` model is
-    evaluated at full double precision rather than silently downcast.
+    ``pair_mae`` / ``raw_mae`` are the gauge-invariant and single-
+    representative density errors over ``|mu| < 2t``, exactly as the
+    four-model comparison scores them (:func:`_harness.topo_density_maes`).
+    The ``mu`` grid is built in the adapter's own dtype (see
+    ``model_dtype``), matching the probe and the visualisation sweeps, so a
+    ``--float64`` model is evaluated at full double precision rather than
+    silently downcast.
     """
     adapter.eval()
     ham = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    reference = exact_reference(ham, MU_GRID)
     with torch.no_grad():
         e_t, psi_t = adapter(
             torch.tensor(MU_GRID[:, None], dtype=model_dtype(adapter), device=device)
@@ -129,41 +134,17 @@ def evaluate(
     psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
 
     topo = np.abs(MU_GRID) < TRANSITION
-    e_exact = np.empty(MU_GRID.size)
-    infid = np.empty(MU_GRID.size)
-    pair_err: list[float] = []
-    raw_err: list[float] = []
-    for i, mu in enumerate(MU_GRID):
-        w, vecs = np.linalg.eigh(ham.build(float(mu)))
-        order = np.argsort(np.abs(w))
-        e_exact[i] = np.abs(w[order[0]])
-        near = vecs[:, order[:2]]
-        infid[i] = 1.0 - np.linalg.norm(near.T @ psi[i])
-        if not topo[i]:
-            continue
-        p_exact = (near[:n_sites, :] ** 2).sum(axis=1)
-        ref = vecs[:, n_sites] ** 2
-        u1 = psi[i]
-        u2 = np.concatenate([psi[i, n_sites:], psi[i, :n_sites]])  # Xi @ psi
-        u2 = u2 - (u1 @ u2) * u1
-        nrm = np.linalg.norm(u2)
-        u2 = u2 / nrm if nrm > 1e-9 else u2
-        p_pred = u1[:n_sites] ** 2 + u2[:n_sites] ** 2
-        pair_err.append(float(np.abs(p_pred - p_exact).mean()))
-        raw_err.append(
-            float(
-                (
-                    np.abs(psi[i, :n_sites] ** 2 - ref[:n_sites])
-                    + np.abs(psi[i, n_sites:] ** 2 - ref[n_sites:])
-                ).mean()
-            )
-        )
+    projection = np.einsum("gij,gi->gj", reference.near_zero, psi)
+    infid = 1.0 - np.linalg.norm(projection, axis=1)
+    pair_mae, raw_mae = topo_density_maes(
+        adapter, n_sites=n_sites, delta=delta, device=device
+    )
     return (
-        float(np.abs(e_pred - e_exact)[topo].mean()),
+        float(np.abs(e_pred - reference.energy)[topo].mean()),
         float(infid.mean()),
         float(infid.max()),
-        float(np.mean(pair_err)),
-        float(np.mean(raw_err)),
+        pair_mae,
+        raw_mae,
     )
 
 

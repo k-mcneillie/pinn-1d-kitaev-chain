@@ -121,6 +121,7 @@ from _harness import (
     T,
     default_two_phase,
     steps_per_epoch,
+    topo_density_maes,
 )
 from _recipe_cards import CARDS
 from accelerate import Accelerator
@@ -132,7 +133,6 @@ from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
 from kitaev.visualisation import (
     build_model_error_band,
     fsm_convergence_floor,
-    near_zero_pair_density,
     plot_model_comparison,
     plot_pair_density_waterfall,
     plot_seed_density_dispersion_maps,
@@ -140,7 +140,6 @@ from kitaev.visualisation import (
     plot_seed_edge_weight_envelope,
     plot_spectral_fan,
     plot_wavefunction_waterfall,
-    predicted_pair_density,
     rerender_wavefunctions,
     save_run_figures,
     sweep_low_spectrum,
@@ -608,65 +607,6 @@ def _reflection_residual(adapter, device) -> float:
     return float(np.abs(e_pos - e_neg).max())
 
 
-def _topo_density_maes(adapter: Any, device: str) -> tuple[float, float]:
-    """Topological-phase site-density error: gauge-invariant vs raw.
-
-    Both are means of ``|predicted - exact|`` over ``|mu| < 2t`` on
-    ``MU_GRID``, with each state unit-normalised so its density has total
-    mass 1.
-
-    Returns ``(pair_density_mae, raw_density_mae)``, both MAEs over the
-    ``|mu| < 2t`` grid of ``MU_GRID`` with each state unit-normalised:
-
-    - ``pair_density_mae`` -- error of the gauge-invariant site density
-      ``P_nn``, the particle-block diagonal of the projector onto the
-      near-zero 2D subspace. For the model this is the diagonal of the
-      projector onto ``span{psi, Xi psi}`` (Gram-Schmidt orthonormalised);
-      for the reference it is the sum of squares of the two smallest-|E|
-      exact eigenvectors. Basis-independent, so it is invariant to any
-      rotation within the degenerate manifold; bounded by the subspace
-      infidelity and expected to fall with the training budget for every
-      model.
-    - ``raw_density_mae`` -- per-site ``|Delta p_n| + |Delta h_n|`` of the
-      raw sector densities ``|psi_k|^2`` against a single ``eigh``
-      representative (``vecs[:, N]``). Gauge-*dependent* in the
-      topological phase: neither the folded-spectrum loss nor ``eigh``
-      pins a representative within the near-degenerate ``+-sigma_1`` pair.
-      Expected to plateau for the Nambu models (the flat direction is
-      never resolved) and to fall for the chiral model (its ``N x N`` SVD
-      residual has no flat direction).
-
-    ``raw_density_mae - pair_density_mae`` is, to leading order, the part
-    of the density error confined to the gauge degree of freedom.
-    """
-    adapter.eval()
-    hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
-    mu = MU_GRID[np.abs(MU_GRID) < TRANSITION]
-    with torch.no_grad():
-        psi = (
-            adapter(torch.tensor(mu[:, None], dtype=torch.float32, device=device))[1]
-            .detach()
-            .cpu()
-            .numpy()
-        )
-    psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
-
-    raw_gap = np.empty((mu.size, N))
-    pair_gap = np.empty((mu.size, N))
-    for i, m in enumerate(mu):
-        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
-        p_exact, _ = near_zero_pair_density(w, vecs, N)  # projector diagonal, particle
-        ref = vecs[:, N] ** 2  # one eigh representative, all 2N sectors
-
-        p_pred, _ = predicted_pair_density(psi[i], N)
-
-        pair_gap[i] = np.abs(p_pred - p_exact)
-        raw_gap[i] = np.abs(psi[i, :N] ** 2 - ref[:N]) + np.abs(
-            psi[i, N:] ** 2 - ref[N:]
-        )
-    return float(np.mean(pair_gap)), float(np.mean(raw_gap))
-
-
 def run_one(
     recipe: Recipe,
     seed: int,
@@ -760,7 +700,9 @@ def run_one(
         if val_loss_series
         else None
     )
-    pair_density_mae_topo, raw_density_mae_topo = _topo_density_maes(adapter, device)
+    pair_density_mae_topo, raw_density_mae_topo = topo_density_maes(
+        adapter, device=device
+    )
 
     resid_series = history.get(f"train_{recipe.residual_key}", history["train_loss"])
     var_tail_decades = _tail_decades(resid_series)
@@ -815,7 +757,7 @@ def run_one(
         # topological-phase density error: gauge-invariant (rho_n) vs raw
         # (2N sectors). The gap raw - pair is the gauge-confined part; it is
         # expected to persist for the Nambu models across budgets and
-        # vanish for the chiral model. See _topo_density_maes.
+        # vanish for the chiral model. See topo_density_maes.
         "pair_density_mae_topo": pair_density_mae_topo,
         "raw_density_mae_topo": raw_density_mae_topo,
         "psi_norm": history["probe_psi_norm"][-1],

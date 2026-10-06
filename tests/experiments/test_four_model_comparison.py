@@ -114,7 +114,7 @@ def test_reflection_residual_is_the_largest_parity_violation_on_0_to_4t() -> Non
 
 
 def test_topo_density_maes_vanish_for_the_exact_eigenvector() -> None:
-    pair_mae, raw_mae = fmc._topo_density_maes(_ExactAdapter(), "cpu")
+    pair_mae, raw_mae = _harness.topo_density_maes(_ExactAdapter(), device="cpu")
 
     assert pair_mae < 1e-6
     assert raw_mae < 1e-6
