@@ -50,9 +50,9 @@ $40 \times 40$ real symmetric matrix, affine in the input $\mu$.
   from four scheduled terms to two unweighted ones with no loss of accuracy on
   any gauge-invariant quantity.
 
-Full derivations, the loss definitions, and the two supporting propositions are
-in the manuscript (`docs/write-up/main.tex`). The complete quantitative record
-is in `FINDINGS.md`.
+The propositions behind these results and the complete quantitative record are
+in `FINDINGS.md`. A manuscript is in preparation; an early draft is at
+`docs/main.pdf`.
 
 ![Predicted particle and hole site density of the lowest BdG mode versus mu, for five independently seeded runs of the chiral model, overlaid on exact diagonalisation](https://github.com/user-attachments/assets/da0dde8e-2331-4866-a426-8c4e05977a27)
 
@@ -133,18 +133,24 @@ src/kitaev/
   training/       Loss functions (PinnedFSMLoss, NambuFSMLoss,
                   SemiSupervisedFSMLoss, ChiralFSMLoss),
                   the two-phase trainer, samplers, probes, callbacks.
+  explorations/   The superseded dual-head model and its loss, kept so the
+                  negative result stays reproducible; unused by the study.
   visualisation/  Evaluation and plotting against exact diagonalisation.
   xai/            Post-hoc interpretability on a completed comparison run.
 experiments/
   four_model_comparison.py   Five-seed, four-model reference run.
   chiral_n_sweep.py          System-size sweep (chiral vs structural Nambu).
+  _harness.py                Shared by both scripts: study parameters, the four
+                             recipes, loaders, training and scoring.
+  _recipe_cards.py           Provenance text for each model's card.
 notebooks/
   1d-kitaev-analytical.ipynb        Exact solution and phase diagram.
   unsupervised/, semi-supervised/   One notebook per model on a shared skeleton.
   xai/                              Interpretability and animations.
-docs/write-up/    Manuscript (LaTeX): derivations, loss definitions, proofs, protocol.
-FINDINGS.md       Canonical, growing record of quantitative results.
-tests/            Mirrors src/kitaev/; coverage enforced in CI.
+docs/main.pdf     Early draft of the manuscript.
+FINDINGS.md       Canonical, growing record of results: propositions, the
+                  comparison tables, methods notes and open items.
+tests/            Mirrors src/kitaev/ and experiments/; coverage enforced in CI.
 ```
 
 ## Citation
