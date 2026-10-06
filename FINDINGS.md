@@ -616,6 +616,17 @@ what was affected.
    imported names that `chiral_n_sweep.py` no longer provided. The imports
    work again. Its stored outputs are those of session `20260829_144145` and
    inherit item 1.
+7. **The code refactor of October 2026 leaves the results unchanged.** A
+   reduced-budget, two-seed run of `four_model_comparison.py` gives the same
+   CSV entries (including the hash of each model's weights), the same
+   checkpoint tensors and byte-identical figures under the pre-refactor code
+   (commit `8defbe9`) and the current code. For `chiral_n_sweep.py`, reduced
+   float32 and float64 runs give identical trained weights once the
+   correction of item 1 is applied to the old code. Their evaluation metrics
+   then agree to round-off (relative differences below `10⁻¹³` in float64 and
+   below `10⁻⁶` in float32), because both scripts now share one scoring
+   routine. The check used short runs; the full runs of Sections 6, 7 and 10
+   were not repeated.
 
 ---
 
