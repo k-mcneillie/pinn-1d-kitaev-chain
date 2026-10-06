@@ -82,6 +82,10 @@ BUDGET_SWEEP_DEFAULT = (3000, 6000, 9000, 13500, 18000)
 #: Below this, a measured ``gauge_gap`` is round-off, not signal (see
 #: ``docs/markdown/derivations/under-determination-and-n-scaling.md`` §4).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
+#: The comparison's trainer settings: every run trains its full fixed budget
+#: and is scored at the final epoch, never rolled back to a best-validation
+#: state (the label-free loss plateaus while the eigenvector still sharpens).
+TRAINER_CONFIG = replace(TWO_PHASE_BASE, print_freq=2000)
 
 
 def evaluate(
@@ -150,7 +154,7 @@ def train_one(
         recipe,
         seed=seed,
         two_phase=two_phase,
-        base_config=replace(TWO_PHASE_BASE, print_freq=2000, restore_best=True),
+        base_config=TRAINER_CONFIG,
         session=session,
         n_sites=n_sites,
         delta=delta,

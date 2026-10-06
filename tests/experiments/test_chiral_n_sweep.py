@@ -125,3 +125,10 @@ def test_summarise_reports_the_seed_spread_per_model_and_n() -> None:
     assert "median [q25, q75] max" in lines[1]
     assert lines[2].split()[:2] == ["chiral", "8"]
     assert "2.00e-03 [1.50e-03, 3.00e-03] 4.00e-03" in lines[2]
+
+
+def test_runs_are_scored_at_the_final_epoch_not_the_best_validation_one() -> None:
+    # The study's fixed-budget protocol. TrainerConfig defaults to
+    # restore_best=True, which this script once inherited silently.
+    assert chiral_n_sweep.TRAINER_CONFIG.restore_best is False
+    assert chiral_n_sweep.TRAINER_CONFIG.patience is None
