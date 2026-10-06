@@ -37,12 +37,9 @@ floor (``N >~ 20``; below float64 round-off itself by ``N >~ 30``).
 from __future__ import annotations
 
 import argparse
-import contextlib
 import csv
 import math
 import statistics
-import time
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -59,25 +56,22 @@ from _harness import (
     TWO_PHASE,
     TWO_PHASE_BASE,
     T,
+    save_run_artefacts,
     seed_agg,
     topo_density_maes,
+    train,
     write_csv,
 )
-from accelerate import Accelerator
 from sesh import Session
 
 from kitaev.analytical import (
     KitaevChainHamiltonian,
-    bdg_operator_split,
     exact_reference,
 )
-from kitaev.training import BdGEvaluationProbe, run_two_phase
 from kitaev.visualisation import (
     PALETTE,
-    fsm_convergence_floor,
     model_dtype,
     rerender_wavefunctions,
-    save_run_figures,
     use_house_style,
 )
 
@@ -88,28 +82,6 @@ BUDGET_SWEEP_DEFAULT = (3000, 6000, 9000, 13500, 18000)
 #: Below this, a measured ``gauge_gap`` is round-off, not signal (see
 #: ``docs/markdown/derivations/under-determination-and-n-scaling.md`` §4).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
-
-
-@contextlib.contextmanager
-def _default_dtype(dtype: torch.dtype) -> Iterator[None]:
-    """Temporarily sets the global default dtype.
-
-    ``MuSampler.sample`` (streaming ``mu`` batches drawn lazily during
-    ``run_two_phase``, and the frozen val/L-BFGS pools built once by
-    ``unsupervised_loaders``) creates tensors with ``torch.rand`` and no explicit
-    ``dtype``, so it always picks up ``torch.get_default_dtype()`` at call
-    time. This is the one place that has to change for a model to actually
-    train in double precision: the model's own parameters follow whatever
-    dtype is in effect at construction, but the ``mu`` batches it is fed
-    depend on the dtype in effect at *sampling* time, which happens
-    throughout training, not just at construction.
-    """
-    previous = torch.get_default_dtype()
-    torch.set_default_dtype(dtype)
-    try:
-        yield
-    finally:
-        torch.set_default_dtype(previous)
 
 
 def evaluate(
@@ -169,90 +141,39 @@ def train_one(
     so a budget ablation at a given ``N`` cannot collide with the main
     ladder's own run at that ``N``.
     """
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    # MPS (Apple Silicon) has no float64 support at all, so a --float64 run
-    # is forced onto the CPU backend regardless of what's otherwise
-    # available; CUDA and CPU both support double precision natively.
-    acc = Accelerator(cpu=True) if dtype == torch.float64 else Accelerator()
-    device = acc.device
-    H_base, H_mu_diag, Xi = (
-        x.to(device)
-        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
-    )
-
     recipe = RECIPES[kind]
     two_phase = replace(TWO_PHASE, adam_epochs=budget)
-
-    def adapt(m: torch.nn.Module) -> Any:
-        return recipe.build_adapt(m, n_sites=n_sites, delta=delta)
-
-    with _default_dtype(dtype):
-        model = recipe.build_model(n_sites)
-        loss_fn = recipe.build_loss(two_phase, n_sites=n_sites, delta=delta)
-        loaders = recipe.build_loaders(False, n_sites=n_sites, delta=delta)
-        base_config = replace(TWO_PHASE_BASE, print_freq=2000, restore_best=True)
-        probe = BdGEvaluationProbe(
-            n_sites=n_sites,
-            hopping=T,
-            pairing=delta,
-            mu_grid=MU_GRID,
-            every=50,
-            session=session,
-            adapt=adapt,
-        )
-
-        session.info(
-            f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
-        )
-        t0 = time.perf_counter()
-        trained, history = run_two_phase(
-            session=session,
-            accelerator=acc,
-            model=model,
-            loss_fn=loss_fn,
-            train_loader=loaders.train,
-            H_base=H_base,
-            H_mu_diag=H_mu_diag,
-            Xi=Xi,
-            two_phase=two_phase,
-            base_config=base_config,
-            callbacks=[*loaders.sampling_callbacks, probe],
-            val_loader=loaders.val,
-            lbfgs_train_loader=loaders.lbfgs_train,
-            lbfgs_callbacks=[probe],
-        )
-    wall = time.perf_counter() - t0
-
-    adapter = adapt(trained).to(device)
+    session.info(
+        f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
+    )
+    run = train(
+        recipe,
+        seed=seed,
+        two_phase=two_phase,
+        base_config=replace(TWO_PHASE_BASE, print_freq=2000, restore_best=True),
+        session=session,
+        n_sites=n_sites,
+        delta=delta,
+        dtype=dtype,
+    )
     e_mae, infid_mean, infid_max, pair_mae, raw_mae = evaluate(
-        adapter, n_sites, device, delta
+        run.adapter, n_sites, run.device, delta
     )
 
-    # Same per-run artefacts as four_model_comparison: the trained weights
-    # plus the standard figure set (loss_history, probe_history,
-    # energy_sweep, eigenvector_agreement, wavefunctions, mu_reflection),
-    # keyed by N (and, for the budget sweep, by artefact_tag) so nothing
-    # collides across the ladder.
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    # The same per-run artefacts as four_model_comparison, keyed by N (and,
+    # for the budget sweep, by artefact_tag) so nothing collides across the
+    # ladder.
     tag = (artefact_tag,) if artefact_tag else ()
-    ckpt_dir = session.path("checkpoints", kind, f"N{n_sites}", *tag)
-    torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
-    save_run_figures(
-        adapter=adapter,
-        history=history,
-        hamiltonian=hamiltonian,
-        mu_grid=MU_GRID,
-        out_dir=session.path("figures", kind, f"N{n_sites}", *tag, f"seed_{seed}"),
-        model_label=f"{recipe.plot_label} (N={n_sites})",
-        component_keys=recipe.component_keys,
-        weight_key=recipe.weight_key,
+    save_run_artefacts(
+        run,
+        recipe,
+        session,
+        (kind, f"N{n_sites}", *tag),
+        seed=seed,
         split_epoch=two_phase.adam_epochs,
-        floor_value=fsm_convergence_floor(
-            hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor
-        ),
-        structural_fold=recipe.structural_fold,
-        device=device,
+        model_label=f"{recipe.plot_label} (N={n_sites})",
+        n_sites=n_sites,
+        delta=delta,
     )
     row = {
         "n_sites": n_sites,
@@ -267,7 +188,7 @@ def train_one(
         "pair_density_mae_topo": pair_mae,
         "raw_density_mae_topo": raw_mae,
         "gauge_gap": raw_mae - pair_mae,
-        "wall_seconds": round(wall, 1),
+        "wall_seconds": round(run.wall_seconds, 1),
     }
     session.info(
         f"[{kind} N={n_sites} seed={seed}] E MAE topo {e_mae:.3e} | "

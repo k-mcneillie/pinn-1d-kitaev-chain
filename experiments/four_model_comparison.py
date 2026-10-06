@@ -92,7 +92,6 @@ import argparse
 import hashlib
 import math
 import platform
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -120,21 +119,22 @@ from _harness import (
     Recipe,
     T,
     default_two_phase,
+    save_run_artefacts,
     seed_agg,
     steps_per_epoch,
     topo_density_maes,
+    train,
     write_csv,
 )
 from _recipe_cards import CARDS
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
+from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.sampling_region import SamplingRegion
-from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
+from kitaev.training import TwoPhaseConfig
 from kitaev.visualisation import (
     build_model_error_band,
-    fsm_convergence_floor,
     plot_model_comparison,
     plot_pair_density_waterfall,
     plot_seed_density_dispersion_maps,
@@ -143,7 +143,6 @@ from kitaev.visualisation import (
     plot_spectral_fan,
     plot_wavefunction_waterfall,
     rerender_wavefunctions,
-    save_run_figures,
     sweep_low_spectrum,
     sweep_mu_reflection,
     sweep_seed_densities,
@@ -629,55 +628,16 @@ def run_one(
             default (``None``) keeps the plain ``<model>/seed_<seed>``
             layout the interpretability notebook expects.
     """
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    accelerator = Accelerator()
-    device = accelerator.device
-
-    H_base, H_mu_diag, Xi = (
-        x.to(device) for x in bdg_operator_split(N, hopping=T, pairing=DELTA)
-    )
-
     two_phase = two_phase or default_two_phase(smoke)
-    base_config = replace(TWO_PHASE_BASE, restore_best=recipe.restore_best)
-    model = recipe.build_model()
-    loss_fn = recipe.build_loss(two_phase)
-    adapt = recipe.build_adapt
-    loaders = recipe.build_loaders(smoke)
-
-    probe = BdGEvaluationProbe(
-        n_sites=N,
-        hopping=T,
-        pairing=DELTA,
-        mu_grid=MU_GRID,
-        every=2 if smoke else 50,
-        session=session,
-        adapt=adapt,  # RayleighEnergyAdapter / ChiralToBdGAdapter per recipe
-    )
-
-    t0 = time.perf_counter()
-    trained, history = run_two_phase(
-        session=session,
-        accelerator=accelerator,
-        model=model,
-        loss_fn=loss_fn,
-        train_loader=loaders.train,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
+    run = train(
+        recipe,
+        seed=seed,
         two_phase=two_phase,
-        base_config=base_config,
-        callbacks=[*loaders.sampling_callbacks, probe],
-        val_loader=loaders.val,
-        unlabeled_loader=loaders.unlabeled,
-        lbfgs_train_loader=loaders.lbfgs_train,
-        lbfgs_unlabeled_loader=loaders.lbfgs_unlabeled,
-        lbfgs_callbacks=[probe],
-        **recipe.run_kwargs,
+        base_config=replace(TWO_PHASE_BASE, restore_best=recipe.restore_best),
+        session=session,
+        smoke=smoke,
     )
-    wall = time.perf_counter() - t0
-
-    adapter = adapt(trained).to(device)
+    trained, adapter, history, device = run.model, run.adapter, run.history, run.device
 
     # Provenance: the returned model is the final-epoch state for every
     # recipe except semi_supervised (restore_best=True -> best-validation
@@ -705,36 +665,19 @@ def run_one(
     )
 
     if not light:
-        # Persist the trained weights so the interpretability notebook can
-        # rebuild this model without retraining. One file per (model, seed)
-        # -- or per (model, tag, seed) when artefact_tag is set (the budget
-        # sweep). session.path() makes and returns a directory, so name the
-        # file under it.
+        # One checkpoint + figure set per (model, seed), or per (model, tag,
+        # seed) when artefact_tag is set (the budget sweep).
         artefact_seg = (
             (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
         )
-        checkpoint_dir = session.path("checkpoints", *artefact_seg)
-        torch.save(trained.state_dict(), checkpoint_dir / f"seed_{seed}.pt")
-
-        hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
-        floor_value = (
-            fsm_convergence_floor(hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor)
-            if recipe.fsm_floor_factor is not None
-            else None
-        )
-        save_run_figures(
-            adapter=adapter,
-            history=history,
-            hamiltonian=hamiltonian,
-            mu_grid=MU_GRID,
-            out_dir=session.path("figures", *artefact_seg, f"seed_{seed}"),
-            model_label=recipe.plot_label,
-            component_keys=recipe.component_keys,
-            weight_key=recipe.weight_key,
+        save_run_artefacts(
+            run,
+            recipe,
+            session,
+            artefact_seg,
+            seed=seed,
             split_epoch=two_phase.adam_epochs,
-            floor_value=floor_value,
-            structural_fold=recipe.structural_fold,
-            device=device,
+            model_label=recipe.plot_label,
         )
 
     row = {
@@ -759,7 +702,7 @@ def run_one(
         ).max_abs_diff,
         "train_loss_final": history["train_loss"][-1],
         "epochs": final_epoch,
-        "wall_seconds": round(wall, 1),
+        "wall_seconds": round(run.wall_seconds, 1),
         # provenance / convergence
         "restore_best": recipe.restore_best,
         "completed": final_epoch >= expected_epochs,

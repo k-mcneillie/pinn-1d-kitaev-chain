@@ -14,17 +14,21 @@ model and ``recipe.build_model(n_sites)`` a rung of the ``N`` ladder.
 
 from __future__ import annotations
 
+import contextlib
 import csv
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
+from accelerate import Accelerator
+from sesh import Session
 from torch.utils.data import DataLoader
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data import SupervisedKitaevDataset, UnsupervisedMuGenerator
 from kitaev.data.mu_sampler import MuSampler
 from kitaev.data.sampling_region import SamplingRegion
@@ -35,7 +39,7 @@ from kitaev.models import (
     SirenPINNChiral,
     SirenPINNNambuFolded,
 )
-from kitaev.training import TwoPhaseConfig
+from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss import (
     ChiralFSMLoss,
@@ -44,10 +48,13 @@ from kitaev.training.loss import (
     SemiSupervisedFSMLoss,
 )
 from kitaev.training.sampling import SamplingConfig, build_sampling
+from kitaev.training.utils import TrainingHistory
 from kitaev.visualisation import (
+    fsm_convergence_floor,
     model_dtype,
     near_zero_pair_density,
     predicted_pair_density,
+    save_run_figures,
 )
 
 # --------------------------------------------------------------------------
@@ -382,6 +389,160 @@ RECIPES: dict[str, Recipe] = {
         structural_fold=False,
     ),
 }
+
+
+# --------------------------------------------------------------------------
+# Training
+# --------------------------------------------------------------------------
+@contextlib.contextmanager
+def default_dtype(dtype: torch.dtype) -> Iterator[None]:
+    """Temporarily sets the global default dtype.
+
+    ``MuSampler.sample`` (streaming ``mu`` batches drawn lazily during
+    ``run_two_phase``, and the frozen val/L-BFGS pools built once by
+    ``unsupervised_loaders``) creates tensors with ``torch.rand`` and no explicit
+    ``dtype``, so it always picks up ``torch.get_default_dtype()`` at call
+    time. This is the one place that has to change for a model to actually
+    train in double precision: the model's own parameters follow whatever
+    dtype is in effect at construction, but the ``mu`` batches it is fed
+    depend on the dtype in effect at *sampling* time, which happens
+    throughout training, not just at construction.
+    """
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(dtype)
+    try:
+        yield
+    finally:
+        torch.set_default_dtype(previous)
+
+
+@dataclass
+class TrainedRun:
+    """One trained (recipe, seed): the model, its ``(E, psi)`` view, and history."""
+
+    model: torch.nn.Module
+    adapter: torch.nn.Module
+    history: TrainingHistory
+    device: torch.device
+    wall_seconds: float
+
+
+def train(
+    recipe: Recipe,
+    *,
+    seed: int,
+    two_phase: TwoPhaseConfig,
+    base_config: TrainerConfig,
+    session: Session,
+    n_sites: int = N,
+    delta: float = DELTA,
+    smoke: bool = False,
+    dtype: torch.dtype = torch.float32,
+) -> TrainedRun:
+    """Seed, build and two-phase train one recipe, probing against ``eigh``.
+
+    Everything that consumes the RNG -- model initialisation, the frozen
+    validation and L-BFGS pools, the streaming batches -- happens after the
+    seed and in a fixed order, so a (recipe, seed) pair is reproducible.
+    A float64 run is built, sampled and trained under that default dtype
+    and on the CPU, since MPS (Apple Silicon) has no float64 support.
+    """
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    accelerator = Accelerator(cpu=dtype == torch.float64)
+    device = accelerator.device
+    H_base, H_mu_diag, Xi = (
+        x.to(device)
+        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
+    )
+
+    def adapt(model: torch.nn.Module) -> Any:
+        return recipe.build_adapt(model, n_sites=n_sites, delta=delta)
+
+    with default_dtype(dtype):
+        model = recipe.build_model(n_sites)
+        loss_fn = recipe.build_loss(two_phase, n_sites=n_sites, delta=delta)
+        loaders = recipe.build_loaders(smoke, n_sites=n_sites, delta=delta)
+        probe = BdGEvaluationProbe(
+            n_sites=n_sites,
+            hopping=T,
+            pairing=delta,
+            mu_grid=MU_GRID,
+            every=2 if smoke else 50,
+            session=session,
+            adapt=adapt,
+        )
+        t0 = time.perf_counter()
+        trained, history = run_two_phase(
+            session=session,
+            accelerator=accelerator,
+            model=model,
+            loss_fn=loss_fn,
+            train_loader=loaders.train,
+            H_base=H_base,
+            H_mu_diag=H_mu_diag,
+            Xi=Xi,
+            two_phase=two_phase,
+            base_config=base_config,
+            callbacks=[*loaders.sampling_callbacks, probe],
+            val_loader=loaders.val,
+            unlabeled_loader=loaders.unlabeled,
+            lbfgs_train_loader=loaders.lbfgs_train,
+            lbfgs_unlabeled_loader=loaders.lbfgs_unlabeled,
+            lbfgs_callbacks=[probe],
+            **recipe.run_kwargs,
+        )
+    wall = time.perf_counter() - t0
+    return TrainedRun(
+        model=trained,
+        adapter=adapt(trained).to(device),
+        history=history,
+        device=device,
+        wall_seconds=wall,
+    )
+
+
+def save_run_artefacts(
+    run: TrainedRun,
+    recipe: Recipe,
+    session: Session,
+    path: tuple[str, ...],
+    *,
+    seed: int,
+    split_epoch: int,
+    model_label: str,
+    n_sites: int = N,
+    delta: float = DELTA,
+) -> None:
+    """Checkpoint the trained weights and render the standard per-run figures.
+
+    Writes ``checkpoints/<path...>/seed_<seed>.pt`` and the six standard
+    figures under ``figures/<path...>/seed_<seed>/``, so the interpretability
+    notebooks can rebuild the model without retraining.
+    """
+    checkpoint_dir = session.path("checkpoints", *path)
+    torch.save(run.model.state_dict(), checkpoint_dir / f"seed_{seed}.pt")
+
+    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    floor_value = (
+        fsm_convergence_floor(hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor)
+        if recipe.fsm_floor_factor is not None
+        else None
+    )
+    save_run_figures(
+        adapter=run.adapter,
+        history=run.history,
+        hamiltonian=hamiltonian,
+        mu_grid=MU_GRID,
+        out_dir=session.path("figures", *path, f"seed_{seed}"),
+        model_label=model_label,
+        component_keys=recipe.component_keys,
+        weight_key=recipe.weight_key,
+        split_epoch=split_epoch,
+        floor_value=floor_value,
+        structural_fold=recipe.structural_fold,
+        device=run.device,
+    )
 
 
 # --------------------------------------------------------------------------
