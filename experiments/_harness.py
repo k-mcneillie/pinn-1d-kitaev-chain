@@ -14,8 +14,10 @@ model and ``recipe.build_model(n_sites)`` a rung of the ``N`` ladder.
 
 from __future__ import annotations
 
+import csv
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -439,3 +441,30 @@ def topo_density_maes(
             psi[i, n_sites:] ** 2 - ref[n_sites:]
         )
     return float(np.mean(pair_gap)), float(np.mean(raw_gap))
+
+
+# --------------------------------------------------------------------------
+# Reporting
+# --------------------------------------------------------------------------
+#: Column width for one ``seed_agg`` cell in the printed summaries.
+SUMMARY_COL = 40
+
+
+def seed_agg(rows: list[dict], key: str) -> str:
+    """``median [q25, q75] max`` of ``key`` over ``rows``, for the summaries.
+
+    Missing keys (older CSVs, budget-sweep rows) aggregate to ``nan``
+    rather than raising.
+    """
+    a = np.asarray([r.get(key, float("nan")) for r in rows], dtype=float)
+    lo, hi = (float(x) for x in np.percentile(a, [25, 75]))
+    return f"{float(np.median(a)):.2e} [{lo:.2e}, {hi:.2e}] {a.max():.2e}"
+
+
+def write_csv(rows: list[dict], path: Path) -> None:
+    """Write ``rows`` as a CSV at ``path`` (parent created if absent)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)

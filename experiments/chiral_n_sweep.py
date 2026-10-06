@@ -54,11 +54,14 @@ from _harness import (
     DELTA,
     MU_GRID,
     RECIPES,
+    SUMMARY_COL,
     TRANSITION,
     TWO_PHASE,
     TWO_PHASE_BASE,
     T,
+    seed_agg,
     topo_density_maes,
+    write_csv,
 )
 from accelerate import Accelerator
 from sesh import Session
@@ -275,7 +278,7 @@ def train_one(
 
 
 def summarise(rows: list[dict[str, Any]]) -> str:
-    """Median over seeds of the headline columns, per (model, N)."""
+    """``median [q25, q75] max`` over seeds of the headline columns, per (model, N)."""
     keys = (
         "e_mae_topological",
         "subspace_infidelity_max",
@@ -287,12 +290,16 @@ def summarise(rows: list[dict[str, Any]]) -> str:
     for r in rows:
         groups.setdefault((r["model"], r["n_sites"]), []).append(r)
 
-    head = f"{'model':<18}{'N':>5}  " + "  ".join(f"{k:>24}" for k in keys)
-    lines = [head, "-" * len(head)]
+    sub = "median [q25, q75] max"
+    lines = [
+        f"{'model':<18}{'N':>5}  " + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
+        f"{'':<23}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
+    ]
     for (model, n_sites), grp in sorted(groups.items()):
-        cells = [f"{statistics.median(g[k] for g in grp):.3e}" for k in keys]
+        cells = [seed_agg(grp, k) for k in keys]
         lines.append(
-            f"{model:<18}{n_sites:>5}  " + "  ".join(f"{c:>24}" for c in cells)
+            f"{model:<18}{n_sites:>5}  "
+            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         )
     return "\n".join(lines)
 
@@ -390,18 +397,23 @@ def run_budget_sweep(
 
 
 def summarise_budget_sweep(rows: list[dict[str, Any]]) -> str:
-    """Median over seeds of the headline columns, per (model, adam_epochs)."""
+    """``median [q25, q75] max`` over seeds, per (model, adam_epochs)."""
     keys = ("e_mae_topological", "subspace_infidelity_max", "gauge_gap")
     groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for r in rows:
         groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
 
-    head = f"{'model':<18}{'adam_epochs':>12}  " + "  ".join(f"{k:>24}" for k in keys)
-    lines = [head, "-" * len(head)]
+    sub = "median [q25, q75] max"
+    lines = [
+        f"{'model':<18}{'adam_epochs':>12}  "
+        + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
+        f"{'':<30}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
+    ]
     for (model, budget), grp in sorted(groups.items()):
-        cells = [f"{statistics.median(g[k] for g in grp):.3e}" for k in keys]
+        cells = [seed_agg(grp, k) for k in keys]
         lines.append(
-            f"{model:<18}{budget:>12}  " + "  ".join(f"{c:>24}" for c in cells)
+            f"{model:<18}{budget:>12}  "
+            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         )
     return "\n".join(lines)
 
@@ -549,11 +561,7 @@ def render_scaling_figure(csv_path: Path, out_dir: Path) -> Path:
     fig.savefig(fig_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    fit_csv = out_dir / "scaling_fit.csv"
-    with open(fit_csv, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(fit_rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(fit_rows)
+    write_csv(fit_rows, out_dir / "scaling_fit.csv")
 
     return fig_path
 
@@ -723,10 +731,7 @@ def main() -> list[dict[str, Any]]:
             dtype=dtype,
         )
         out = args.out or (session.path() / "chiral_n_sweep_budget.csv")
-        with open(out, "w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
+        write_csv(rows, out)
         session.info(f"wrote {out}")
 
         print("\n" + summarise_budget_sweep(rows) + "\n")
@@ -771,10 +776,7 @@ def main() -> list[dict[str, Any]]:
                 )
 
     out = args.out or (session.path() / "chiral_n_sweep.csv")
-    with open(out, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(rows, out)
     session.info(f"wrote {out}")
 
     print("\n" + summarise(rows) + "\n")

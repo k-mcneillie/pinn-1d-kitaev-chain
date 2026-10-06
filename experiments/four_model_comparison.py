@@ -89,7 +89,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import math
 import platform
@@ -114,14 +113,17 @@ from _harness import (
     SMOKE_LABELLED_BATCH,
     SMOKE_N_LABELLED_TRAIN,
     SMOKE_N_LABELLED_VAL,
+    SUMMARY_COL,
     TRANSITION,
     TWO_PHASE_BASE,
     N,
     Recipe,
     T,
     default_two_phase,
+    seed_agg,
     steps_per_epoch,
     topo_density_maes,
+    write_csv,
 )
 from _recipe_cards import CARDS
 from accelerate import Accelerator
@@ -1019,20 +1021,6 @@ def render_comparison_figures(
     return paths
 
 
-def _seed_agg(rows: list[dict], key: str) -> str:
-    """``median [q25, q75] max`` of ``key`` over ``rows``, for the summaries.
-
-    Missing keys (older CSVs, budget-sweep rows) aggregate to ``nan``
-    rather than raising.
-    """
-    a = np.asarray([r.get(key, float("nan")) for r in rows], dtype=float)
-    lo, hi = (float(x) for x in np.percentile(a, [25, 75]))
-    return f"{float(np.median(a)):.2e} [{lo:.2e}, {hi:.2e}] {a.max():.2e}"
-
-
-_SUMMARY_COL = 40
-
-
 def summarise(rows: list[dict]) -> str:
     """Per-model seed summary: median [q25, q75] max, plus a pass-rate.
 
@@ -1056,12 +1044,12 @@ def summarise(rows: list[dict]) -> str:
 
     sub = "median [q25, q75] max"
     lines = [
-        f"{'model':<18} " + "  ".join(f"{m:>{_SUMMARY_COL}}" for m in metrics),
-        f"{'':<18} " + "  ".join(f"{sub:>{_SUMMARY_COL}}" for _ in metrics),
+        f"{'model':<18} " + "  ".join(f"{m:>{SUMMARY_COL}}" for m in metrics),
+        f"{'':<18} " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in metrics),
     ]
     for model, model_rows in by_model.items():
-        cells = [_seed_agg(model_rows, m) for m in metrics]
-        lines.append(f"{model:<18} " + "  ".join(f"{c:>{_SUMMARY_COL}}" for c in cells))
+        cells = [seed_agg(model_rows, m) for m in metrics]
+        lines.append(f"{model:<18} " + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells))
 
     lines.append("")
     lines.append(
@@ -1102,23 +1090,14 @@ def summarise_budget_sweep(rows: list[dict]) -> str:
     for r in rows:
         groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
 
-    cols = "  ".join(f"{m:>{_SUMMARY_COL}}" for m in metrics)
+    cols = "  ".join(f"{m:>{SUMMARY_COL}}" for m in metrics)
     lines = [f"{'model':<18} {'adam_epochs':>11} {cols}   converged"]
     for (model, budget), group in sorted(groups.items()):
-        cells = [_seed_agg(group, m) for m in metrics]
+        cells = [seed_agg(group, m) for m in metrics]
         conv = sum(bool(r["converged"]) for r in group)
-        row = "  ".join(f"{c:>{_SUMMARY_COL}}" for c in cells)
+        row = "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         lines.append(f"{model:<18} {budget:>11} {row}   {conv}/{len(group)}")
     return "\n".join(lines)
-
-
-def _write_csv(rows: list[dict], path: Path) -> None:
-    """Write ``rows`` as a CSV at ``path`` (parent created if absent)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def main() -> list[dict]:
@@ -1217,7 +1196,7 @@ def main() -> list[dict]:
             smoke=args.smoke,
         )
         out = args.out or (session_dir / "four_model_comparison_budget_sweep.csv")
-        _write_csv(rows, out)
+        write_csv(rows, out)
         session.info(f"wrote {out}")
         print("\n" + summarise_budget_sweep(rows) + "\n")
         print(f"budget-sweep rows: {out}")
@@ -1276,7 +1255,7 @@ def main() -> list[dict]:
             )
 
     out = args.out or (session_dir / "four_model_comparison.csv")
-    _write_csv(rows, out)
+    write_csv(rows, out)
     session.info(f"wrote {out}")
 
     figure_paths = render_comparison_figures(session_dir, models=args.models)

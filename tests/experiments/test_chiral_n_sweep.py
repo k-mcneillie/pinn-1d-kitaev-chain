@@ -105,3 +105,23 @@ def test_fit_decay_constant_masks_points_below_the_noise_floor() -> None:
 
 def test_iqr_degenerates_for_a_single_value() -> None:
     assert chiral_n_sweep._iqr([0.5]) == (0.5, 0.5)
+
+
+def test_summarise_reports_the_seed_spread_per_model_and_n() -> None:
+    keys = (
+        "e_mae_topological",
+        "subspace_infidelity_max",
+        "pair_density_mae_topo",
+        "raw_density_mae_topo",
+        "gauge_gap",
+    )
+    rows = [
+        {"model": "chiral", "n_sites": 8, **dict.fromkeys(keys, value)}
+        for value in (1e-3, 2e-3, 4e-3)
+    ]
+
+    lines = chiral_n_sweep.summarise(rows).splitlines()
+
+    assert "median [q25, q75] max" in lines[1]
+    assert lines[2].split()[:2] == ["chiral", "8"]
+    assert "2.00e-03 [1.50e-03, 3.00e-03] 4.00e-03" in lines[2]
