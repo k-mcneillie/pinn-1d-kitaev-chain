@@ -14,7 +14,7 @@ class TestSirenPINN(TestCase):
     """Comprehensive test suite for the SirenPINN class."""
 
     def test_construction(self):
-        """Test instance initialization and basic properties."""
+        """Test instance initialisation and basic properties."""
         model = SirenPINN(n_sites=2)
         self.assertEqual(model.n_sites, 2)
         self.assertEqual(len(model.net), 3)  # 1 input layer + 2 hidden
@@ -24,7 +24,7 @@ class TestSirenPINN(TestCase):
         self.assertEqual(model.psi_head.out_features, 2)
 
     def test_head_weight_initialisation(self):
-        """Test psi_head weight initialization."""
+        """Test psi_head weight initialisation."""
         model = SirenPINN(n_sites=2)
         hidden_features = model.hidden_features
         bound = np.sqrt(6.0 / hidden_features) / model.hidden_omega_0
