@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import torch
 
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import RayleighEnergyAdapter, SirenPINN
@@ -132,6 +133,30 @@ def test_sweep_mu_reflection_shapes_and_non_negative_diff(e_psi_model) -> None:
     assert sweep.energy_neg.shape == (50,)
     assert sweep.mu_half[0] == 0.0 and sweep.mu_half[-1] == pytest.approx(4.0)
     assert sweep.max_abs_diff >= 0.0
+
+
+class _EnergyOf(torch.nn.Module):
+    """An ``(E, psi)`` model whose energy is ``fn(mu)``; ``psi`` is unused."""
+
+    def __init__(self, fn) -> None:
+        super().__init__()
+        self.fn = fn
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.fn(x.reshape(-1)), torch.zeros(x.shape[0], 2 * N_SITES)
+
+
+def test_sweep_mu_reflection_is_zero_for_an_even_energy() -> None:
+    sweep = sweep_mu_reflection(_EnergyOf(lambda mu: mu**2), n_points=200)
+
+    assert sweep.max_abs_diff == 0.0
+
+
+def test_sweep_mu_reflection_is_the_largest_parity_violation() -> None:
+    # ||mu + 1| - |1 - mu|| on [0, 4] peaks at mu = 4: |5 - 3| = 2.
+    sweep = sweep_mu_reflection(_EnergyOf(lambda mu: mu + 1.0), n_points=200)
+
+    assert sweep.max_abs_diff == pytest.approx(2.0)
 
 
 def test_sweep_low_spectrum_levels_are_distinct_and_match_diagonalisation(

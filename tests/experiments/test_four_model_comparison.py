@@ -32,13 +32,6 @@ class _ExactAdapter(torch.nn.Module):
         return energy, psi
 
 
-class _ShiftedEnergy(torch.nn.Module):
-    """``E(mu) = mu + 1``: not even in mu, so its reflection residual is known."""
-
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        return x.reshape(-1) + 1.0, torch.zeros(x.shape[0], 2 * fmc.N)
-
-
 def _row(model: str, e_mae: float, infidelity: float, **extra: object) -> dict:
     row = {
         "model": model,
@@ -102,15 +95,6 @@ def test_tail_decades_measures_descent_over_the_final_quarter() -> None:
 
     assert fmc._tail_decades(falling) == pytest.approx(0.76, abs=0.02)
     assert fmc._tail_decades(falling[::-1]) == pytest.approx(-0.76, abs=0.02)
-
-
-def test_reflection_residual_is_zero_for_an_even_energy() -> None:
-    assert fmc._reflection_residual(_ExactAdapter(), "cpu") < 1e-6
-
-
-def test_reflection_residual_is_the_largest_parity_violation_on_0_to_4t() -> None:
-    # ||mu + 1| - |1 - mu|| on [0, 4] peaks at mu = 4: |5 - 3| = 2.
-    assert fmc._reflection_residual(_ShiftedEnergy(), "cpu") == pytest.approx(2.0)
 
 
 def test_topo_density_maes_vanish_for_the_exact_eigenvector() -> None:

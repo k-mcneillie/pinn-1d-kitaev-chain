@@ -143,6 +143,7 @@ from kitaev.visualisation import (
     rerender_wavefunctions,
     save_run_figures,
     sweep_low_spectrum,
+    sweep_mu_reflection,
     sweep_seed_densities,
     sweep_spectrum,
     sweep_wavefunctions,
@@ -596,17 +597,6 @@ def _tail_decades(series: list[float], frac: float = 0.25) -> float:
     return math.log10(start) - math.log10(end)
 
 
-def _reflection_residual(adapter, device) -> float:
-    """max_mu | |E(mu)| - |E(-mu)| | over [0, 4t] -- 0 iff mu-parity is exact."""
-    adapter.eval()
-    half = np.linspace(0.0, 4.0, 200)[:, None]
-    with torch.no_grad():
-        pos = torch.tensor(half, dtype=torch.float32, device=device)
-        e_pos = np.abs(adapter(pos)[0].detach().cpu().numpy().ravel())
-        e_neg = np.abs(adapter(-pos)[0].detach().cpu().numpy().ravel())
-    return float(np.abs(e_pos - e_neg).max())
-
-
 def run_one(
     recipe: Recipe,
     seed: int,
@@ -761,7 +751,10 @@ def run_one(
         "pair_density_mae_topo": pair_density_mae_topo,
         "raw_density_mae_topo": raw_density_mae_topo,
         "psi_norm": history["probe_psi_norm"][-1],
-        "reflection_residual": _reflection_residual(adapter, device),
+        # max_mu ||E(mu)| - |E(-mu)|| over [0, 4t]: 0 iff mu-parity is exact
+        "reflection_residual": sweep_mu_reflection(
+            adapter, device=device, n_points=200
+        ).max_abs_diff,
         "train_loss_final": history["train_loss"][-1],
         "epochs": final_epoch,
         "wall_seconds": round(wall, 1),
