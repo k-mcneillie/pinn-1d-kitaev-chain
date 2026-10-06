@@ -41,3 +41,12 @@ def test_requires_at_least_two_seeds() -> None:
     hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
     with pytest.raises(ValueError, match="at least two seeds"):
         sweep_seed_dispersion([_adapter(0)], hamiltonian, np.linspace(-3.0, 3.0, 5))
+
+
+def test_float64_adapters_are_fed_a_float64_grid() -> None:
+    hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
+    adapters = [_adapter(seed).double() for seed in (0, 1)]
+
+    dispersion = sweep_seed_dispersion(adapters, hamiltonian, np.linspace(-3, 3, 5))
+
+    assert np.all(np.isfinite(dispersion.energy_std))

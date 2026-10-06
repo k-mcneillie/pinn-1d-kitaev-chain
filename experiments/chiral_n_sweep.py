@@ -37,99 +37,55 @@ floor (``N >~ 20``; below float64 round-off itself by ``N >~ 30``).
 from __future__ import annotations
 
 import argparse
-import contextlib
 import csv
 import math
 import statistics
-import time
-from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from accelerate import Accelerator
+from _harness import (
+    DELTA,
+    MU_GRID,
+    RECIPES,
+    SUMMARY_COL,
+    TRANSITION,
+    TWO_PHASE,
+    TWO_PHASE_BASE,
+    T,
+    save_run_artefacts,
+    seed_agg,
+    topo_density_maes,
+    train,
+    write_csv,
+)
 from sesh import Session
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
-from kitaev.data.sampling_region import SamplingRegion
-from kitaev.models import (
-    ChiralToBdGAdapter,
-    RayleighEnergyAdapter,
-    SirenPINNChiral,
-    SirenPINNNambuFolded,
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    exact_reference,
 )
-from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
-from kitaev.training.config import TrainerConfig
-from kitaev.training.loss import ChiralFSMLoss, NambuFSMLoss
-from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.visualisation import (
     PALETTE,
-    fsm_convergence_floor,
+    model_dtype,
     rerender_wavefunctions,
-    save_run_figures,
     use_house_style,
 )
-from kitaev.visualisation.evaluation import _model_dtype
 
-T = 1.0
-DEFAULT_DELTA = 0.5
-TRANSITION = 2.0 * T
-MU_GRID = np.linspace(-4.0, 4.0, 240)
+#: The two models on the ladder: both train on the folded half-domain.
+MODELS = ("chiral", "structural_nambu")
 #: Shared AdamW-epoch ladder for ``--budget-sweep``, applied to both models.
 BUDGET_SWEEP_DEFAULT = (3000, 6000, 9000, 13500, 18000)
 #: Below this, a measured ``gauge_gap`` is round-off, not signal (see
 #: ``docs/markdown/derivations/under-determination-and-n-scaling.md`` §4).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
-
-# The half-domain mixture from four_model_comparison.py; N-independent (mu
-# ranges only), so it is reused verbatim for every rung of the ladder.
-HALF_REGIONS = (
-    SamplingRegion(low=0.01, high=4.0, weight=1.0),
-    SamplingRegion(low=1.7, high=2.6, weight=1.5),
-    SamplingRegion(low=2.0, high=4.0, weight=0.5),
-)
-HALF_BATCH = 1024
-STEPS_PER_EPOCH = 8
-
-# Per-model plot settings for save_run_figures, matching the recipes in
-# four_model_comparison.py (both models here train on the folded half
-# domain, so structural_fold is True for both).
-PLOT_PARAMS: dict[str, dict[str, Any]] = {
-    "chiral": {
-        "model_label": "chiral PINN",
-        "component_keys": ("fsm", "var", "lam_mean"),
-        "fsm_floor_factor": 2.0,  # loss_fsm = mean||hv||^2 + mean||h^T u||^2
-    },
-    "structural_nambu": {
-        "model_label": "structural Nambu",
-        "component_keys": ("fsm", "var"),
-        "fsm_floor_factor": 1.0,
-    },
-}
-
-
-@contextlib.contextmanager
-def _default_dtype(dtype: torch.dtype) -> Iterator[None]:
-    """Temporarily sets the global default dtype.
-
-    ``MuSampler.sample`` (streaming ``mu`` batches drawn lazily during
-    ``run_two_phase``, and the frozen val/L-BFGS pools built once by
-    ``_loaders``) creates tensors with ``torch.rand`` and no explicit
-    ``dtype``, so it always picks up ``torch.get_default_dtype()`` at call
-    time. This is the one place that has to change for a model to actually
-    train in double precision: the model's own parameters follow whatever
-    dtype is in effect at construction, but the ``mu`` batches it is fed
-    depend on the dtype in effect at *sampling* time, which happens
-    throughout training, not just at construction.
-    """
-    previous = torch.get_default_dtype()
-    torch.set_default_dtype(dtype)
-    try:
-        yield
-    finally:
-        torch.set_default_dtype(previous)
+#: The comparison's trainer settings: every run trains its full fixed budget
+#: and is scored at the final epoch, never rolled back to a best-validation
+#: state (the label-free loss plateaus while the eigenvector still sharpens).
+TRAINER_CONFIG = replace(TWO_PHASE_BASE, print_freq=2000)
 
 
 def evaluate(
@@ -137,82 +93,38 @@ def evaluate(
 ) -> tuple[float, float, float, float, float]:
     """One eigh sweep -> (e_mae_topo, infid_mean, infid_max, pair_mae, raw_mae).
 
-    ``pair_mae`` uses the projector diagonal of the 2-D near-zero subspace
-    (gauge-invariant); ``raw_mae`` compares a single predicted vector's
-    per-site density against one eigh eigenvector (gauge-dependent). Both
-    are averaged over ``|mu| < 2t``. The ``mu`` grid is built in the
-    adapter's own dtype (see ``_model_dtype``), matching the probe
-    (``kitaev.training.probes.BdGEvaluationProbe``) and the visualisation
-    sweeps (``kitaev.visualisation.evaluation``) so a ``--float64`` model is
-    evaluated at full double precision rather than silently downcast.
+    ``pair_mae`` / ``raw_mae`` are the gauge-invariant and single-
+    representative density errors over ``|mu| < 2t``, exactly as the
+    four-model comparison scores them (:func:`_harness.topo_density_maes`).
+    The ``mu`` grid is built in the adapter's own dtype (see
+    ``model_dtype``), matching the probe and the visualisation sweeps, so a
+    ``--float64`` model is evaluated at full double precision rather than
+    silently downcast.
     """
     adapter.eval()
     ham = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    reference = exact_reference(ham, MU_GRID)
     with torch.no_grad():
         e_t, psi_t = adapter(
-            torch.tensor(MU_GRID[:, None], dtype=_model_dtype(adapter), device=device)
+            torch.tensor(MU_GRID[:, None], dtype=model_dtype(adapter), device=device)
         )
     e_pred = np.abs(e_t.detach().cpu().numpy().reshape(-1))
     psi = psi_t.detach().cpu().numpy()
     psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
 
     topo = np.abs(MU_GRID) < TRANSITION
-    e_exact = np.empty(MU_GRID.size)
-    infid = np.empty(MU_GRID.size)
-    pair_err: list[float] = []
-    raw_err: list[float] = []
-    for i, mu in enumerate(MU_GRID):
-        w, vecs = np.linalg.eigh(ham.build(float(mu)))
-        order = np.argsort(np.abs(w))
-        e_exact[i] = np.abs(w[order[0]])
-        near = vecs[:, order[:2]]
-        infid[i] = 1.0 - np.linalg.norm(near.T @ psi[i])
-        if not topo[i]:
-            continue
-        p_exact = (near[:n_sites, :] ** 2).sum(axis=1)
-        ref = vecs[:, n_sites] ** 2
-        u1 = psi[i]
-        u2 = np.concatenate([psi[i, n_sites:], psi[i, :n_sites]])  # Xi @ psi
-        u2 = u2 - (u1 @ u2) * u1
-        nrm = np.linalg.norm(u2)
-        u2 = u2 / nrm if nrm > 1e-9 else u2
-        p_pred = u1[:n_sites] ** 2 + u2[:n_sites] ** 2
-        pair_err.append(float(np.abs(p_pred - p_exact).mean()))
-        raw_err.append(
-            float(
-                (
-                    np.abs(psi[i, :n_sites] ** 2 - ref[:n_sites])
-                    + np.abs(psi[i, n_sites:] ** 2 - ref[n_sites:])
-                ).mean()
-            )
-        )
+    projection = np.einsum("gij,gi->gj", reference.near_zero, psi)
+    infid = 1.0 - np.linalg.norm(projection, axis=1)
+    pair_mae, raw_mae = topo_density_maes(
+        adapter, n_sites=n_sites, delta=delta, device=device
+    )
     return (
-        float(np.abs(e_pred - e_exact)[topo].mean()),
+        float(np.abs(e_pred - reference.energy)[topo].mean()),
         float(infid.mean()),
         float(infid.max()),
-        float(np.mean(pair_err)),
-        float(np.mean(raw_err)),
+        pair_mae,
+        raw_mae,
     )
-
-
-def _loaders() -> tuple[Any, Any, Any]:
-    train, _ = build_sampling(
-        SamplingConfig(
-            mode="infinite", batch_size=HALF_BATCH, steps_per_epoch=STEPS_PER_EPOCH
-        ),
-        HALF_REGIONS,
-    )
-    val, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=HALF_BATCH, total_samples=HALF_BATCH),
-        HALF_REGIONS,
-    )
-    lbfgs, _ = build_sampling(
-        SamplingConfig(
-            mode="frozen", batch_size=2 * HALF_BATCH, total_samples=2 * HALF_BATCH
-        ),
-        HALF_REGIONS,
-    )
-    return train, val, lbfgs
 
 
 def train_one(
@@ -222,7 +134,7 @@ def train_one(
     budget: int,
     session: Session,
     *,
-    delta: float = DEFAULT_DELTA,
+    delta: float = DELTA,
     dtype: torch.dtype = torch.float32,
     artefact_tag: str | None = None,
 ) -> dict[str, Any]:
@@ -233,116 +145,39 @@ def train_one(
     so a budget ablation at a given ``N`` cannot collide with the main
     ladder's own run at that ``N``.
     """
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    # MPS (Apple Silicon) has no float64 support at all, so a --float64 run
-    # is forced onto the CPU backend regardless of what's otherwise
-    # available; CUDA and CPU both support double precision natively.
-    acc = Accelerator(cpu=True) if dtype == torch.float64 else Accelerator()
-    device = acc.device
-    H_base, H_mu_diag, Xi = (
-        x.to(device)
-        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
+    recipe = RECIPES[kind]
+    two_phase = replace(TWO_PHASE, adam_epochs=budget)
+    session.info(
+        f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
     )
-
-    with _default_dtype(dtype):
-        if kind == "chiral":
-            model: torch.nn.Module = SirenPINNChiral(
-                n_sites=n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-            )
-            loss_fn: Any = ChiralFSMLoss(n_sites=n_sites, hopping=T, pairing=delta)
-
-            def adapt(m: torch.nn.Module) -> Any:
-                return ChiralToBdGAdapter(m, hopping=T, pairing=delta)
-        else:
-            model = SirenPINNNambuFolded(
-                n_sites=2 * n_sites,
-                hidden_features=64,
-                hidden_layers=2,
-                input_scale=4.0,
-            )
-            loss_fn = NambuFSMLoss()
-
-            def adapt(m: torch.nn.Module) -> Any:
-                return RayleighEnergyAdapter(
-                    m, n_sites=n_sites, hopping=T, pairing=delta
-                )
-
-        train_loader, val_loader, lbfgs_loader = _loaders()
-        two_phase = TwoPhaseConfig(
-            adam_epochs=budget,
-            adam_lr=8e-4,
-            adam_weight_decay=1e-6,
-            lbfgs_epochs=300,
-            lbfgs_max_iter=25,
-            lbfgs_history_size=20,
-            lbfgs_line_search_fn="strong_wolfe",
-        )
-        base_config = TrainerConfig(
-            epochs=1, print_freq=2000, patience=None, grad_clip_norm=1.0
-        )
-        probe = BdGEvaluationProbe(
-            n_sites=n_sites,
-            hopping=T,
-            pairing=delta,
-            mu_grid=MU_GRID,
-            every=50,
-            session=session,
-            adapt=adapt,
-        )
-
-        session.info(
-            f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
-        )
-        t0 = time.perf_counter()
-        trained, history = run_two_phase(
-            session=session,
-            accelerator=acc,
-            model=model,
-            loss_fn=loss_fn,
-            train_loader=train_loader,
-            H_base=H_base,
-            H_mu_diag=H_mu_diag,
-            Xi=Xi,
-            two_phase=two_phase,
-            base_config=base_config,
-            callbacks=[probe],
-            val_loader=val_loader,
-            lbfgs_train_loader=lbfgs_loader,
-            lbfgs_callbacks=[probe],
-        )
-    wall = time.perf_counter() - t0
-
-    adapter = adapt(trained).to(device)
+    run = train(
+        recipe,
+        seed=seed,
+        two_phase=two_phase,
+        base_config=TRAINER_CONFIG,
+        session=session,
+        n_sites=n_sites,
+        delta=delta,
+        dtype=dtype,
+    )
     e_mae, infid_mean, infid_max, pair_mae, raw_mae = evaluate(
-        adapter, n_sites, device, delta
+        run.adapter, n_sites, run.device, delta
     )
 
-    # Same per-run artefacts as four_model_comparison: the trained weights
-    # plus the standard figure set (loss_history, probe_history,
-    # energy_sweep, eigenvector_agreement, wavefunctions, mu_reflection),
-    # keyed by N (and, for the budget sweep, by artefact_tag) so nothing
-    # collides across the ladder.
-    plot = PLOT_PARAMS[kind]
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    # The same per-run artefacts as four_model_comparison, keyed by N (and,
+    # for the budget sweep, by artefact_tag) so nothing collides across the
+    # ladder.
     tag = (artefact_tag,) if artefact_tag else ()
-    ckpt_dir = session.path("checkpoints", kind, f"N{n_sites}", *tag)
-    torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
-    save_run_figures(
-        adapter=adapter,
-        history=history,
-        hamiltonian=hamiltonian,
-        mu_grid=MU_GRID,
-        out_dir=session.path("figures", kind, f"N{n_sites}", *tag, f"seed_{seed}"),
-        model_label=f"{plot['model_label']} (N={n_sites})",
-        component_keys=plot["component_keys"],
-        weight_key=None,
+    save_run_artefacts(
+        run,
+        recipe,
+        session,
+        (kind, f"N{n_sites}", *tag),
+        seed=seed,
         split_epoch=two_phase.adam_epochs,
-        floor_value=fsm_convergence_floor(
-            hamiltonian, MU_GRID, factor=plot["fsm_floor_factor"]
-        ),
-        structural_fold=True,
-        device=device,
+        model_label=f"{recipe.plot_label} (N={n_sites})",
+        n_sites=n_sites,
+        delta=delta,
     )
     row = {
         "n_sites": n_sites,
@@ -357,7 +192,7 @@ def train_one(
         "pair_density_mae_topo": pair_mae,
         "raw_density_mae_topo": raw_mae,
         "gauge_gap": raw_mae - pair_mae,
-        "wall_seconds": round(wall, 1),
+        "wall_seconds": round(run.wall_seconds, 1),
     }
     session.info(
         f"[{kind} N={n_sites} seed={seed}] E MAE topo {e_mae:.3e} | "
@@ -368,7 +203,7 @@ def train_one(
 
 
 def summarise(rows: list[dict[str, Any]]) -> str:
-    """Median over seeds of the headline columns, per (model, N)."""
+    """``median [q25, q75] max`` over seeds of the headline columns, per (model, N)."""
     keys = (
         "e_mae_topological",
         "subspace_infidelity_max",
@@ -380,17 +215,23 @@ def summarise(rows: list[dict[str, Any]]) -> str:
     for r in rows:
         groups.setdefault((r["model"], r["n_sites"]), []).append(r)
 
-    head = f"{'model':<18}{'N':>5}  " + "  ".join(f"{k:>24}" for k in keys)
-    lines = [head, "-" * len(head)]
+    sub = "median [q25, q75] max"
+    lines = [
+        f"{'model':<18}{'N':>5}  " + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
+        f"{'':<23}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
+    ]
     for (model, n_sites), grp in sorted(groups.items()):
-        cells = [f"{statistics.median(g[k] for g in grp):.3e}" for k in keys]
+        cells = [seed_agg(grp, k) for k in keys]
         lines.append(
-            f"{model:<18}{n_sites:>5}  " + "  ".join(f"{c:>24}" for c in cells)
+            f"{model:<18}{n_sites:>5}  "
+            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         )
     return "\n".join(lines)
 
 
-def _rebuild_adapter(kind: str, n_sites: int, checkpoint: Path, delta: float) -> Any:
+def _rebuild_adapter(
+    kind: str, n_sites: int, checkpoint: Path, delta: float = DELTA
+) -> Any:
     """Load one ``seed_*.pt`` for ``(kind, n_sites)`` into its (E, psi) adapter.
 
     The model is built and cast to the checkpoint's own dtype (read off its
@@ -401,19 +242,11 @@ def _rebuild_adapter(kind: str, n_sites: int, checkpoint: Path, delta: float) ->
     """
     state_dict = torch.load(checkpoint, map_location="cpu", weights_only=True)
     dtype = next(iter(state_dict.values())).dtype
-    if kind == "chiral":
-        model: torch.nn.Module = SirenPINNChiral(
-            n_sites=n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ).to(dtype)
-    else:
-        model = SirenPINNNambuFolded(
-            n_sites=2 * n_sites, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ).to(dtype)
+    recipe = RECIPES[kind]
+    model = recipe.build_model(n_sites).to(dtype)
     model.load_state_dict(state_dict)
     model.eval()
-    if kind == "chiral":
-        return ChiralToBdGAdapter(model, hopping=T, pairing=delta)
-    return RayleighEnergyAdapter(model, n_sites=n_sites, hopping=T, pairing=delta)
+    return recipe.build_adapt(model, n_sites=n_sites, delta=delta)
 
 
 def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
@@ -428,7 +261,7 @@ def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
     """
     two_sided = bool(MU_GRID.min() < 0)
     written: list[Path] = []
-    for kind in ("chiral", "structural_nambu"):
+    for kind in MODELS:
         for ckpt in sorted((session_dir / "checkpoints" / kind).glob("N*/seed_*.pt")):
             n_sites = int(ckpt.parent.name[1:])
             out_dir = session_dir / "figures" / kind / ckpt.parent.name / ckpt.stem
@@ -467,7 +300,7 @@ def run_budget_sweep(
     the physics, not undertraining of the biggest matrices.
     """
     rows: list[dict[str, Any]] = []
-    for kind in ("chiral", "structural_nambu"):
+    for kind in MODELS:
         for budget in budgets:
             for seed in seeds:
                 row = train_one(
@@ -489,18 +322,23 @@ def run_budget_sweep(
 
 
 def summarise_budget_sweep(rows: list[dict[str, Any]]) -> str:
-    """Median over seeds of the headline columns, per (model, adam_epochs)."""
+    """``median [q25, q75] max`` over seeds, per (model, adam_epochs)."""
     keys = ("e_mae_topological", "subspace_infidelity_max", "gauge_gap")
     groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for r in rows:
         groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
 
-    head = f"{'model':<18}{'adam_epochs':>12}  " + "  ".join(f"{k:>24}" for k in keys)
-    lines = [head, "-" * len(head)]
+    sub = "median [q25, q75] max"
+    lines = [
+        f"{'model':<18}{'adam_epochs':>12}  "
+        + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
+        f"{'':<30}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
+    ]
     for (model, budget), grp in sorted(groups.items()):
-        cells = [f"{statistics.median(g[k] for g in grp):.3e}" for k in keys]
+        cells = [seed_agg(grp, k) for k in keys]
         lines.append(
-            f"{model:<18}{budget:>12}  " + "  ".join(f"{c:>24}" for c in cells)
+            f"{model:<18}{budget:>12}  "
+            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         )
     return "\n".join(lines)
 
@@ -648,11 +486,7 @@ def render_scaling_figure(csv_path: Path, out_dir: Path) -> Path:
     fig.savefig(fig_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
-    fit_csv = out_dir / "scaling_fit.csv"
-    with open(fit_csv, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(fit_rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(fit_rows)
+    write_csv(fit_rows, out_dir / "scaling_fit.csv")
 
     return fig_path
 
@@ -741,7 +575,7 @@ def main() -> list[dict[str, Any]]:
     parser.add_argument(
         "--delta",
         type=float,
-        default=DEFAULT_DELTA,
+        default=DELTA,
         help="pairing amplitude Delta (t is fixed at 1.0).",
     )
     parser.add_argument(
@@ -809,7 +643,7 @@ def main() -> list[dict[str, Any]]:
                 "n_sites": n_sites,
                 "seeds": args.seeds,
                 "budget_sweep": list(budgets),
-                "lbfgs_epochs": 300,
+                "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
                 "float64": args.float64,
             }
         )
@@ -822,10 +656,7 @@ def main() -> list[dict[str, Any]]:
             dtype=dtype,
         )
         out = args.out or (session.path() / "chiral_n_sweep_budget.csv")
-        with open(out, "w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
+        write_csv(rows, out)
         session.info(f"wrote {out}")
 
         print("\n" + summarise_budget_sweep(rows) + "\n")
@@ -847,7 +678,7 @@ def main() -> list[dict[str, Any]]:
             "seeds": args.seeds,
             "chiral_epochs": args.chiral_epochs,
             "nambu_epochs": args.nambu_epochs,
-            "lbfgs_epochs": 300,
+            "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
             "float64": args.float64,
         }
     )
@@ -855,7 +686,7 @@ def main() -> list[dict[str, Any]]:
     budget = {"chiral": args.chiral_epochs, "structural_nambu": args.nambu_epochs}
     rows = []
     for n_sites in args.n_values:
-        for kind in ("chiral", "structural_nambu"):
+        for kind in MODELS:
             for seed in args.seeds:
                 rows.append(
                     train_one(
@@ -870,10 +701,7 @@ def main() -> list[dict[str, Any]]:
                 )
 
     out = args.out or (session.path() / "chiral_n_sweep.csv")
-    with open(out, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(rows, out)
     session.info(f"wrote {out}")
 
     print("\n" + summarise(rows) + "\n")

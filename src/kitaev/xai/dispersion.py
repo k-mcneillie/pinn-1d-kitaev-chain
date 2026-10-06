@@ -32,6 +32,7 @@ import numpy.typing as npt
 import torch
 
 from kitaev.analytical import KitaevChainHamiltonian, edge_weight
+from kitaev.visualisation.evaluation import model_dtype
 
 
 @dataclass
@@ -100,13 +101,15 @@ def sweep_seed_dispersion(
         raise ValueError("need at least two seeds to measure dispersion")
 
     mu_grid = np.asarray(mu_grid, dtype=float)
-    mu_tensor = torch.tensor(mu_grid[:, None], dtype=torch.float32, device=device)
 
     energies = []
     densities = []
     edge_weights = []
     for adapter in adapters:
         adapter.to(device).eval()
+        mu_tensor = torch.tensor(
+            mu_grid[:, None], dtype=model_dtype(adapter), device=device
+        )
         with torch.no_grad():
             e_pred, psi_pred = adapter(mu_tensor)
         psi = psi_pred.detach().cpu().numpy()  # (n_mu, 2N)

@@ -31,14 +31,12 @@ directory, so a run never overwrites an earlier one and the
 interpretability notebook can load it from the same place as the
 checkpoints.
 
-Each label-free model runs its full fixed budget and the final-epoch state
-is the one scored, checkpointed, and figured (``restore_best=False``).
+Every model runs its full fixed budget and the final-epoch state is the
+one scored, checkpointed, and figured (``restore_best=False``).
 Best-validation selection is avoided because the label-free loss plateaus
-at its energy-squared floor while the eigenvector is still sharpening.
-``semi_supervised`` is the exception: it consumes exact labels, its
-validation loss bottoms out well before the budget ends, and it keeps its
-best-validation state (``restore_best=True``) so the comparison measures
-the approach rather than a hobbled version of it. Every CSV row carries
+at its energy-squared floor while the eigenvector is still sharpening, and
+``semi_supervised``'s physics-weight anneal makes its early epochs an
+artificial validation-loss minimum. Every CSV row carries
 provenance for the state it describes -- ``completed``,
 ``final_epoch``, ``best_val_epoch`` / ``best_val_loss``,
 ``state_dict_sha256`` -- and a convergence read-out: ``var_tail_decades``
@@ -89,45 +87,52 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import math
 import platform
-import time
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
+from _harness import (
+    DELTA,
+    FULL_BATCH,
+    FULL_REGIONS,
+    HALF_BATCH,
+    HALF_REGIONS,
+    LABELLED_BATCH,
+    MU_GRID,
+    N_LABELLED_TRAIN,
+    N_LABELLED_VAL,
+    RECIPES,
+    SMOKE_LABELLED_BATCH,
+    SMOKE_N_LABELLED_TRAIN,
+    SMOKE_N_LABELLED_VAL,
+    SUMMARY_COL,
+    TRANSITION,
+    TWO_PHASE_BASE,
+    N,
+    Recipe,
+    T,
+    default_two_phase,
+    save_run_artefacts,
+    seed_agg,
+    steps_per_epoch,
+    topo_density_maes,
+    train,
+    write_csv,
+)
+from _recipe_cards import CARDS
 from accelerate import Accelerator
 from sesh import Session
-from torch.utils.data import DataLoader
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
-from kitaev.data import SupervisedKitaevDataset, UnsupervisedMuGenerator
-from kitaev.data.mu_sampler import MuSampler
+from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.sampling_region import SamplingRegion
-from kitaev.models import (
-    ChiralToBdGAdapter,
-    RayleighEnergyAdapter,
-    SirenPINN,
-    SirenPINNChiral,
-    SirenPINNNambuFolded,
-)
-from kitaev.training import BdGEvaluationProbe, TwoPhaseConfig, run_two_phase
-from kitaev.training.config import TrainerConfig
-from kitaev.training.loss import (
-    ChiralFSMLoss,
-    NambuFSMLoss,
-    PinnedFSMLoss,
-    SemiSupervisedFSMLoss,
-)
-from kitaev.training.sampling import SamplingConfig, build_sampling
+from kitaev.training import TwoPhaseConfig
 from kitaev.visualisation import (
     build_model_error_band,
-    fsm_convergence_floor,
-    near_zero_pair_density,
     plot_model_comparison,
     plot_pair_density_waterfall,
     plot_seed_density_dispersion_maps,
@@ -135,62 +140,14 @@ from kitaev.visualisation import (
     plot_seed_edge_weight_envelope,
     plot_spectral_fan,
     plot_wavefunction_waterfall,
-    predicted_pair_density,
     rerender_wavefunctions,
-    save_run_figures,
     sweep_low_spectrum,
+    sweep_mu_reflection,
     sweep_seed_densities,
     sweep_spectrum,
     sweep_wavefunctions,
 )
 
-# --------------------------------------------------------------------------
-# Shared physical parameters
-# --------------------------------------------------------------------------
-N = 20
-T = 1.0
-DELTA = 0.5
-TRANSITION = 2.0 * T
-MU_GRID = np.linspace(-4.0, 4.0, 240)
-
-# --------------------------------------------------------------------------
-# Shared, matched training configuration
-# --------------------------------------------------------------------------
-# adam_epochs here is only the fallback for a recipe that does not set its
-# own Recipe.adam_epochs, and the base the --budget-sweep overrides. The
-# converged run-of-record budgets are per model (see the RECIPES table),
-# each taken from the 20260829 pilot sweep: structural_nambu plateaus by
-# ~9k, chiral settles by ~12k, semi_supervised converges early (label
-# driven, restore_best), nambu_baseline follows structural_nambu.
-TWO_PHASE = TwoPhaseConfig(
-    adam_epochs=9000,
-    adam_lr=8e-4,
-    adam_weight_decay=1e-6,
-    lbfgs_epochs=300,
-    lbfgs_max_iter=25,
-    lbfgs_history_size=20,
-    lbfgs_line_search_fn="strong_wolfe",
-)
-SMOKE_TWO_PHASE = TwoPhaseConfig(
-    adam_epochs=6,
-    adam_lr=8e-4,
-    adam_weight_decay=1e-6,
-    lbfgs_epochs=4,
-    lbfgs_max_iter=5,
-    lbfgs_history_size=10,
-    lbfgs_line_search_fn="strong_wolfe",
-)
-# restore_best=False is the default: the label-free models run their full
-# fixed budget and the final-epoch state is the one scored and
-# checkpointed. Best-validation selection is unwanted for them because the
-# label-free loss plateaus at its energy-squared floor long before the
-# eigenvector stops sharpening, so a rollback would freeze a worse
-# wavefunction. The best epoch is still recorded per run (see the
-# provenance columns in run_one). Individual recipes override this via
-# Recipe.restore_best -- semi_supervised does, being label-driven.
-TWO_PHASE_BASE = TrainerConfig(
-    epochs=1, print_freq=1000, patience=None, grad_clip_norm=1.0, restore_best=False
-)
 # A seed "passes" if it clears both bars at once: energy MAE over the full
 # domain, and worst-mu subspace infidelity. The pass-rate over seeds is the
 # single most legible reliability number and it exposes the models that are
@@ -203,57 +160,11 @@ PASS_INFIDELITY_MAX = 1e-2
 # the final quarter of training. More than this means the budget is short.
 CONVERGENCE_DECADE_TOL = 0.3
 
-# One region mixture, dense on the transition shoulders and the deep
-# interior. HALF is for the folded models (train on [0, 4t]); FULL is its
-# mirror for the two-sided models, at 2x the batch to match density.
-#
-# The lower edge is 0.01t, not 0. Right at mu = 0 the smallest singular
-# value sigma_1 -> 0, so the folded-spectrum objective has no gradient
-# there and the folded models cannot be constrained in |mu| <~ 0.01t; the
-# small residual bump seen at mu = 0 is that domain-edge degeneracy, not a
-# model failure. The fold itself (psi(-mu) from psi(mu)) is exact, so the
-# lower edge can sit as close to 0 as we like without breaking anything.
-HALF_REGIONS = (
-    SamplingRegion(low=0.01, high=4.0, weight=1.0),
-    SamplingRegion(low=1.7, high=2.6, weight=1.5),
-    SamplingRegion(low=2.0, high=4.0, weight=0.5),
-)
-FULL_REGIONS = (
-    SamplingRegion(low=-4.0, high=4.0, weight=1.0),
-    SamplingRegion(low=-2.6, high=-1.7, weight=1.5),
-    SamplingRegion(low=1.7, high=2.6, weight=1.5),
-    SamplingRegion(low=-4.0, high=-2.0, weight=0.5),
-    SamplingRegion(low=2.0, high=4.0, weight=0.5),
-)
-HALF_BATCH = 1024
-FULL_BATCH = 2048
-STEPS_PER_EPOCH = 8
-SMOKE_STEPS_PER_EPOCH = 3
-
-# semi_supervised is the one method that also consumes exact labels. The
-# label-free collocation budget is matched to the other two-sided models
-# (FULL_REGIONS, FULL_BATCH); only this small labelled set is extra, and it
-# is drawn from the same region mixture.
-N_LABELLED_TRAIN = 700
-N_LABELLED_VAL = 140
-LABELLED_BATCH = 70
-SMOKE_N_LABELLED_TRAIN = 28
-SMOKE_N_LABELLED_VAL = 14
-SMOKE_LABELLED_BATCH = 14
-
 # AdamW-epoch budgets for the optional --budget-sweep ablation. Only the
 # AdamW count varies; the L-BFGS tail stays fixed so the point is "does
 # more first-stage optimisation help", not "does more of everything help".
 BUDGET_SWEEP_DEFAULT = (1000, 2000, 3000, 6000)
 SMOKE_BUDGET_SWEEP = (4, 8)
-
-
-def _two_phase(smoke: bool) -> TwoPhaseConfig:
-    return SMOKE_TWO_PHASE if smoke else TWO_PHASE
-
-
-def _steps_per_epoch(smoke: bool) -> int:
-    return SMOKE_STEPS_PER_EPOCH if smoke else STEPS_PER_EPOCH
 
 
 # --------------------------------------------------------------------------
@@ -411,7 +322,7 @@ def optimiser_metadata(smoke: bool, adam_epochs: int | None = None) -> dict[str,
     per-model :attr:`Recipe.adam_epochs` is reflected accurately. It is
     ignored under ``smoke``.
     """
-    tp = _two_phase(smoke)
+    tp = default_two_phase(smoke)
     if adam_epochs is not None and not smoke:
         tp = replace(tp, adam_epochs=adam_epochs)
     return {
@@ -452,412 +363,6 @@ def optimiser_metadata(smoke: bool, adam_epochs: int | None = None) -> dict[str,
     }
 
 
-# --------------------------------------------------------------------------
-# Model recipes + their static model-card content
-# --------------------------------------------------------------------------
-@dataclass
-class Recipe:
-    """Everything model-specific for one entry in the comparison."""
-
-    name: str
-    two_sided: bool  # False -> trains on [0, 4t] with a structural fold
-    build_model: Any  # () -> nn.Module
-    build_loss: Any  # (TwoPhaseConfig) -> BaseLoss
-    build_adapt: Any  # (nn.Module) -> (E, psi) model
-    build_loaders: Any  # (smoke: bool) -> LoaderBundle
-    loss_class: str
-    plot_label: str  # legend label for the predicted curves in the figures
-    component_keys: tuple[str, ...]  # loss-component series for plot_loss_history
-    structural_fold: bool  # evenness in mu is by construction (figure titles)
-    card_architecture: str
-    card_static_parameters: dict[str, Any]
-    card_intended_use: list[str]
-    card_limitations: list[str]
-    card_loss: dict[str, Any]
-    card_description: str
-    weight_key: str | None = None  # annealing-weight series, if the loss has one
-    basis: str = "nambu"  # residual basis for the XAI pipeline: "nambu" | "chiral"
-    # train-history key for the eigenvector-consistency term, whose tail
-    # slope says whether the wavefunction was still sharpening at the budget
-    # cut-off (see the convergence columns in run_one).
-    residual_key: str = "var"
-    # multiplier on <E_1(mu)^2> for the analytic floor line on the loss
-    # figure. 1.0 for the Nambu folded-spectrum losses, 2.0 for the chiral
-    # loss (it sums two residual terms), None for losses with no such floor
-    # (semi_supervised's supervised residual bottoms out at zero).
-    fsm_floor_factor: float | None = 1.0
-    # Per-recipe override of the shared restore_best=False protocol. The
-    # label-free structural models all run their full fixed budget and keep
-    # the final-epoch state. semi_supervised is the exception: it is the
-    # only model that consumes exact labels, its folded-spectrum-dominated
-    # validation loss bottoms out long before the budget ends, and holding
-    # it to restore_best=False measures a hobbled version of it rather than
-    # the approach itself. It therefore keeps its best-validation state.
-    restore_best: bool = False
-    # Per-model AdamW epoch budget for the converged run of record, each set
-    # to the model's own plateau from the --budget-sweep pilot. None falls
-    # back to TWO_PHASE.adam_epochs. Ignored under --smoke and overridden by
-    # --budget-sweep. See the module docstring for why the budget is not
-    # shared across models.
-    adam_epochs: int | None = None
-    run_kwargs: dict = field(default_factory=dict)
-
-
-_SIREN_STATIC = {
-    "backbone": "SIREN (sinusoidal representation network)",
-    "hidden_features": 64,
-    "hidden_layers": 2,
-    "first_layer_omega_0": 30.0,
-    "hidden_omega_0": 1.0,
-    "input_scale": 4.0,
-    "in_features": 1,
-}
-
-RECIPES: dict[str, Recipe] = {
-    "structural_nambu": Recipe(
-        name="structural_nambu",
-        adam_epochs=9000,  # pilot: flat 9k -> 12k
-        two_sided=False,
-        build_model=lambda: SirenPINNNambuFolded(
-            n_sites=2 * N, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ),
-        build_loss=lambda _tp: NambuFSMLoss(),
-        build_adapt=lambda m: RayleighEnergyAdapter(
-            m, n_sites=N, hopping=T, pairing=DELTA
-        ),
-        build_loaders=lambda smoke: _unsupervised_loaders(two_sided=False, smoke=smoke),
-        loss_class="NambuFSMLoss",
-        plot_label="structural Nambu",
-        component_keys=("fsm", "var"),
-        structural_fold=True,
-        card_architecture=(
-            "SIREN coordinate backbone; one linear head -> 2N Nambu-basis BdG "
-            "eigenvector. The mu -> -mu reflection is folded into the forward "
-            "pass: psi(mu) = normalise(0.5 [g(mu) + Gamma g(-mu)]), "
-            "Gamma = -(tau_x (x) D), D = diag((-1)^n). Energy is the Rayleigh "
-            "quotient psi^T H(mu) psi, evaluated by the loss, not a head output."
-        ),
-        card_static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "structural (Gamma = -(tau_x (x) D)); trains on [0, 4t] only",
-            "structural_guarantees": ["||psi|| = 1", "E(-mu) = E(mu)"],
-        },
-        card_intended_use=[
-            "Label-free continuous surrogate for the lowest-|E| BdG eigenpair "
-            "of the 1D Kitaev chain vs mu over -4t < mu < 4t.",
-            "Gauge-invariant spectral quantities: energy, gap, combined edge "
-            "weight, near-zero subspace fidelity.",
-            "The 'symmetry in the architecture, not the loss' rung of the "
-            "four-model comparison; baseline for the chiral-basis model.",
-        ],
-        card_limitations=[
-            "Topological phase |mu| < 2t: fsm + var is exactly flat over the "
-            "2D near-zero Majorana manifold (tie-breaking term ~ lambda_1^2 ~ "
-            "e^{-2N/xi}), so the per-mu eigenvector is undetermined; only "
-            "subspace-level quantities are meaningful there "
-            "(docs/markdown/derivations/topological-eigenvector-ambiguity.md, "
-            "manifold-density-rho.md).",
-            "The +-E branch is a gauge (loss_pin dropped); resolved at "
-            "evaluation by sign/Xi-alignment to the reference, not "
-            "structurally.",
-            "Trivial phase |mu| > 2t: energy MAE ~1e-3, markedly worse than "
-            "the chiral model (~1e-6) -- the dense 2N x 2N eigen-residual is "
-            "less well conditioned than the N x N bidiagonal SVD residual "
-            "(this script exists to confirm that under matched conditions).",
-            "Real Kitaev chain (class BDI) only.",
-        ],
-        card_loss={
-            "class": "NambuFSMLoss",
-            "terms": {
-                "fsm": "mean(||H(mu) psi||^2)",
-                "var": "mean(||H(mu) psi - E_R psi||^2), E_R = psi^T H(mu) psi",
-            },
-            "total": "fsm + var",
-            "schedule": None,
-            "relative_weights": None,
-            "dropped_vs_PinnedFSMLoss": [
-                "0.1 * ph  (== var identically; Xi H Xi = -H, Xi orthogonal)",
-                "w_pin(epoch) * pin  (branch gauge; resolved at evaluation)",
-            ],
-        },
-        card_description=(
-            "SirenPINNNambuFolded + NambuFSMLoss. Two loss terms (fsm + var), "
-            "no schedule, no weights; norm and mu-parity structural."
-        ),
-    ),
-    "chiral": Recipe(
-        name="chiral",
-        # pilot: settles by ~12k (E MAE ~3e-6, two orders under the pass bar)
-        adam_epochs=12000,
-        two_sided=False,
-        build_model=lambda: SirenPINNChiral(
-            n_sites=N, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ),
-        build_loss=lambda _tp: ChiralFSMLoss(n_sites=N, hopping=T, pairing=DELTA),
-        build_adapt=lambda m: ChiralToBdGAdapter(m, hopping=T, pairing=DELTA),
-        build_loaders=lambda smoke: _unsupervised_loaders(two_sided=False, smoke=smoke),
-        loss_class="ChiralFSMLoss",
-        plot_label="chiral PINN",
-        component_keys=("fsm", "var", "lam_mean"),
-        structural_fold=True,
-        basis="chiral",
-        fsm_floor_factor=2.0,  # loss_fsm = mean||hv||^2 + mean||h^T u||^2
-        card_architecture=(
-            "SIREN coordinate backbone; one head -> (u, v), the left/right "
-            "singular vectors of the smallest singular value of the real "
-            "N x N bidiagonal chiral block h(mu) (Majorana/BDI reduction, "
-            "Omega H Omega^dag = i [[0, h], [-h^T, 0]]). Energy = "
-            "Rayleigh-quotient singular value u^T h(mu) v. mu -> -mu folded "
-            "via h(-mu) = -D h(mu) D; +-E branch fixed by "
-            "resolve_singular_branch at reconstruction."
-        ),
-        card_static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": N,
-            "output_dim": 2 * N,
-            "reduced_block": (
-                "h(mu): real N x N bidiagonal, diag -mu, super -(t+d), sub -(t-d); "
-                "its singular values are the non-negative BdG spectrum"
-            ),
-            "fold": "structural (h(-mu) = -D h(mu) D); trains on [0.05, 4t]",
-            "structural_guarantees": [
-                "||u|| = ||v|| = 1",
-                "+-E spectral pairing (SVD)",
-                "Xi-partner = block swap",
-                "E >= 0 (singular value)",
-                "E(-mu) = E(mu)",
-            ],
-        },
-        card_intended_use=[
-            "Label-free continuous surrogate for the lowest-|E| BdG eigenpair "
-            "of the 1D Kitaev chain vs mu over -4t < mu < 4t.",
-            "A determined near-zero eigenvector: sigma_1(h) is simple (O(t) "
-            "gap), so the reconstruction is the balanced energy eigenstate "
-            "(site density rho/2).",
-            "The 'symmetry in the representation' rung of the four-model "
-            "comparison; the basis where +-E pairing and E >= 0 are structural.",
-        ],
-        card_limitations=[
-            "mu = 0: the -D factor makes u sign-discontinuous unless u(0) is "
-            "odd-supported -- a measure-zero gauge artefact; sampling excludes "
-            "mu in [0, 0.05 t).",
-            "Reconstructs the energy eigenstates {psi_+, psi_-}, not the "
-            "end-localised Majoranas {gamma_L, gamma_R} (a further 45-degree "
-            "rotation, or the delta-W construction).",
-            "Single-triple parametrisation: the smallest singular pair only, "
-            "not the full spectrum -- per-mode wavefunctions across the "
-            "degenerate phase need the O(N) SVD extension.",
-            "Class BDI only: complex Delta, NNN hopping that spoils the "
-            "bipartite lattice, or a Zeeman term removes the "
-            "block-off-diagonal form.",
-        ],
-        card_loss={
-            "class": "ChiralFSMLoss",
-            "terms": {
-                "fsm": "mean(||h v||^2) + mean(||h^T u||^2)",
-                "var": (
-                    "mean(||h v - sigma_R u||^2) + mean(||h^T u - sigma_R v||^2), "
-                    "sigma_R = u^T h v"
-                ),
-            },
-            "total": "fsm + var",
-            "schedule": None,
-            "relative_weights": None,
-            "notes": "Nambu-basis loss_ph / loss_pin are structural here, so absent.",
-        },
-        card_description=(
-            "SirenPINNChiral + ChiralFSMLoss. Two loss terms (fsm + var), no "
-            "schedule, no weights; norm, +-E pairing, Xi-partner, E >= 0 and "
-            "mu-parity all structural."
-        ),
-    ),
-    "nambu_baseline": Recipe(
-        name="nambu_baseline",
-        # no direct pilot; follows structural_nambu (same basis, softer loss)
-        adam_epochs=9000,
-        two_sided=True,
-        build_model=lambda: SirenPINN(
-            n_sites=2 * N, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ),
-        build_loss=lambda tp: PinnedFSMLoss(
-            anneal_duration=max(1, int(tp.adam_epochs * 2 / 3)),
-        ),
-        build_adapt=lambda m: RayleighEnergyAdapter(
-            m, n_sites=N, hopping=T, pairing=DELTA
-        ),
-        build_loaders=lambda smoke: _unsupervised_loaders(two_sided=True, smoke=smoke),
-        loss_class="PinnedFSMLoss",
-        plot_label="FSM baseline",
-        component_keys=("fsm", "var", "ph", "pin"),
-        weight_key="pin_wt",
-        structural_fold=False,
-        card_architecture=(
-            "SIREN coordinate backbone; one linear head -> 2N Nambu-basis BdG "
-            "eigenvector, L2-normalised. No mu-fold: trained on the full "
-            "[-4t, 4t] domain. Energy is the Rayleigh quotient psi^T H(mu) psi "
-            "(RayleighEnergyAdapter), returned signed -- the E >= 0 branch is "
-            "only softly selected, by the annealed loss_pin term."
-        ),
-        card_static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "none (full-domain training over [-4t, 4t])",
-            "structural_guarantees": ["||psi|| = 1"],
-        },
-        card_intended_use=[
-            "Label-free continuous surrogate for the lowest-|E| BdG eigenpair "
-            "of the 1D Kitaev chain vs mu over -4t < mu < 4t.",
-            "The soft-constraint status quo: the 'symmetry in the loss' rung "
-            "of the four-model comparison, the baseline the folded, chiral and "
-            "semi-supervised models are all measured against.",
-            "Gauge-invariant spectral quantities only (energy, gap, edge "
-            "weight, near-zero subspace fidelity).",
-        ],
-        card_limitations=[
-            "Topological phase |mu| < 2t: fsm + var is flat over the 2D "
-            "near-zero Majorana manifold, so the per-mu eigenvector is "
-            "undetermined; only subspace-level quantities are meaningful "
-            "there (docs/markdown/derivations/manifold-density-rho.md).",
-            "The +-E branch and evenness in mu are both only learned / softly "
-            "enforced, never structural; a trivial-phase sign flip or "
-            "particle/hole swap is a genuine property of this model.",
-            "loss_ph is provably redundant (Xi H Xi = -H, Xi orthogonal makes "
-            "it equal to loss_var term by term) yet is still computed and "
-            "weighted -- four terms and one anneal schedule to tune.",
-            "Real Kitaev chain (class BDI) only.",
-        ],
-        card_loss={
-            "class": "PinnedFSMLoss",
-            "terms": {
-                "fsm": "mean(||H(mu) psi||^2)",
-                "var": "mean(||H(mu) psi - E_R psi||^2), E_R = psi^T H(mu) psi",
-                "ph": "mean(||H(mu) (Xi psi) + E_R (Xi psi)||^2)  [== var]",
-                "pin": "mean(softplus(-E_R, beta=10))  [selects E_R >= 0]",
-            },
-            "total": "fsm + var + 0.1 * ph + w_pin(epoch) * pin",
-            "schedule": (
-                "w_pin anneals 1.0 -> 0.01 linearly over anneal_duration "
-                "(= floor(2/3 * adam_epochs)), then holds at 0.01"
-            ),
-            "relative_weights": "ph fixed at 0.1; fsm, var at 1.0",
-        },
-        card_description=(
-            "SirenPINN + PinnedFSMLoss. The original soft-constraint recipe: "
-            "four terms, one annealed weight; only ||psi|| = 1 is structural, "
-            "everything else is penalised."
-        ),
-    ),
-    "semi_supervised": Recipe(
-        name="semi_supervised",
-        adam_epochs=4000,  # label-driven; converges early
-        two_sided=True,
-        build_model=lambda: SirenPINN(
-            n_sites=2 * N, hidden_features=64, hidden_layers=2, input_scale=4.0
-        ),
-        build_loss=lambda tp: SemiSupervisedFSMLoss(
-            anneal_duration=max(1, tp.adam_epochs // 3),
-        ),
-        build_adapt=lambda m: RayleighEnergyAdapter(
-            m, n_sites=N, hopping=T, pairing=DELTA
-        ),
-        build_loaders=lambda smoke: _semisupervised_loaders(smoke),
-        loss_class="SemiSupervisedFSMLoss",
-        plot_label="semi-sup (Rayleigh)",
-        component_keys=("e", "psi", "fsm", "var"),
-        weight_key="physics_wt",
-        residual_key="var",
-        fsm_floor_factor=1.0,  # Nambu single-term folded-spectrum floor <E_1^2>
-        # The one label-consuming model, kept to show what a handful of exact
-        # labels buys over a pure physics residual. Same SirenPINN backbone
-        # and Rayleigh-quotient energy as nambu_baseline; only the loss
-        # differs (labels + anneal vs the four-term pin). Scored at the
-        # final epoch like the label-free models (restore_best=False): the
-        # physics-weight anneal makes early epochs an artificial validation-loss
-        # minimum (the physics residual is still discounted there), so
-        # restore_best would roll back to a barely-physics-trained checkpoint.
-        restore_best=False,
-        structural_fold=False,
-        card_architecture=(
-            "SIREN coordinate backbone; one linear head -> 2N Nambu-basis BdG "
-            "eigenvector, L2-normalised. No mu-fold: trained on the full "
-            "[-4t, 4t] domain against a small exact-label set plus a large "
-            "label-free collocation stream. Energy is the Rayleigh quotient "
-            "psi^T H(mu) psi (RayleighEnergyAdapter), not a head output; the "
-            "+E branch is pinned exactly on the labelled rows by the energy "
-            "label and is a gauge elsewhere. Identical architecture to "
-            "nambu_baseline -- only the loss differs."
-        ),
-        card_static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "none (full-domain training over [-4t, 4t])",
-            "structural_guarantees": ["||psi|| = 1"],
-        },
-        card_intended_use=[
-            "Semi-supervised continuous surrogate for the lowest-|E| BdG "
-            "eigenpair of the 1D Kitaev chain vs mu over -4t < mu < 4t.",
-            "The label-anchored rung of the four-model study: what a handful "
-            "of exact eigh labels buys over a pure physics residual, on the "
-            "same backbone and energy mechanism as the label-free baseline.",
-            "Energy, gap, edge weight, near-zero subspace fidelity; per-mu psi "
-            "in the trivial phase (the global-sign label fixes its branch "
-            "there).",
-        ],
-        card_limitations=[
-            "Needs exact labels: N_LABELLED_TRAIN exact diagonalisations, "
-            "gauge-fixed for sign continuity, are computed up front.",
-            "The psi label MSE only breaks the overall sign of psi; it does "
-            "not resolve the 2D topological-phase manifold ambiguity, so "
-            "per-mu topological eigenvectors remain under-determined with or "
-            "without labels.",
-            "physics_weight anneals 0.01 -> 1.0 (over 1/3 of the AdamW "
-            "epochs) -- a schedule to tune.",
-            "The +-E branch is exact only on the labelled rows (via loss_e); "
-            "off them it is a gauge fixed at evaluation. Evenness in mu is "
-            "learned, not structural. Class BDI (real Kitaev chain) only.",
-        ],
-        card_loss={
-            "class": "SemiSupervisedFSMLoss",
-            "terms": {
-                "e": "mse(E_R, E_exact) on labelled rows, E_R = psi^T H(mu) psi",
-                "psi": "mse(psi_pred, sign-aligned psi_exact) on labelled rows",
-                "fsm": "mean(||H(mu) psi_pred||^2), all rows",
-                "var": "mean(||H(mu) psi_pred - E_R psi_pred||^2), all rows",
-            },
-            "total": "e + psi + w_phys(epoch) * (fsm + var)",
-            "schedule": (
-                "w_phys anneals 0.01 -> 1.0 linearly over anneal_duration "
-                "(= adam_epochs // 3), then holds at 1.0"
-            ),
-            "relative_weights": "e, psi unweighted; fsm + var share w_phys",
-            "dropped_vs_SemiSupervisedLoss": [
-                "energy head + softplus (energy is the Rayleigh quotient; "
-                "E >= 0 is a branch gauge, not a head)",
-                "loss_ph  (== var identically; Xi H Xi = -H, Xi orthogonal)",
-            ],
-            "data": {
-                "labelled_train": N_LABELLED_TRAIN,
-                "labelled_val": N_LABELLED_VAL,
-                "labelled_batch": LABELLED_BATCH,
-                "label_free_per_step": FULL_BATCH,
-                "labels": "exact eigh (mu, E, psi), sign-continuity gauge-fixed",
-                "region_mixture": "FULL_REGIONS (same as the other two-sided models)",
-            },
-        },
-        card_description=(
-            "SirenPINN + SemiSupervisedFSMLoss. A few exact labels anchor a "
-            "Rayleigh-quotient energy and the global psi sign; a label-free "
-            "folded-spectrum residual (fsm + var) does the rest under one "
-            "annealed weight. Only ||psi|| = 1 is structural. Same backbone "
-            "as nambu_baseline."
-        ),
-    ),
-}
-
 # The narrative order of the study: remove crutches (labels: semi_supervised
 # -> nambu_baseline), localise the failure (structural_nambu, the diagnostic
 # control that rules out loss design), then fix it by representation (chiral).
@@ -875,8 +380,8 @@ def log_dataset_cards(session: Session, *, smoke: bool) -> None:
     so each card here gets a distinct ``data_artifacts/<slug>`` sub_folder
     or they would overwrite one another.
     """
-    tp = _two_phase(smoke)
-    steps = _steps_per_epoch(smoke)
+    tp = default_two_phase(smoke)
+    steps = steps_per_epoch(smoke)
     shared = {
         "domain_transition": "|mu| = 2t (independent of Delta)",
         "units": "energies and mu in units of the hopping t",
@@ -1000,6 +505,7 @@ def log_model_card(
     or they would overwrite one another.
     """
     model = recipe.build_model()
+    card = CARDS[recipe.name]
     if recipe.name == "semi_supervised":
         regime = "semi-supervised (few exact eigh labels + label-free physics residual)"
         dataset_card = [
@@ -1016,14 +522,14 @@ def log_model_card(
     session.log_model_card(
         name=recipe.name,
         sub_folder=f"model_artifacts/{recipe.name}",
-        architecture=recipe.card_architecture,
-        parameters={**recipe.card_static_parameters, **model_metadata(model)},
-        intended_use=recipe.card_intended_use,
-        limitations=recipe.card_limitations,
-        description=recipe.card_description,
+        architecture=card.architecture,
+        parameters={**card.static_parameters, **model_metadata(model)},
+        intended_use=card.intended_use,
+        limitations=card.limitations,
+        description=card.description,
         training_metadata={
             "regime": regime,
-            "loss": recipe.card_loss,
+            "loss": card.loss,
             "optimiser": optimiser_metadata(smoke, adam_epochs),
             "dataset_card": dataset_card,
             "evaluation": {
@@ -1055,91 +561,6 @@ def log_model_card(
 # --------------------------------------------------------------------------
 # Training + scoring
 # --------------------------------------------------------------------------
-@dataclass
-class LoaderBundle:
-    """The full set of loaders one recipe hands to :func:`run_two_phase`.
-
-    ``unlabeled`` / ``lbfgs_unlabeled`` are only populated for a
-    semi-supervised recipe, where ``train`` / ``val`` / ``lbfgs_train``
-    carry the small labelled set and the large label-free collocation
-    stream is separate; for a label-free recipe they are ``None`` and
-    ``train`` is itself the (streaming) collocation loader.
-    """
-
-    train: DataLoader
-    sampling_callbacks: list
-    val: DataLoader
-    lbfgs_train: DataLoader
-    unlabeled: DataLoader | None = None
-    lbfgs_unlabeled: DataLoader | None = None
-
-
-def _unsupervised_loaders(two_sided: bool, smoke: bool) -> LoaderBundle:
-    """Streaming collocation loader + frozen val + frozen L-BFGS pool, matched."""
-    regions = FULL_REGIONS if two_sided else HALF_REGIONS
-    batch = FULL_BATCH if two_sided else HALF_BATCH
-    steps = _steps_per_epoch(smoke)
-    train_loader, sampling_callbacks = build_sampling(
-        SamplingConfig(mode="infinite", batch_size=batch, steps_per_epoch=steps),
-        regions,
-    )
-    val_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=batch, total_samples=batch),
-        regions,
-    )
-    lbfgs_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=2 * batch, total_samples=2 * batch),
-        regions,
-    )
-    return LoaderBundle(
-        train=train_loader,
-        sampling_callbacks=list(sampling_callbacks),
-        val=val_loader,
-        lbfgs_train=lbfgs_loader,
-    )
-
-
-def _semisupervised_loaders(smoke: bool) -> LoaderBundle:
-    """Small labelled set + matched label-free collocation stream.
-
-    Labels come from exact diagonalisation of the same ``FULL_REGIONS``
-    mixture the other two-sided models sample; the label-free budget
-    (``FULL_BATCH`` per step) matches them too. The L-BFGS phase gets both
-    contributions as a single frozen batch each, so the quasi-Newton
-    curvature estimate sees a stationary objective.
-    """
-    n_train = SMOKE_N_LABELLED_TRAIN if smoke else N_LABELLED_TRAIN
-    n_val = SMOKE_N_LABELLED_VAL if smoke else N_LABELLED_VAL
-    label_batch = SMOKE_LABELLED_BATCH if smoke else LABELLED_BATCH
-    steps = _steps_per_epoch(smoke)
-
-    hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
-    train_dataset = SupervisedKitaevDataset(
-        sampler=MuSampler(FULL_REGIONS),
-        total_samples=n_train,
-        hamiltonian=hamiltonian,
-    )
-    val_dataset = SupervisedKitaevDataset(
-        sampler=MuSampler(FULL_REGIONS),
-        total_samples=n_val,
-        hamiltonian=hamiltonian,
-    )
-    unlabeled = UnsupervisedMuGenerator(sampler=MuSampler(FULL_REGIONS)).dataloader(
-        total_samples=FULL_BATCH * steps, batch_size=FULL_BATCH
-    )
-    lbfgs_unlabeled = UnsupervisedMuGenerator(
-        sampler=MuSampler(FULL_REGIONS)
-    ).dataloader(total_samples=2 * FULL_BATCH, batch_size=2 * FULL_BATCH)
-    return LoaderBundle(
-        train=train_dataset.dataloader(batch_size=label_batch, shuffle=True),
-        sampling_callbacks=[],
-        val=val_dataset.dataloader(batch_size=n_val, shuffle=False),
-        lbfgs_train=train_dataset.dataloader(batch_size=n_train, shuffle=False),
-        unlabeled=unlabeled,
-        lbfgs_unlabeled=lbfgs_unlabeled,
-    )
-
-
 def _state_dict_sha256(model: torch.nn.Module) -> str:
     """Deterministic SHA-256 over a model's parameters and buffers.
 
@@ -1175,76 +596,6 @@ def _tail_decades(series: list[float], frac: float = 0.25) -> float:
     return math.log10(start) - math.log10(end)
 
 
-def _reflection_residual(adapter, device) -> float:
-    """max_mu | |E(mu)| - |E(-mu)| | over [0, 4t] -- 0 iff mu-parity is exact."""
-    adapter.eval()
-    half = np.linspace(0.0, 4.0, 200)[:, None]
-    with torch.no_grad():
-        pos = torch.tensor(half, dtype=torch.float32, device=device)
-        e_pos = np.abs(adapter(pos)[0].detach().cpu().numpy().ravel())
-        e_neg = np.abs(adapter(-pos)[0].detach().cpu().numpy().ravel())
-    return float(np.abs(e_pos - e_neg).max())
-
-
-def _topo_density_maes(adapter: Any, device: str) -> tuple[float, float]:
-    """Topological-phase site-density error: gauge-invariant vs raw.
-
-    Both are means of ``|predicted - exact|`` over ``|mu| < 2t`` on
-    ``MU_GRID``, with each state unit-normalised so its density has total
-    mass 1.
-
-    Returns ``(pair_density_mae, raw_density_mae)``, both MAEs over the
-    ``|mu| < 2t`` grid of ``MU_GRID`` with each state unit-normalised:
-
-    - ``pair_density_mae`` -- error of the gauge-invariant site density
-      ``P_nn``, the particle-block diagonal of the projector onto the
-      near-zero 2D subspace. For the model this is the diagonal of the
-      projector onto ``span{psi, Xi psi}`` (Gram-Schmidt orthonormalised);
-      for the reference it is the sum of squares of the two smallest-|E|
-      exact eigenvectors. Basis-independent, so it is invariant to any
-      rotation within the degenerate manifold; bounded by the subspace
-      infidelity and expected to fall with the training budget for every
-      model.
-    - ``raw_density_mae`` -- per-site ``|Delta p_n| + |Delta h_n|`` of the
-      raw sector densities ``|psi_k|^2`` against a single ``eigh``
-      representative (``vecs[:, N]``). Gauge-*dependent* in the
-      topological phase: neither the folded-spectrum loss nor ``eigh``
-      pins a representative within the near-degenerate ``+-sigma_1`` pair.
-      Expected to plateau for the Nambu models (the flat direction is
-      never resolved) and to fall for the chiral model (its ``N x N`` SVD
-      residual has no flat direction).
-
-    ``raw_density_mae - pair_density_mae`` is, to leading order, the part
-    of the density error confined to the gauge degree of freedom.
-    """
-    adapter.eval()
-    hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
-    mu = MU_GRID[np.abs(MU_GRID) < TRANSITION]
-    with torch.no_grad():
-        psi = (
-            adapter(torch.tensor(mu[:, None], dtype=torch.float32, device=device))[1]
-            .detach()
-            .cpu()
-            .numpy()
-        )
-    psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
-
-    raw_gap = np.empty((mu.size, N))
-    pair_gap = np.empty((mu.size, N))
-    for i, m in enumerate(mu):
-        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
-        p_exact, _ = near_zero_pair_density(w, vecs, N)  # projector diagonal, particle
-        ref = vecs[:, N] ** 2  # one eigh representative, all 2N sectors
-
-        p_pred, _ = predicted_pair_density(psi[i], N)
-
-        pair_gap[i] = np.abs(p_pred - p_exact)
-        raw_gap[i] = np.abs(psi[i, :N] ** 2 - ref[:N]) + np.abs(
-            psi[i, N:] ** 2 - ref[N:]
-        )
-    return float(np.mean(pair_gap)), float(np.mean(raw_gap))
-
-
 def run_one(
     recipe: Recipe,
     seed: int,
@@ -1252,7 +603,6 @@ def run_one(
     smoke: bool,
     session: Session,
     two_phase: TwoPhaseConfig | None = None,
-    light: bool = False,
     artefact_tag: str | None = None,
 ) -> dict:
     """Train one (model, seed) under the shared config; return a metric row.
@@ -1265,9 +615,6 @@ def run_one(
         two_phase: Override the two-phase schedule. Defaults to the smoke
             or full schedule per ``smoke``. Used by the budget sweep to
             vary only the AdamW epoch count.
-        light: Skip the per-run figures and checkpoint entirely. Off by
-            default; nothing in this script sets it, but it is kept as an
-            escape hatch for callers that only want the metric row.
         artefact_tag: Extra path segment between the model name and
             ``seed_<seed>`` for the checkpoint and figure directories, so
             repeated (model, seed) runs at different settings do not
@@ -1275,61 +622,21 @@ def run_one(
             default (``None``) keeps the plain ``<model>/seed_<seed>``
             layout the interpretability notebook expects.
     """
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    accelerator = Accelerator()
-    device = accelerator.device
-
-    H_base, H_mu_diag, Xi = (
-        x.to(device) for x in bdg_operator_split(N, hopping=T, pairing=DELTA)
-    )
-
-    two_phase = two_phase or _two_phase(smoke)
-    base_config = replace(TWO_PHASE_BASE, restore_best=recipe.restore_best)
-    model = recipe.build_model()
-    loss_fn = recipe.build_loss(two_phase)
-    adapt = recipe.build_adapt
-    loaders = recipe.build_loaders(smoke)
-
-    probe = BdGEvaluationProbe(
-        n_sites=N,
-        hopping=T,
-        pairing=DELTA,
-        mu_grid=MU_GRID,
-        every=2 if smoke else 50,
-        session=session,
-        adapt=adapt,  # RayleighEnergyAdapter / ChiralToBdGAdapter per recipe
-    )
-
-    t0 = time.perf_counter()
-    trained, history = run_two_phase(
-        session=session,
-        accelerator=accelerator,
-        model=model,
-        loss_fn=loss_fn,
-        train_loader=loaders.train,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
+    two_phase = two_phase or default_two_phase(smoke)
+    run = train(
+        recipe,
+        seed=seed,
         two_phase=two_phase,
-        base_config=base_config,
-        callbacks=[*loaders.sampling_callbacks, probe],
-        val_loader=loaders.val,
-        unlabeled_loader=loaders.unlabeled,
-        lbfgs_train_loader=loaders.lbfgs_train,
-        lbfgs_unlabeled_loader=loaders.lbfgs_unlabeled,
-        lbfgs_callbacks=[probe],
-        **recipe.run_kwargs,
+        base_config=TWO_PHASE_BASE,
+        session=session,
+        smoke=smoke,
     )
-    wall = time.perf_counter() - t0
+    trained, adapter, history, device = run.model, run.adapter, run.history, run.device
 
-    adapter = adapt(trained).to(device)
-
-    # Provenance: the returned model is the final-epoch state for every
-    # recipe except semi_supervised (restore_best=True -> best-validation
-    # state); these columns pin down which state that was and whether the
-    # budget was long enough. Derived from the concatenated two-phase
-    # history, so no extra trainer plumbing.
+    # Provenance: the returned model is the final-epoch state; these columns
+    # record when the best validation loss fell and whether the budget was
+    # long enough. Derived from the concatenated two-phase history, so no
+    # extra trainer plumbing.
     expected_epochs = two_phase.adam_epochs + max(0, two_phase.lbfgs_epochs)
     final_epoch = len(history["train_loss"])
     val_loss_series = history.get("val_loss", [])
@@ -1338,7 +645,9 @@ def run_one(
         if val_loss_series
         else None
     )
-    pair_density_mae_topo, raw_density_mae_topo = _topo_density_maes(adapter, device)
+    pair_density_mae_topo, raw_density_mae_topo = topo_density_maes(
+        adapter, device=device
+    )
 
     resid_series = history.get(f"train_{recipe.residual_key}", history["train_loss"])
     var_tail_decades = _tail_decades(resid_series)
@@ -1348,38 +657,20 @@ def run_one(
         and infidelity_tail_decades < CONVERGENCE_DECADE_TOL
     )
 
-    if not light:
-        # Persist the trained weights so the interpretability notebook can
-        # rebuild this model without retraining. One file per (model, seed)
-        # -- or per (model, tag, seed) when artefact_tag is set (the budget
-        # sweep). session.path() makes and returns a directory, so name the
-        # file under it.
-        artefact_seg = (
-            (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
-        )
-        checkpoint_dir = session.path("checkpoints", *artefact_seg)
-        torch.save(trained.state_dict(), checkpoint_dir / f"seed_{seed}.pt")
-
-        hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
-        floor_value = (
-            fsm_convergence_floor(hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor)
-            if recipe.fsm_floor_factor is not None
-            else None
-        )
-        save_run_figures(
-            adapter=adapter,
-            history=history,
-            hamiltonian=hamiltonian,
-            mu_grid=MU_GRID,
-            out_dir=session.path("figures", *artefact_seg, f"seed_{seed}"),
-            model_label=recipe.plot_label,
-            component_keys=recipe.component_keys,
-            weight_key=recipe.weight_key,
-            split_epoch=two_phase.adam_epochs,
-            floor_value=floor_value,
-            structural_fold=recipe.structural_fold,
-            device=device,
-        )
+    # One checkpoint + figure set per (model, seed), or per (model, tag,
+    # seed) when artefact_tag is set (the budget sweep).
+    artefact_seg = (
+        (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
+    )
+    save_run_artefacts(
+        run,
+        recipe,
+        session,
+        artefact_seg,
+        seed=seed,
+        split_epoch=two_phase.adam_epochs,
+        model_label=recipe.plot_label,
+    )
 
     row = {
         "model": recipe.name,
@@ -1393,16 +684,19 @@ def run_one(
         # topological-phase density error: gauge-invariant (rho_n) vs raw
         # (2N sectors). The gap raw - pair is the gauge-confined part; it is
         # expected to persist for the Nambu models across budgets and
-        # vanish for the chiral model. See _topo_density_maes.
+        # vanish for the chiral model. See topo_density_maes.
         "pair_density_mae_topo": pair_density_mae_topo,
         "raw_density_mae_topo": raw_density_mae_topo,
         "psi_norm": history["probe_psi_norm"][-1],
-        "reflection_residual": _reflection_residual(adapter, device),
+        # max_mu ||E(mu)| - |E(-mu)|| over [0, 4t]: 0 iff mu-parity is exact
+        "reflection_residual": sweep_mu_reflection(
+            adapter, device=device, n_points=200
+        ).max_abs_diff,
         "train_loss_final": history["train_loss"][-1],
         "epochs": final_epoch,
-        "wall_seconds": round(wall, 1),
+        "wall_seconds": round(run.wall_seconds, 1),
         # provenance / convergence
-        "restore_best": recipe.restore_best,
+        "restore_best": TWO_PHASE_BASE.restore_best,
         "completed": final_epoch >= expected_epochs,
         "final_epoch": final_epoch,
         "best_val_epoch": best_val_epoch,
@@ -1458,7 +752,7 @@ def run_budget_sweep(
         One metric row per (model, budget, seed), each tagged with
         ``adam_epochs``.
     """
-    base = _two_phase(smoke)
+    base = default_two_phase(smoke)
     rows: list[dict] = []
     for model_name in models:
         recipe = RECIPES[model_name]
@@ -1662,20 +956,6 @@ def render_comparison_figures(
     return paths
 
 
-def _seed_agg(rows: list[dict], key: str) -> str:
-    """``median [q25, q75] max`` of ``key`` over ``rows``, for the summaries.
-
-    Missing keys (older CSVs, budget-sweep rows) aggregate to ``nan``
-    rather than raising.
-    """
-    a = np.asarray([r.get(key, float("nan")) for r in rows], dtype=float)
-    lo, hi = (float(x) for x in np.percentile(a, [25, 75]))
-    return f"{float(np.median(a)):.2e} [{lo:.2e}, {hi:.2e}] {a.max():.2e}"
-
-
-_SUMMARY_COL = 40
-
-
 def summarise(rows: list[dict]) -> str:
     """Per-model seed summary: median [q25, q75] max, plus a pass-rate.
 
@@ -1699,12 +979,12 @@ def summarise(rows: list[dict]) -> str:
 
     sub = "median [q25, q75] max"
     lines = [
-        f"{'model':<18} " + "  ".join(f"{m:>{_SUMMARY_COL}}" for m in metrics),
-        f"{'':<18} " + "  ".join(f"{sub:>{_SUMMARY_COL}}" for _ in metrics),
+        f"{'model':<18} " + "  ".join(f"{m:>{SUMMARY_COL}}" for m in metrics),
+        f"{'':<18} " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in metrics),
     ]
     for model, model_rows in by_model.items():
-        cells = [_seed_agg(model_rows, m) for m in metrics]
-        lines.append(f"{model:<18} " + "  ".join(f"{c:>{_SUMMARY_COL}}" for c in cells))
+        cells = [seed_agg(model_rows, m) for m in metrics]
+        lines.append(f"{model:<18} " + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells))
 
     lines.append("")
     lines.append(
@@ -1745,23 +1025,14 @@ def summarise_budget_sweep(rows: list[dict]) -> str:
     for r in rows:
         groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
 
-    cols = "  ".join(f"{m:>{_SUMMARY_COL}}" for m in metrics)
+    cols = "  ".join(f"{m:>{SUMMARY_COL}}" for m in metrics)
     lines = [f"{'model':<18} {'adam_epochs':>11} {cols}   converged"]
     for (model, budget), group in sorted(groups.items()):
-        cells = [_seed_agg(group, m) for m in metrics]
+        cells = [seed_agg(group, m) for m in metrics]
         conv = sum(bool(r["converged"]) for r in group)
-        row = "  ".join(f"{c:>{_SUMMARY_COL}}" for c in cells)
+        row = "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
         lines.append(f"{model:<18} {budget:>11} {row}   {conv}/{len(group)}")
     return "\n".join(lines)
-
-
-def _write_csv(rows: list[dict], path: Path) -> None:
-    """Write ``rows`` as a CSV at ``path`` (parent created if absent)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def main() -> list[dict]:
@@ -1846,7 +1117,7 @@ def main() -> list[dict]:
                 "t": T,
                 "delta": DELTA,
                 "budget_sweep": list(budgets),
-                "lbfgs_epochs": _two_phase(args.smoke).lbfgs_epochs,
+                "lbfgs_epochs": default_two_phase(args.smoke).lbfgs_epochs,
                 "restore_best": TWO_PHASE_BASE.restore_best,
                 "seeds": args.seeds,
                 "smoke": args.smoke,
@@ -1860,13 +1131,13 @@ def main() -> list[dict]:
             smoke=args.smoke,
         )
         out = args.out or (session_dir / "four_model_comparison_budget_sweep.csv")
-        _write_csv(rows, out)
+        write_csv(rows, out)
         session.info(f"wrote {out}")
         print("\n" + summarise_budget_sweep(rows) + "\n")
         print(f"budget-sweep rows: {out}")
         return rows
 
-    base_tp = _two_phase(args.smoke)
+    base_tp = default_two_phase(args.smoke)
 
     def _model_tp(recipe: Recipe) -> TwoPhaseConfig:
         """Two-phase config for one model: its own AdamW budget, shared rest."""
@@ -1919,7 +1190,7 @@ def main() -> list[dict]:
             )
 
     out = args.out or (session_dir / "four_model_comparison.csv")
-    _write_csv(rows, out)
+    write_csv(rows, out)
     session.info(f"wrote {out}")
 
     figure_paths = render_comparison_figures(session_dir, models=args.models)

@@ -1,4 +1,3 @@
-# kitaev/analytical/majorana.py
 """Majorana-basis (chiral) reduction of the Kitaev-chain BdG Hamiltonian.
 
 The ``2N x 2N`` Bogoliubov-de Gennes (BdG) Hamiltonian built by

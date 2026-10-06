@@ -107,3 +107,17 @@ def test_rejects_unknown_basis_and_empty_models() -> None:
             pairing=0.5,
             mu_grid=MU_GRID,
         )
+
+
+def test_float64_models_are_fed_a_float64_grid() -> None:
+    field = sweep_residual_field(
+        [model.double() for model in _chiral_models(2)],
+        basis="chiral",
+        label="chiral",
+        n_sites=N_SITES,
+        hopping=1.0,
+        pairing=0.5,
+        mu_grid=MU_GRID,
+    )
+
+    assert np.all(np.isfinite(field.residual_median))
