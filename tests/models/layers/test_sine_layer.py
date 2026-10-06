@@ -14,7 +14,7 @@ class TestSineLayer(TestCase):
     """Comprehensive test suite for the SineLayer class."""
 
     def test_defaults(self):
-        """Test default initialization parameters."""
+        """Test default initialisation parameters."""
         layer = SineLayer(1, 1)
         self.assertEqual(layer.in_features, 1)
         self.assertEqual(layer.out_features, 1)
@@ -24,14 +24,14 @@ class TestSineLayer(TestCase):
         self.assertTrue(hasattr(layer.linear, "bias"))
 
     def test_init_first_layer(self):
-        """Test weight initialization for first layer."""
+        """Test weight initialisation for first layer."""
         layer = SineLayer(2, 4, is_first=True)
         bound = 1.0 / layer.in_features
         with torch.no_grad():
             self.assertTrue(torch.all(torch.abs(layer.linear.weight) <= bound * 1.0001))
 
     def test_init_hidden_layer(self):
-        """Test weight initialization for hidden layers."""
+        """Test weight initialisation for hidden layers."""
         layer = SineLayer(2, 4, is_first=False, omega_0=2.0)
         bound = np.sqrt(6.0 / layer.in_features) / layer.omega_0
         with torch.no_grad():

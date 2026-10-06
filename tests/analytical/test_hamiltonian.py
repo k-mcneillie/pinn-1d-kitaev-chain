@@ -23,7 +23,7 @@ class TestKitaevChainHamiltonian(TestCase):  # noqa: N806
 
     def test_construction(self):
         """
-        Test instance initialization and basic properties.
+        Test instance initialisation and basic properties.
         """
         # Test defaults
         h = KitaevChainHamiltonian()
