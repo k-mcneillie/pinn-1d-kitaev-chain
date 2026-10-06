@@ -69,10 +69,10 @@ CARDS: dict[str, ModelCard] = {
             "The +-E branch is a gauge (loss_pin dropped); resolved at "
             "evaluation by sign/Xi-alignment to the reference, not "
             "structurally.",
-            "Trivial phase |mu| > 2t: energy MAE ~1e-3, markedly worse than "
-            "the chiral model (~1e-6) -- the dense 2N x 2N eigen-residual is "
-            "less well conditioned than the N x N bidiagonal SVD residual "
-            "(this script exists to confirm that under matched conditions).",
+            "Trivial phase |mu| > 2t: energy MAE ~1e-6 (median of five seeds "
+            "at 9000 + 300 epochs), about twice the chiral model's, with a "
+            "worst seed near 1e-5. An earlier ~1e-3 figure was an artefact "
+            "of thin transition-shoulder sampling, not of the basis.",
             "Real Kitaev chain (class BDI) only.",
         ],
         loss={
