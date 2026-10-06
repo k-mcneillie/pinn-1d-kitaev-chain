@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 
 import torch
 import torch.nn as nn
@@ -285,191 +286,71 @@ class UnifiedTrainer:
             for batch in data_loader:
                 # Already on the correct device via accelerate.
                 mu_batch = batch[0]
-                energy_batch = batch[1] if len(batch) > 1 else None
-                psi_batch = batch[2] if len(batch) > 2 else None
-
                 if unlabeled_cycle is not None:
                     unlabeled_mu = next(unlabeled_cycle)[0]
                     mu_batch = torch.cat([mu_batch, unlabeled_mu], dim=0)
 
+                # Exact labels reach the loss by keyword, and only when the
+                # batch carries them, so a label-free loss never sees them.
+                labels = dict(
+                    zip(("energy_batch", "psi_batch"), batch[1:3], strict=False)
+                )
+                evaluate = partial(
+                    self.loss_fn,
+                    self.model,
+                    mu_batch,
+                    H_base,
+                    H_mu_diag,
+                    Xi,
+                    epoch=epoch,
+                    **labels,
+                )
+
                 if train:
-                    loss_value, metrics = self._train_step(
-                        mu_batch,
-                        H_base,
-                        H_mu_diag,
-                        Xi,
-                        epoch=epoch,
-                        energy_batch=energy_batch,
-                        psi_batch=psi_batch,
-                    )
+                    loss_value, metrics = self._train_step(evaluate)
                 else:
-                    loss, metrics = self._call_loss(
-                        mu_batch,
-                        H_base,
-                        H_mu_diag,
-                        Xi,
-                        epoch,
-                        energy_batch=energy_batch,
-                        psi_batch=psi_batch,
-                    )
+                    loss, metrics = evaluate()
                     loss_value = loss.item()
                 accumulator.update({**metrics, "loss": loss_value})
 
         return accumulator.averages()
 
-    def _call_loss(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Invokes ``loss_fn``, forwarding labels only when they are present.
-
-        ``energy_batch``/``psi_batch`` are omitted from the call
-        entirely when ``None``, rather than passed as ``None``, so that
-        losses which (like ``PinnedFSMLoss``) do not declare these
-        keyword arguments at all keep working unmodified.
-        """
-        extra_kwargs: dict[str, torch.Tensor] = {}
-        if energy_batch is not None:
-            extra_kwargs["energy_batch"] = energy_batch
-        if psi_batch is not None:
-            extra_kwargs["psi_batch"] = psi_batch
-        return self.loss_fn(
-            self.model, mu_batch, H_base, H_mu_diag, Xi, epoch=epoch, **extra_kwargs
-        )
-
     def _train_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
+        self, evaluate: Callable[[], tuple[torch.Tensor, dict[str, float]]]
     ) -> tuple[float, dict[str, float]]:
-        """Dispatches a single optimisation step to the correct routine.
+        """Takes one optimiser step on the loss ``evaluate`` computes.
 
-        L-BFGS requires a closure-based step; every other optimiser uses
-        the standard zero-grad/backward/step sequence. Both routines use
-        ``accelerator.backward`` rather than ``loss.backward()``
-        directly, since accelerate must intercept the backward pass to
-        correctly handle mixed precision or distributed gradient
-        synchronisation if either is enabled.
-
-        Args:
-            mu_batch: Batch of mu values.
-            H_base: See :meth:`fit`.
-            H_mu_diag: See :meth:`fit`.
-            Xi: See :meth:`fit`.
-            epoch: Current epoch number.
-            energy_batch: Optional exact energies for (a leading subset
-                of) ``mu_batch``, forwarded to ``loss_fn`` when given.
-            psi_batch: Optional exact eigenvectors for (a leading
-                subset of) ``mu_batch``, forwarded to ``loss_fn`` when
-                given.
+        L-BFGS takes the zero-grad/loss/backward sequence as a closure it
+        may run several times per step; any other optimiser runs it once,
+        then clips and steps. ``evaluate`` is bound to one batch, so every
+        L-BFGS re-evaluation sees the same ``mu`` and labels. The loss and
+        metrics are read back from the closure's last run, because
+        accelerate's ``AcceleratedOptimizer.step`` discards its return value.
 
         Returns:
-            Tuple of ``(loss_value, metrics)`` for this batch.
+            ``(loss_value, metrics)`` for this batch.
         """
-        if self._is_lbfgs:
-            return self._lbfgs_step(
-                mu_batch,
-                H_base,
-                H_mu_diag,
-                Xi,
-                epoch=epoch,
-                energy_batch=energy_batch,
-                psi_batch=psi_batch,
-            )
-        return self._standard_step(
-            mu_batch,
-            H_base,
-            H_mu_diag,
-            Xi,
-            epoch=epoch,
-            energy_batch=energy_batch,
-            psi_batch=psi_batch,
-        )
-
-    def _standard_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[float, dict[str, float]]:
-        """Runs a single zero-grad/backward/step optimisation step."""
-        self.optimiser.zero_grad()
-        loss, metrics = self._call_loss(
-            mu_batch,
-            H_base,
-            H_mu_diag,
-            Xi,
-            epoch,
-            energy_batch=energy_batch,
-            psi_batch=psi_batch,
-        )
-        self.accelerator.backward(loss)
-        if self.config.grad_clip_norm is not None:
-            self.accelerator.clip_grad_norm_(
-                self.model.parameters(), self.config.grad_clip_norm
-            )
-        self.optimiser.step()
-        return loss.item(), metrics
-
-    def _lbfgs_step(
-        self,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
-        epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
-    ) -> tuple[float, dict[str, float]]:
-        """Runs a single L-BFGS step via its closure-based interface.
-
-        Both the loss and the metrics dict are captured from inside the
-        closure via mutable containers, since ``optimiser.step(closure)``
-        may invoke the closure multiple times internally, and
-        accelerate's ``AcceleratedOptimizer.step`` discards the
-        closure's return value rather than passing it back.
-        ``energy_batch``/``psi_batch`` are drawn once, outside the
-        closure, so every internal re-evaluation of the closure sees
-        the same labels rather than a freshly cycled batch.
-        """
-        captured_metrics: dict[str, float] = {}
-        captured_loss = float("nan")
+        loss_value = float("nan")
+        metrics: dict[str, float] = {}
 
         def closure() -> torch.Tensor:
-            nonlocal captured_loss
+            nonlocal loss_value, metrics
             self.optimiser.zero_grad()
-            closure_loss, closure_metrics = self._call_loss(
-                mu_batch,
-                H_base,
-                H_mu_diag,
-                Xi,
-                epoch,
-                energy_batch=energy_batch,
-                psi_batch=psi_batch,
-            )
-            self.accelerator.backward(closure_loss)
-            captured_loss = closure_loss.item()
-            captured_metrics.clear()
-            captured_metrics.update(closure_metrics)
-            return closure_loss
+            loss, metrics = evaluate()
+            self.accelerator.backward(loss)
+            loss_value = loss.item()
+            return loss
 
-        self.optimiser.step(closure)
-        return captured_loss, captured_metrics
+        if self._is_lbfgs:
+            self.optimiser.step(closure)
+        else:
+            closure()
+            if self.config.grad_clip_norm is not None:
+                self.accelerator.clip_grad_norm_(
+                    self.model.parameters(), self.config.grad_clip_norm
+                )
+            self.optimiser.step()
+        return loss_value, metrics
 
     @staticmethod
     def _cycle(

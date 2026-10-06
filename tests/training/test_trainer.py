@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import pytest
 import torch
@@ -447,96 +448,52 @@ def test_run_epoch_train_false_uses_no_grad(
 
 
 # ---------------------------------------------------------------------------
-# _train_step dispatch
+# _train_step
 # ---------------------------------------------------------------------------
 
 
-def test_train_step_dispatches_to_standard_step_for_non_lbfgs(
+def _evaluate(trainer, mu_batch, kitaev_operators):
+    """The zero-argument loss call `_run_epoch` hands to `_train_step`."""
+    return partial(trainer.loss_fn, trainer.model, mu_batch, *kitaev_operators, epoch=1)
+
+
+def test_train_step_with_a_standard_optimiser(
     trainer_factory, kitaev_operators, mu_batch
 ) -> None:
     trainer, _ = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
 
-    loss_value, metrics = trainer._train_step(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
+    loss_value, metrics = trainer._train_step(
+        _evaluate(trainer, mu_batch, kitaev_operators)
+    )
 
     assert isinstance(loss_value, float)
     assert math.isfinite(loss_value)
     assert isinstance(metrics, dict)
 
 
-def test_train_step_dispatches_to_lbfgs_step_for_lbfgs(
+def test_train_step_reads_the_lbfgs_loss_back_from_its_closure(
     trainer_factory, kitaev_operators, mu_batch
 ) -> None:
+    # Regression guard: accelerate's AcceleratedOptimizer.step(closure)
+    # discards the closure's return value, so the loss must come from the
+    # closure's own captured state, not from optimiser.step()'s return value.
     trainer, _ = trainer_factory(optimiser_fn=lambda params: torch.optim.LBFGS(params))
-    H_base, H_mu_diag, Xi = kitaev_operators
 
-    loss_value, metrics = trainer._train_step(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
+    loss_value, metrics = trainer._train_step(
+        _evaluate(trainer, mu_batch, kitaev_operators)
+    )
 
     assert isinstance(loss_value, float)
     assert math.isfinite(loss_value)
     assert "pin_wt" in metrics
 
 
-# ---------------------------------------------------------------------------
-# _call_loss
-# ---------------------------------------------------------------------------
-
-
-def test_call_loss_omits_labels_when_none(trainer_factory, kitaev_operators, mu_batch):
-    # PinnedFSMLoss's __call__ has no energy_batch/psi_batch parameters, so
-    # this only succeeds if _call_loss truly omits them rather than passing
-    # None through.
-    trainer, _ = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
-
-    loss, metrics = trainer._call_loss(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
-
-    assert isinstance(loss, torch.Tensor)
-    assert isinstance(metrics, dict)
-
-
-def test_call_loss_forwards_labels_when_given(
-    semi_supervised_trainer_factory,
-    kitaev_operators,
-    labeled_loader_factory,
-    accelerator,
-):
-    trainer, _ = semi_supervised_trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
-    mu_batch, energy_batch, psi_batch = next(
-        iter(labeled_loader_factory(total_samples=4, batch_size=4))
-    )
-    mu_batch = mu_batch.to(accelerator.device)
-    energy_batch = energy_batch.to(accelerator.device)
-    psi_batch = psi_batch.to(accelerator.device)
-
-    loss, metrics = trainer._call_loss(
-        mu_batch,
-        H_base,
-        H_mu_diag,
-        Xi,
-        epoch=1,
-        energy_batch=energy_batch,
-        psi_batch=psi_batch,
-    )
-
-    assert isinstance(loss, torch.Tensor)
-    assert metrics["e"] > 0.0
-    assert metrics["psi"] > 0.0
-
-
-# ---------------------------------------------------------------------------
-# _standard_step
-# ---------------------------------------------------------------------------
-
-
-def test_standard_step_with_grad_clip_norm_set(
+def test_train_step_with_grad_clip_norm_set(
     trainer_factory, kitaev_operators, mu_batch
 ) -> None:
     trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=1.0))
-    H_base, H_mu_diag, Xi = kitaev_operators
 
-    loss_value, _ = trainer._standard_step(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
+    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch, kitaev_operators))
 
     assert math.isfinite(loss_value)
     grad_norms = [
@@ -547,37 +504,14 @@ def test_standard_step_with_grad_clip_norm_set(
     assert total_norm <= 1.0 + 1e-4
 
 
-def test_standard_step_with_grad_clip_norm_none(
+def test_train_step_with_grad_clip_norm_none(
     trainer_factory, kitaev_operators, mu_batch
 ) -> None:
     trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=None))
-    H_base, H_mu_diag, Xi = kitaev_operators
 
-    loss_value, _ = trainer._standard_step(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
+    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch, kitaev_operators))
 
     assert math.isfinite(loss_value)
-
-
-# ---------------------------------------------------------------------------
-# _lbfgs_step
-# ---------------------------------------------------------------------------
-
-
-def test_lbfgs_step_returns_captured_loss_not_none(
-    trainer_factory, kitaev_operators, mu_batch
-) -> None:
-    # Regression guard: accelerate's AcceleratedOptimizer.step(closure)
-    # discards the closure's return value, so the loss must come from the
-    # closure's own captured state, not from optimiser.step()'s return value.
-    trainer, _ = trainer_factory(optimiser_fn=lambda params: torch.optim.LBFGS(params))
-    H_base, H_mu_diag, Xi = kitaev_operators
-
-    loss_value, metrics = trainer._lbfgs_step(mu_batch, H_base, H_mu_diag, Xi, epoch=1)
-
-    assert isinstance(loss_value, float)
-    assert math.isfinite(loss_value)
-    assert not math.isnan(loss_value)
-    assert "pin_wt" in metrics
 
 
 # ---------------------------------------------------------------------------
