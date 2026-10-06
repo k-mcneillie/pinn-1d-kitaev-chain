@@ -63,8 +63,10 @@ class InternalisationProfile:
 
 
 #: The four profiles for the current Kitaev-chain study, keyed by the
-#: comparison harness recipe name. Counts follow the loss and model cards
-#: in ``experiments/four_model_comparison.py``.
+#: comparison harness recipe name. Counts follow the model cards in
+#: ``experiments/_recipe_cards.py``, and
+#: ``tests/experiments/test_recipe_cards.py`` checks them against the
+#: recipes' models and losses.
 KITAEV_PROFILES: dict[str, InternalisationProfile] = {
     "semi_supervised": InternalisationProfile(
         name="semi_supervised",
