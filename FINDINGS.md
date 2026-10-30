@@ -29,9 +29,10 @@ Contents:
 9. Secondary observations
 10. System-size behaviour of the chiral model (provisional)
 11. Full-SVD chiral extension (not converged)
-12. Methods notes and corrections
-13. Open items
-14. Run inventory
+12. Neural operators over the chain family (exploratory)
+13. Methods notes and corrections
+14. Open items
+15. Run inventory
 
 ---
 
@@ -74,6 +75,30 @@ Shared methodology:
 - one model-agnostic scorer (`BdGEvaluationProbe`) on a fixed 240-point `μ`
   grid;
 - region-weighted collocation sampling.
+
+**Relation to published physics-informed eigensolvers.** Checked on
+8 October 2026 against four sources: Jin, Mattheakis and Protopapas
+(arXiv:2203.00451, method section read), and from their abstracts only,
+Mattheakis *et al.* (arXiv:2211.04607), Holliday, Lindner and Ditto
+(AIP Advances **13**, 085013) and Mian (arXiv:2512.21349). All four are
+label-free, so the absence of labels does not distinguish this study. They
+solve single-particle Schrödinger problems (finite wells, the hydrogen atom,
+the hydrogen molecular ion, two-dimensional billiards, a honeycomb periodic
+potential). In the first, the network maps position to the eigenfunction, the
+eigenvalue is a trainable parameter, and the loss is the equation residual
+with penalty terms for normalisation and for orthogonality to states already
+found. The same paper perturbs its training points at every epoch and embeds
+even or odd symmetry in the architecture, and the second is parametric in the
+interatomic distance, so resampling, architectural symmetry and a parametric
+solution are also shared features. The differences are the problem class (a
+BdG Hamiltonian with a `±E` spectrum, a topological transition and an
+exponentially split pair, where the target is the level nearest zero), the
+parametric map `μ ↦ ψ(μ)` to a whole lattice eigenvector, the
+Rayleigh-quotient energy, an objective with no normalisation or
+orthogonality penalty, and the dependence of eigenvector determination on
+the basis (Sections 3 and 5). Two web searches returned neural-network work
+on classifying or detecting Majorana modes and no physics-informed
+eigensolver for a BdG Hamiltonian. This was not a systematic review.
 
 ---
 
@@ -266,6 +291,33 @@ Consequences of the change of basis:
    the characteristic equation, independent of `Δ`), the localisation length
    `ξ⁻¹ = −ln max|z_±|`, and the `ℤ₂` diagnostic `sign det h(μ)`.
 
+**The internal angle is the particle–hole overlap.** For the members
+`φ(θ) = cos θ · ψ₊ + sin θ · ψ₋` of the near-zero manifold (Section 3), with
+`ψ₋ = ±Ξψ₊`,
+
+```
+φ(θ)ᵀ Ξ φ(θ) = ± sin 2θ.
+```
+
+An eigenvector with `E ≠ 0` is orthogonal to its partner `Ξψ`, which has
+eigenvalue `−E`, so the energy eigenstates are the members of `M` with zero
+overlap. The single Majorana modes (`θ = ±π/4`) are eigenvectors of `Ξ`. For
+`ψ = (p, h)` the overlap is `2 p·h`, and `p·h = 0` is equivalent to
+`‖p + h‖ = ‖p − h‖`, the equal sublattice weight of item 4. The separate
+normalisation `‖u‖ = ‖v‖ = 1` of the chiral model therefore imposes
+`ψᵀΞψ = 0` by construction. This constraint removes the continuous freedom
+`θ`, and the `O(t²)` gap of item 6 then fixes the directions of `u₁` and
+`v₁`. Checked numerically at `N = 20`: `|φᵀΞφ ∓ sin 2θ| < 10⁻¹⁰` on the
+circle for `μ ∈ {0, 0.5, 1, 1.5}`, and `|ψ_kᵀΞψ_k| < 10⁻¹⁰` for all 40
+eigenvectors at `μ = 0.7`. Recorded on 8 October 2026.
+
+One consequence has not been tested. A Nambu-basis model whose output is
+constrained to `p·h = 0` would be restricted, within `M`, to the energy
+eigenstates. Section 8 attributes the determined eigenvector to the change of
+basis. If such a model also recovers the per-site eigenvector, the
+attribution belongs to the constraint, with the chiral basis as one way of
+imposing it (Section 14).
+
 Supporting notes: `docs/markdown/derivations/chiral-basis-what-it-buys.md`,
 `docs/markdown/derivations/parity-vs-energy-eigenstate.md`.
 
@@ -383,6 +435,16 @@ Readings:
    model has the highest final training loss and the best accuracy against
    exact diagonalisation. Only the tail slope and the probe metrics are
    informative.
+10. **The chiral model is less accurate than `structural_nambu` in the
+    combined edge weight.** The edge-weight MAE (`edge_mae` in the CSV,
+    which the table above omits) has median `3.7×10⁻⁴` and worst seed
+    `7.4×10⁻⁴` for `chiral`, against `1.4×10⁻⁴` and `2.8×10⁻⁴` for
+    `structural_nambu`. The cross-seed standard deviation of the edge weight
+    in the `xai` dispersion figures shows the same ordering (up to about
+    `2×10⁻³` against about `10⁻³`). Both values are small, and the edge
+    weight is a gauge-invariant quantity that every model recovers
+    (reading 1), but the chiral model's advantage does not extend to this
+    metric. Recorded on 8 October 2026; the cause has not been examined.
 
 **Labels do not resolve the topological eigenvector.** The `ψ`-label term of
 `semi_supervised` acts on 700 gauge-fixed `eigh` rows, but it fixes only the
@@ -488,7 +550,7 @@ Experiment `experiments/chiral_n_sweep.py`, session
 (6000 + 300, trained for provenance; the analysis concerns the chiral model).
 
 **Status.** These numbers are provisional. Every run of this session was
-scored at a best-validation state instead of the final epoch (Section 12,
+scored at a best-validation state instead of the final epoch (Section 13,
 item 1), so the protocol differs from Section 6. The sweep must be re-run
 before the values below are quoted.
 
@@ -571,7 +633,221 @@ stiffer optimisation than fitting one singular triple.
 
 ---
 
-## 12. Methods notes and corrections
+## 12. Neural operators over the chain family (exploratory)
+
+Branch `feat/neural-operators`; notebook
+`notebooks/operators/chiral-neural-operator.ipynb`; session
+`results/logs/20261015_213105_chiral-neural-operator/` (one seed, final-epoch
+state). The single-chain models of Sections 6–10 fix `N` and `Δ`. Here one
+network learns the map `(μ, Δ, N) ↦ (u, v)` to the smallest singular pair of
+`h(μ; Δ, N)` over `Δ ∈ [0.2, 0.8] t` and a set of chain lengths, with `ψ`
+and `E` reconstructed as in the chiral model. Two operator families are
+compared:
+
+- a DeepONet, which takes `N` as an input;
+- a Fourier neural operator (FNO), whose grid is the site axis.
+
+Each is trained label-free on the chiral functional (`L_fsm + L_var`, with
+per-row norms) and, as a control, supervised on exact singular pairs.
+
+Setup:
+- training lengths `N ∈ {8, 10, …, 32}`;
+- held-out lengths `15, 21, 27`; extrapolation lengths `40, 48, 64`;
+- 2000 epochs × 8 steps × 1024 points of AdamW, with no L-BFGS.
+
+Per-band means over the length sweep at `Δ = 0.5` (relative L² error of
+`(u, v)`, minimised over the two sign gauges; a random unit vector scores
+about 1.4):
+
+| run | rel. L², training N | held-out N | extrapolation N | energy MAE, training N |
+|---|---|---|---|---|
+| DeepONet, label-free | 0.70 | 0.74 | 1.16 | `6.6×10⁻²` |
+| DeepONet, supervised | 0.32 | 0.72 | 1.13 | `6.6×10⁻²` |
+| FNO, label-free | `3.9×10⁻³` | 0.53 | 0.84 | `4.1×10⁻⁶` |
+| FNO, supervised | `7.8×10⁻³` | 0.65 | 0.83 | `2.9×10⁻⁵` |
+
+Readings:
+
+1. **The label-free FNO learns every training length**, more accurately than
+   its supervised twin. On the training length `N = 20` it reaches the
+   accuracy of the chiral PINN trained on that chain alone (Section 6
+   medians):
+
+   | metric | label-free FNO | chiral PINN, `N = 20` only |
+   |---|---|---|
+   | topological energy MAE | `5.2×10⁻⁶` | `2.9×10⁻⁶` |
+   | mean subspace infidelity | `9.1×10⁻⁶` | `4.5×10⁻⁶` |
+   | worst-`μ` infidelity | `7.1×10⁻⁵` | `9.6×10⁻⁵` |
+
+   The comparison is indicative only: one seed against five, a 200-point
+   half-domain grid against 240 two-sided points.
+2. **Neither FNO generalises in `N`.** The error is low at every trained
+   (even) length and large at every untrained one. Relative L², averaged
+   per phase, at `Δ = 0.5`:
+
+   | chain length | topological | trivial |
+   |---|---|---|
+   | trained (even, 8–32) | ≤ `8.4×10⁻³` | ≤ `2.9×10⁻³` |
+   | odd, 9–31 | `5×10⁻²` – 0.20 | 0.22 – 1.25 |
+   | 34 (even, beyond the range) | 0.20 | 1.11 |
+   | 40–64 | 0.27 – 0.31 | 1.33 – 1.40 |
+
+   The supervised FNO fails in the same way, so the cause is not the physics
+   functional.
+3. **The DeepONet does not fit the training lengths**, with or without
+   labels.
+
+Diagnosis (`docs/markdown/plans/neural-operator-v2-plan.md`):
+
+- **The solutions learned are high-frequency.** The bulk symbol
+  `ε(k) = −μ − 2t cos k − 2iΔ sin k` of `h` has its minimum modulus at
+  `k = π` for `μ > 0`, the half both operators represent: deep in the
+  trivial phase `u` and `v` change sign at every site.
+- **The FNO keeps too little of that signal.** Its 16 retained Fourier bins
+  hold a mean of 17 % of the spectral power of the exact `(u, v)` at
+  `N = 32`, and 4 % at `N = 64`.
+- **The DeepONet trunk cannot easily produce it.** A smooth function of the
+  site position is biased against an alternating sign.
+- **The fix is exact.** The reflection `u(−μ) = −D u(μ)`, `v(−μ) = D v(μ)`
+  lets the operator represent the smooth `μ ≤ 0` half instead, which raises
+  the FNO's retained fraction to 96 % at `N = 32` and 81 % at `N = 64`.
+- **Training on even lengths only explains the odd-length failure.** Where
+  the solution alternates, the relative sign of the two ends is
+  `(−1)^(N−1)`, and the training set contains only one parity. The failure
+  sits in the trivial phase, where the alternating standing wave spans the
+  chain.
+- **A fixed bin count explains the failure beyond the range.** With a fixed
+  number of retained bins, bin `j` is the wavenumber `2πj/L`, so each weight
+  means a different physical wavenumber at every length, and the band shrinks
+  as `N` grows. The FNO therefore learns the training lengths individually.
+  An FNO is invariant under refinement of a fixed domain; a longer chain at
+  fixed spacing is domain extension.
+
+### Version 2
+
+Session `results/logs/20261016_032449_chiral-neural-operator/` (one seed).
+
+Changes from version 1:
+- the operators represent the smooth `μ ≤ 0` half and obtain `μ > 0` by the
+  reflection;
+- training lengths: all `N` in 8–32 except `13, 20, 22, 27`, which are held
+  out (both parities, every residue mod 4);
+- extrapolation lengths 33–64;
+- a third model, FNO-k, whose spectral weights are defined on 33 physical
+  wavenumbers in `[0, π]` and which has no grid coordinate.
+
+Same budget as version 1 (2000 epochs × 8 steps). Acceptance criteria were
+fixed in advance (`docs/markdown/plans/neural-operator-v2-plan.md`).
+
+| run | parameters | rel. L², training N | held-out N | held-out / training | beyond the range | energy MAE, held-out N |
+|---|---|---|---|---|---|---|
+| DeepONet, label-free | 34k | `9.7×10⁻³` | `9.7×10⁻³` | 1.0 | 0.37 | `2.3×10⁻⁵` |
+| DeepONet, supervised | 34k | `1.9×10⁻²` | `1.9×10⁻²` | 1.0 | 0.39 | `1.9×10⁻⁴` |
+| FNO, label-free | 625k | `1.3×10⁻³` | `1.5×10⁻³` | 1.1 | 0.084 | `6.4×10⁻⁷` |
+| FNO, supervised | 625k | `1.8×10⁻³` | `2.3×10⁻³` | 1.3 | 0.096 | `3.8×10⁻⁶` |
+| FNO-k, label-free | 1.18M | `1.1×10⁻³` | `2.0×10⁻³` | 1.9 | 0.080 | `8.1×10⁻⁷` |
+
+Readings:
+
+1. **The diagnosis is confirmed.** Held-out lengths now cost a factor of
+   1.1–1.9 over training lengths, against about 140 in version 1, and the
+   DeepONet fits (`10⁻²` against 0.7). The parity criterion is passed by
+   every FNO run.
+2. **The fit gate is passed by the FNO and missed narrowly by the supervised
+   DeepONet** (`1.9×10⁻²` against `10⁻²`). Its label-free twin reaches
+   `9.7×10⁻³`. The label-free runs are more accurate than the supervised ones
+   for both architectures.
+3. **On a held-out chain the operator beats the dedicated model.** At
+   `N = 20`, a held-out length, the label-free FNO is more accurate than the
+   Section 6 chiral PINN trained on that chain alone:
+
+   | metric | label-free FNO | chiral PINN |
+   |---|---|---|
+   | topological energy MAE | `6.0×10⁻⁷` | `2.9×10⁻⁶` |
+   | mean infidelity | `1.1×10⁻⁶` | `4.5×10⁻⁶` |
+   | worst-`μ` infidelity | `5.9×10⁻⁶` | `9.6×10⁻⁵` |
+
+   Single seed against a five-seed median, on different `μ` grids.
+4. **The runs are budget-limited inside the range.** The training and
+   held-out errors were still falling at the cut-off (−0.10 to −0.26 decades
+   per 1000 epochs). The extrapolation error settles within about 100 epochs
+   and does not move.
+5. **The jump in error at `N = 33` is caused by the padding rule.** The
+   padding `max(⌈N/4⌉, 8)` is 8 sites for every training length and first
+   changes at `N = 33`. Re-scoring the saved weights with the padding held at
+   8 sites removes the jump. At `N = 33` FNO-k goes from `4.1×10⁻²` to
+   `5.1×10⁻³` (topological phase).
+6. **With fixed padding, the two FNOs extrapolate the two length scales
+   separately.** Relative L² at `N = 64`:
+
+   | phase | FNO-k | FNO |
+   |---|---|---|
+   | topological (end modes) | `6.3×10⁻²` | 0.30 |
+   | trivial (standing wave) | 0.25 | `3.8×10⁻²` |
+
+   The end modes are fixed in sites, and FNO-k is a convolution in site
+   units. The standing wave scales with the chain, and the FNO's bin-indexed
+   weights and grid coordinate are relative to the chain. For FNO-k, a long
+   chain's standing wave lies at wavenumbers below every bin seen in
+   training.
+7. **Pairing.** At `N = 24` the FNO errors are flat inside the training
+   interval (≈ `10⁻³`), larger at its long-`ξ` edge `Δ = 0.2 t` (≈ `10⁻²`),
+   and reach `6×10⁻³` at `Δ = 0.9 t` and `9×10⁻²` at `Δ = 0.1 t`, where the
+   end modes overlap.
+8. **Per-chain fine-tuning (the PINO step) from the operator.** At `N = 64`
+   it reaches an energy MAE of `1.6×10⁻⁶` and relative L² of `3.4×10⁻³`
+   within 130 epochs (100 AdamW + 30 L-BFGS). The same architecture from
+   scratch on that fine-tuning schedule stays at about 0.65 and 0.5. That
+   control uses a fine-tuning learning rate, so it shows the operator's
+   head start rather than the cost of a well-tuned single-chain run.
+
+Status: provisional (single seed). Open next:
+- a fixed padding width;
+- a model with both a site-scale and a chain-scale path;
+- a longer budget;
+- a seed ensemble.
+
+### Post-v2 analysis (no new training)
+
+These results come from exact linear algebra and from re-scoring the v2
+weights. Scripts: `docs/markdown/plans/neural-operator-v3-checks/`. Review
+and v3 proposal: `docs/markdown/plans/neural-operator-v3-review.md`.
+
+1. **Exact reflection symmetry.** `R h R = hᵀ` with `R : n ↦ N−1−n`, so
+   `u = ±R v` for the simple pair. Verified to `10⁻⁸` for `Δ ∈ {0.2, 0.5,
+   0.8}`, `N ∈ {8, 9, 20, 33}` and `μ` of both signs. Projecting the v2
+   outputs onto the identity lowers the error by 10–30 % in the trivial
+   phase and leaves the topological phase almost unchanged.
+2. **The target is a four-term exponential sum at every `N`.** `v` is a
+   combination of `zⁿ` with `a(z) a(1/z) = σ₁²`,
+   `a(z) = −(t−Δ)/z − μ − (t+Δ) z`. The least-squares residual is
+   `10⁻¹¹`–`10⁻¹⁶` for `N ∈ {16, 64, 128}`. At `Δ = 0.5`:
+   - **topological phase:** `|z| = ρ, 1/ρ`, edge exponentials fixed in
+     sites;
+   - **trivial phase:** two roots on the unit circle (the standing wave)
+     and one boundary layer of under one site at each end.
+
+   In the reflected representation, the trivial-phase target overlaps
+   `sin(π(n+1)/(N+1))` at 0.991–0.9999.
+3. **The physics loss becomes harder to optimise as `N²` in the trivial
+   phase.** The condition number `σ_max² / (σ₂² − σ₁²)` is 6.2–6.8 at
+   `μ = 0.5` for `N` from 16 to 128. At `μ = 3.5` it is 75, 280, 1100 and
+   4300 for `N` = 16, 32, 64 and 128.
+4. **The v2 predictions lie in the basin of the correct pair at every
+   extrapolated length.**
+   - Two steps of Rayleigh-quotient iteration from the FNO or FNO-k output
+     reach `σ₁` for 100 % of the 160-point `μ` grid at `N ∈ {20, 32, 48,
+     64}`.
+   - The refined error is `≤ 5×10⁻⁶`, including where the raw error is 0.3.
+   - From a uniform start the same iteration finds `σ₁` for none of them.
+5. **The Wedin bound held for every prediction but does not rank errors.**
+   The bound `sin θ ≤ ‖residual‖ / (σ₂ − |λ|)` held for 100 % of
+   predictions. Within a phase, the Spearman correlation between residual
+   and error ranges from −0.88 to 0.98.
+
+---
+
+## 13. Methods notes and corrections
 
 These items were found during the code review of October 2026. Each records
 what was affected.
@@ -627,19 +903,47 @@ what was affected.
    below `10⁻⁶` in float32), because both scripts now share one scoring
    routine. The check used short runs; the full runs of Sections 6, 7 and 10
    were not repeated.
+8. **The analytic-floor line on the loss-component figures is not on the
+   scale of the plotted series.** Found on 8 October 2026 while reviewing
+   presentation figures. `fsm_convergence_floor` returns
+   `factor · mean(E₁²)` over the uniform 240-point evaluation grid
+   `MU_GRID`, which gives `0.712` for the Nambu losses and `1.424` for the
+   chiral loss. The logged `fsm` series is a mean over vector components as
+   well as over the batch, and the batch follows the region-weighted
+   training distribution. With `⟨E₁²⟩ = 0.516` over `HALF_REGIONS` (and, by
+   symmetry, `FULL_REGIONS`), its attainable minimum is `⟨E₁²⟩/2N = 0.0129`
+   for the Nambu losses and `2⟨E₁²⟩/N = 0.0516` for the chiral loss, in
+   agreement with the observed plateaus (Section 6, reading 9). The plotted
+   line lies above the attainable minimum by a factor of about 55 (Nambu)
+   and 28 (chiral), so the `fsm` curve sits below the line labelled as its
+   floor. The floors quoted as `⟨E₁²⟩` and `2⟨σ₁²⟩` in Sections 3 and 6 are
+   these per-component values. No metric, table entry or trained model is
+   affected. Not yet fixed: the line should be computed over the training
+   distribution with the per-component normalisation of the loss.
+9. **`h(μ)` is tridiagonal.** Found on the same date. Section 5, the README,
+   the chiral notebook, the recipe cards and several docstrings describe the
+   chiral block as bidiagonal (19 tracked occurrences in 10 files). With
+   diagonal `−μ`, super-diagonal `−(t+Δ)` and sub-diagonal `−(t−Δ)` it has
+   three non-zero diagonals, and it is bidiagonal only at `Δ = ±t`. The
+   error is one of terminology. The entries, the code and every result are
+   unaffected, and the Chebyshev form of `det h` in Section 11 is that of a
+   tridiagonal matrix. Not yet corrected.
 
 ---
 
-## 13. Open items
+## 14. Open items
 
 - **Re-run the system-size sweep** under the fixed-budget protocol
-  (Section 12, item 1), then assemble the intended deliverables: the
+  (Section 13, item 1), then assemble the intended deliverables: the
   per-seed density comparison across `N` (chiral seeds coinciding, Nambu
   seeds spread over one-sided profiles) and `σ₁`, `σ₂` against `N` on a
   semilog axis.
 - **Explain the large-`N` chiral density gap** (Section 10) by separating
   the zero-mode-point and budget hypotheses, for example with a longer budget
   at `N = 75`.
+- **Nambu-basis control with the orthogonality constraint.** Train a
+  Nambu-basis model whose output is projected onto `p·h = 0` (Section 5), to
+  test whether the constraint alone determines the per-site eigenvector.
 - **Second system.** Repeat the comparison on the SSH chain, or on a Kitaev
   chain with next-nearest-neighbour hopping, to test the general prescription
   of Section 8 outside a single example
@@ -653,10 +957,29 @@ what was affected.
   float32 and float64 round-off levels marked.
 - **Full-SVD model** (Section 11). Reach the accuracy of the single-triple
   model before reporting signed per-mode wavefunctions.
+- **Neural operators** (Section 12). Version 2 confirmed the diagnosis
+  within the trained range of lengths. Open:
+  - a fixed padding width;
+  - one model with both a site-scale and a chain-scale path for size
+    extrapolation;
+  - a longer budget;
+  - a seed ensemble.
+
+  See `docs/markdown/plans/neural-operator-v2-plan.md` §7, revised by
+  `docs/markdown/plans/neural-operator-v3-review.md` §5. The revision
+  proposes:
+  - a two-coordinate FNO;
+  - the exact reflection symmetry;
+  - a refinement-target loss;
+  - an `N ≤ 64` in-distribution control.
+
+  Implemented in `src/kitaev/operators/` and
+  `notebooks/operators/chiral-neural-operator-v3.ipynb`. Run of record
+  pending.
 
 ---
 
-## 14. Run inventory
+## 15. Run inventory
 
 All sessions are under `results/logs/`, which is not tracked.
 
@@ -669,5 +992,7 @@ All sessions are under `results/logs/`, which is not tracked.
 | `20260830_100538_four-model-comparison` | single-head `SemiSupervisedFSMLoss`, five seeds | source of the `semi_supervised` rows in the run of record |
 | `20260830_canonical_four-model-comparison` | run of record, assembled from the two sessions above; `PROVENANCE.md` | Section 6 |
 | `20260829_144145_chiral-n-sweep` | `N ∈ {5, …, 100}`, three seeds, complete ladder, best-validation scoring | Section 10 (provisional) |
+| `20261016_032449_chiral-neural-operator` | operator v2: reflected representation, mixed-parity lengths, FNO-k, per-chain fine-tuning; one seed; executed notebook archived in the session | Section 12 |
+| `20261015_213105_chiral-neural-operator` | operator v1: DeepONet and FNO, label-free and supervised, one seed; executed notebook archived in the session | Section 12 |
 | `20260905_083358_chiral-n-sweep` | float64 sweep over `N ∈ {8, …, 56}`, unfinished, best-validation scoring | not used |
 | `20260830_164847_chiral-svd-experiment` and seven `*_chiral-svd-spectrum` sessions (30–31 August) | full-SVD attempts (`chiral-full-svd` branch) | Section 11 summarises three; the sessions from `20260830_204859` onwards have not been analysed here |
