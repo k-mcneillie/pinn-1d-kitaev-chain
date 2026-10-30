@@ -98,7 +98,7 @@ def chiral_block_batched(
     mu_batch: torch.Tensor,
     n_sites: int,
     hopping: float = 1.0,
-    pairing: float = 0.5,
+    pairing: float | torch.Tensor = 0.5,
 ) -> torch.Tensor:
     """Assemble the chiral block ``h(mu)`` for a batch of ``mu`` values.
 
@@ -112,7 +112,10 @@ def chiral_block_batched(
             ``(batch_size,)``.
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        pairing: P-wave pairing amplitude, ``delta``: a scalar shared by
+            the batch, or a ``(batch_size, 1)`` tensor giving each row its
+            own ``delta`` (as the neural operators in
+            :mod:`kitaev.operators` need).
 
     Returns:
         A tensor of shape ``(batch_size, n_sites, n_sites)``, on the same
@@ -136,7 +139,7 @@ def chiral_block_matvec(
     vec: torch.Tensor,
     *,
     hopping: float = 1.0,
-    pairing: float = 0.5,
+    pairing: float | torch.Tensor = 0.5,
     adjoint: bool = False,
 ) -> torch.Tensor:
     """Apply the chiral block ``h(mu)`` (or ``h(mu)^T``) without forming it.
@@ -169,7 +172,8 @@ def chiral_block_matvec(
             ``(batch_size,)``.
         vec: Vectors to apply ``h`` to, shape ``(batch_size, n_sites)``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        pairing: P-wave pairing amplitude, ``delta``: a scalar, or a
+            ``(batch_size, 1)`` tensor of per-row values.
         adjoint: Apply ``h(mu)^T`` instead of ``h(mu)``.
 
     Returns:
