@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import torch
 
-from kitaev.analytical import bdg_block_batched, chiral_block_matvec
+from kitaev.analytical import (
+    bdg_block_batched,
+    chiral_block_batched,
+    chiral_block_matvec,
+)
 
 
 def chiral_pointwise_residual(
@@ -104,3 +108,40 @@ def nambu_pointwise_residual(
     var = ((h_psi - e_rayleigh * psi) ** 2).sum(dim=1)
     residual: torch.Tensor = fsm + var
     return residual
+
+
+def chiral_svd_pointwise_residual(
+    model: torch.nn.Module,
+    mu_batch: torch.Tensor,
+    n_sites: int,
+    *,
+    hopping: float = 1.0,
+    pairing: float = 0.5,
+) -> torch.Tensor:
+    """Per-sample full-SVD Frobenius residual for residual-adaptive sampling.
+
+    The per-mu form of the quantity :class:`ChiralSVDLoss` averages into a
+    scalar::
+
+        residual(mu) = || h(mu) V - U diag(sigma) ||_F^2
+
+    with ``(U, sigma, V)`` the model output at ``mu``. Used by
+    :class:`kitaev.training.sampling.AdaptiveSampling` to concentrate
+    collocation on the mu values the full-SVD model currently fits worst.
+
+    Args:
+        model: A model returning ``(U, sigma, V)`` for a mu batch, e.g.
+            :class:`kitaev.models.SirenPINNChiralFull`.
+        mu_batch: Chemical-potential values, shape ``(batch_size, 1)``.
+        n_sites: Number of physical lattice sites, ``N``.
+        hopping: Nearest-neighbour hopping amplitude, ``t``.
+        pairing: P-wave pairing amplitude, ``delta``.
+
+    Returns:
+        A tensor of shape ``(batch_size,)`` of non-negative residuals.
+    """
+    u_mat, sigma, v_mat = model(mu_batch)
+    h_batch = chiral_block_batched(mu_batch, n_sites, hopping, pairing)
+    resid = torch.bmm(h_batch, v_mat) - u_mat * sigma.unsqueeze(1)
+    out: torch.Tensor = (resid**2).flatten(1).sum(dim=1)
+    return out
