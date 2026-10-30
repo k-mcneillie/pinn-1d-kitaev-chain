@@ -113,6 +113,35 @@ class TestChiralBlockMatvec(TestCase):
         assert mu_dense.grad is not None and mu_free.grad is not None
         self.assertTrue(torch.allclose(mu_dense.grad, mu_free.grad, atol=1e-6))
 
+    def test_per_row_pairing_matches_scalar_calls(self):
+        """A (batch, 1) pairing tensor gives each row its own delta."""
+        torch.manual_seed(1)
+        mu_batch = torch.rand(6, 1, dtype=torch.float64) * 4.0
+        pairing = torch.rand(6, 1, dtype=torch.float64) * 0.6 + 0.2
+        vec = torch.randn(6, 7, dtype=torch.float64)
+        for adjoint in (False, True):
+            got = chiral_block_matvec(
+                mu_batch, vec, hopping=T, pairing=pairing, adjoint=adjoint
+            )
+            for row in range(6):
+                want = chiral_block_matvec(
+                    mu_batch[row : row + 1],
+                    vec[row : row + 1],
+                    hopping=T,
+                    pairing=float(pairing[row]),
+                    adjoint=adjoint,
+                )
+                self.assertTrue(torch.allclose(got[row : row + 1], want, atol=1e-12))
+
+    def test_per_row_pairing_dense_block(self):
+        """chiral_block_batched with a pairing tensor matches chiral_block per row."""
+        mu_batch = torch.tensor([[0.4], [2.5]], dtype=torch.float64)
+        pairing = torch.tensor([[0.2], [0.8]], dtype=torch.float64)
+        block = chiral_block_batched(mu_batch, 5, T, pairing)
+        for row in range(2):
+            want = chiral_block(float(mu_batch[row]), 5, T, float(pairing[row]))
+            self.assertTrue(np.allclose(block[row].numpy(), want))
+
 
 class TestMajoranaBasisChange(TestCase):
     """Tests for the unitary Omega and the block-diagonalisation identity."""
