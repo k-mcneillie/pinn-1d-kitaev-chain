@@ -5,7 +5,7 @@ Three training signals for the same models:
 - :class:`ChiralOperatorFSMLoss`, label-free: the folded-spectrum and
   eigenvector-consistency functional of
   :class:`kitaev.training.loss.ChiralFSMLoss`, with ``h`` rebuilt per row
-  from that row's ``(mu, delta)`` at the batch's ``N``.
+  from that row's ``(mu, pairing)`` at the batch's ``N``.
 - :class:`ChiralOperatorRefinementLoss`, label-free: the same functional
   plus a regression onto the model's own output after one Rayleigh-quotient
   step, a Newton-type preconditioner of the functional.
@@ -17,10 +17,9 @@ Training both on one architecture separates two questions: whether the
 architecture can represent the map at all (the supervised fit), and whether
 the physics functional can train it without labels.
 
-Both follow the :class:`kitaev.training.loss.BaseLoss` contract, so both
-train through :class:`kitaev.training.UnifiedTrainer`. The batch argument
-is a parameter batch (:mod:`kitaev.operators.params`); ``H_base``,
-``H_mu_diag``, ``Xi`` and ``epoch`` are unused, as in ``ChiralFSMLoss``.
+All follow the :class:`kitaev.training.loss.Loss` contract, so all train
+through :class:`kitaev.training.UnifiedTrainer`. The model input, first in
+the batch, is a parameter batch (:mod:`kitaev.operators.params`).
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from __future__ import annotations
 import torch
 
 from kitaev.analytical import chiral_block_matvec
-from kitaev.training.loss import BaseLoss
+from kitaev.training.loss import Loss
 
 from .params import split_params
 from .refinement import refine_operator_output
@@ -38,10 +37,10 @@ def _rayleigh_terms(
     model: torch.nn.Module, params: torch.Tensor, hopping: float
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """``(u, v, h v, h^T u, lambda_R)`` for a parameter batch."""
-    mu, delta, _n_sites = split_params(params)
+    mu, pairing, _n_sites = split_params(params)
     u, v = model(params)
-    h_v = chiral_block_matvec(mu, v, hopping=hopping, pairing=delta)
-    ht_u = chiral_block_matvec(mu, u, hopping=hopping, pairing=delta, adjoint=True)
+    h_v = chiral_block_matvec(mu, v, hopping=hopping, pairing=pairing)
+    ht_u = chiral_block_matvec(mu, u, hopping=hopping, pairing=pairing, adjoint=True)
     lam = torch.sum(u * h_v, dim=1, keepdim=True)
     return u, v, h_v, ht_u, lam
 
@@ -51,7 +50,7 @@ def _per_row_sq_norm(x: torch.Tensor) -> torch.Tensor:
     return (x**2).sum(dim=1).mean()
 
 
-class ChiralOperatorFSMLoss(BaseLoss):
+class ChiralOperatorFSMLoss(Loss):
     """Label-free chiral folded-spectrum loss over a family of chains.
 
     The functional of :class:`kitaev.training.loss.ChiralFSMLoss`,
@@ -76,36 +75,31 @@ class ChiralOperatorFSMLoss(BaseLoss):
 
         Args:
             hopping: Nearest-neighbour hopping amplitude, ``t``. ``mu`` and
-                ``delta`` come from each batch.
+                ``pairing`` come from each batch.
         """
         self.hopping = hopping
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the loss for a parameter batch.
 
         Args:
             model: A chiral operator returning unit-norm ``(u, v)``.
-            mu_batch: The ``(batch_size, 3)`` parameter batch
-                ``(mu, delta, N)``.
-            H_base: Unused (kept for the :class:`BaseLoss` contract).
-            H_mu_diag: Unused.
-            Xi: Unused.
+            batch: ``(params, ...)`` with ``params`` the
+                ``(batch_size, 3)`` parameter batch ``(mu, pairing, N)``;
+                anything after it is ignored.
             epoch: Unused (no schedule).
 
         Returns:
             ``(loss, metrics)`` with the two components and the batch mean
             of ``|lambda_R|``.
         """
-        del H_base, H_mu_diag, Xi, epoch
-        u, v, h_v, ht_u, lam = _rayleigh_terms(model, mu_batch, self.hopping)
+        del epoch
+        u, v, h_v, ht_u, lam = _rayleigh_terms(model, batch[0], self.hopping)
         loss_fsm = _per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)
         loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
         total = loss_fsm + loss_var
@@ -121,7 +115,7 @@ def _sign_free_sq(x: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     return torch.minimum(((x - target) ** 2).sum(dim=1), ((x + target) ** 2).sum(dim=1))
 
 
-class ChiralOperatorRefinementLoss(BaseLoss):
+class ChiralOperatorRefinementLoss(Loss):
     """Label-free functional plus a Rayleigh-quotient refinement target.
 
         loss = loss_fsm + loss_var + weight * loss_ref,
@@ -189,21 +183,16 @@ class ChiralOperatorRefinementLoss(BaseLoss):
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the loss for a parameter batch.
 
         Args:
             model: A chiral operator returning unit-norm ``(u, v)``.
-            mu_batch: The ``(batch_size, 3)`` parameter batch
-                ``(mu, delta, N)``.
-            H_base: Unused.
-            H_mu_diag: Unused.
-            Xi: Unused.
+            batch: ``(params, ...)`` with ``params`` the
+                ``(batch_size, 3)`` parameter batch ``(mu, pairing, N)``;
+                anything after it is ignored.
             epoch: The trainer's epoch number, which starts at one; sets the
                 warm-up.
 
@@ -211,8 +200,8 @@ class ChiralOperatorRefinementLoss(BaseLoss):
             ``(loss, metrics)``: the functional's components, the
             refinement term and the fraction of rows it was applied to.
         """
-        del H_base, H_mu_diag, Xi
-        u, v, h_v, ht_u, lam = _rayleigh_terms(model, mu_batch, self.hopping)
+        params = batch[0]
+        u, v, h_v, ht_u, lam = _rayleigh_terms(model, params, self.hopping)
         loss_fsm = _per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)
         loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
         total = loss_fsm + loss_var
@@ -226,7 +215,7 @@ class ChiralOperatorRefinementLoss(BaseLoss):
         if epoch <= self.warmup_epochs:
             return total, metrics
         u_ref, v_ref, energy_ref = refine_operator_output(
-            mu_batch, u, v, hopping=self.hopping, steps=self.steps
+            params, u, v, hopping=self.hopping, steps=self.steps
         )
         energy = ((h_v**2).sum(dim=1) + (ht_u**2).sum(dim=1)).detach().cpu().double()
         # Relative and absolute slack absorb the float32 rounding of `energy`.
@@ -241,7 +230,7 @@ class ChiralOperatorRefinementLoss(BaseLoss):
         return total + self.weight * loss_ref, metrics
 
 
-class ChiralOperatorSupervisedLoss(BaseLoss):
+class ChiralOperatorSupervisedLoss(Loss):
     """Supervised baseline: distance to the exact singular pair.
 
         loss = < min_s ||u - s u*||^2 > + < min_s ||v - s v*||^2 >,
@@ -255,9 +244,7 @@ class ChiralOperatorSupervisedLoss(BaseLoss):
     The physics components are also reported, without gradient, so the
     supervised and label-free runs can be read on the same axes.
 
-    The labels arrive as ``psi_batch`` (the concatenated ``(u*, v*)``) and
-    ``energy_batch`` (``sigma_1``) through
-    :class:`kitaev.training.UnifiedTrainer`, from an
+    The labels arrive in the batch, ``(params, sigma_1, (u*, v*))``, from an
     :class:`kitaev.operators.OperatorParamSampler` built with
     ``labels=True``.
 
@@ -277,40 +264,32 @@ class ChiralOperatorSupervisedLoss(BaseLoss):
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
-        *,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the loss for a labelled parameter batch.
 
         Args:
             model: A chiral operator returning unit-norm ``(u, v)``.
-            mu_batch: The ``(batch_size, 3)`` parameter batch.
-            H_base: Unused.
-            H_mu_diag: Unused.
-            Xi: Unused.
+            batch: ``(params, energy, psi)``: the ``(batch_size, 3)``
+                parameter batch, the exact ``sigma_1``, shape
+                ``(batch_size, 1)``, reported but not trained on, and the
+                exact ``(u*, v*)``, shape ``(batch_size, 2N)``.
             epoch: Unused.
-            energy_batch: Exact ``sigma_1``, shape ``(batch_size, 1)``;
-                reported, not trained on.
-            psi_batch: Exact ``(u*, v*)``, shape ``(batch_size, 2N)``.
 
         Returns:
             ``(loss, metrics)``.
 
         Raises:
-            ValueError: If ``psi_batch`` is missing.
+            ValueError: If the batch carries no labels.
         """
-        del H_base, H_mu_diag, Xi, epoch
-        if psi_batch is None:
+        del epoch
+        if len(batch) < 3:
             raise ValueError("ChiralOperatorSupervisedLoss needs labelled batches.")
-        u, v, h_v, ht_u, lam = _rayleigh_terms(model, mu_batch, self.hopping)
+        params, energy, psi = batch[0], batch[1], batch[2]
+        u, v, h_v, ht_u, lam = _rayleigh_terms(model, params, self.hopping)
         n_sites = u.shape[1]
-        u_star, v_star = psi_batch[:, :n_sites], psi_batch[:, n_sites:]
+        u_star, v_star = psi[:, :n_sites], psi[:, n_sites:]
         loss = _sign_free_sq(u, u_star).mean() + _sign_free_sq(v, v_star).mean()
         metrics = {
             "data": loss.item(),
@@ -320,6 +299,5 @@ class ChiralOperatorSupervisedLoss(BaseLoss):
             ).item(),
             "lam_mean": lam.abs().mean().item(),
         }
-        if energy_batch is not None:
-            metrics["sigma_mae"] = (lam.abs() - energy_batch).abs().mean().item()
+        metrics["sigma_mae"] = (lam.abs() - energy).abs().mean().item()
         return loss, metrics

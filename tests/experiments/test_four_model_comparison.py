@@ -8,8 +8,6 @@ import numpy as np
 import pytest
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
-
 
 class _ExactAdapter(torch.nn.Module):
     """Returns the exact lowest non-negative eigenpair at the study's N."""
@@ -17,9 +15,7 @@ class _ExactAdapter(torch.nn.Module):
     def __init__(self) -> None:
         super().__init__()
         self.register_parameter("_dummy", torch.nn.Parameter(torch.zeros(1)))
-        self._hamiltonian = KitaevChainHamiltonian(
-            n_sites=fmc.N, hopping=fmc.T, pairing=fmc.DELTA
-        )
+        self._hamiltonian = fmc.PROBLEM.hamiltonian()
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         energies, states = [], []
@@ -80,9 +76,7 @@ def test_recipe_loss_gives_a_finite_scalar_on_its_model(name: str) -> None:
     torch.manual_seed(0)
     model = recipe.build_model()
     loss_fn = recipe.build_loss(_harness.SMOKE_TWO_PHASE)
-    H_base, H_mu_diag, Xi = bdg_operator_split(fmc.N, hopping=fmc.T, pairing=fmc.DELTA)
-
-    total, metrics = loss_fn(model, torch.rand(8, 1) * 4.0, H_base, H_mu_diag, Xi, 0)
+    total, metrics = loss_fn(model, (torch.rand(8, 1) * 4.0,), 0)
 
     assert total.shape == ()
     assert torch.isfinite(total)

@@ -8,7 +8,7 @@ from functools import partial
 import pytest
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev import Problem
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
 from kitaev.models import SirenPINN
 from kitaev.training.config import TrainerConfig
@@ -49,7 +49,7 @@ def trainer_factory(accelerator, tiny_model_factory, make_session):
         scheduler = scheduler_fn(optimiser) if scheduler_fn is not None else None
 
         if loss_fn is None:
-            loss_fn = PinnedFSMLoss(anneal_duration=2)
+            loss_fn = PinnedFSMLoss(Problem(n_sites=n_sites), anneal_duration=2)
 
         if config is _UNSET:
             config = TrainerConfig(
@@ -83,11 +83,10 @@ def mu_batch(accelerator) -> torch.Tensor:
 def labeled_loader_factory(n_sites):
     """Factory for real, exactly-labelled `(mu, energy, psi)` dataloaders.
 
-    Uses the same `n_sites` as `kitaev_operators`, so labels are shaped
-    consistently with the Hamiltonian pieces a semi-supervised test
-    passes alongside them.
+    Uses the same `n_sites` as the semi-supervised loss, so labels are
+    shaped consistently with its Hamiltonian.
     """
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=1.0, pairing=0.5)
+    hamiltonian = Problem(n_sites=n_sites).hamiltonian()
 
     def _make(total_samples: int = 4, batch_size: int = 4):
         sampler = MuSampler(KITAEV_REGIONS)
@@ -136,7 +135,7 @@ def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
             session=session,
             accelerator=accelerator,
             model=model,
-            loss_fn=SemiSupervisedFSMLoss(),
+            loss_fn=SemiSupervisedFSMLoss(Problem(n_sites=n_sites)),
             optimiser=optimiser,
             scheduler=None,
             config=config,
@@ -198,13 +197,12 @@ def test_init_is_lbfgs_false_for_non_lbfgs_optimiser(trainer_factory) -> None:
 
 
 def test_fit_without_val_loader_runs_full_epochs(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    result = trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=None)
+    result = trainer.fit(train_loader, val_loader=None)
 
     assert isinstance(result, torch.nn.Module)
     assert len(trainer.history["train_loss"]) == 3
@@ -217,14 +215,13 @@ def test_fit_without_val_loader_runs_full_epochs(
 
 
 def test_fit_with_val_loader_checkpoints_best_state(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader)
 
     assert len(trainer.history["val_loss"]) == 3
     assert trainer._early_stopping.best_state is not None
@@ -234,16 +231,15 @@ def test_fit_with_val_loader_checkpoints_best_state(
 
 
 def test_fit_with_val_loader_and_restore_best_false_records_but_keeps_final(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory(
         config=TrainerConfig(epochs=3, patience=None, restore_best=False)
     )
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader)
 
     assert len(trainer.history["val_loss"]) == 3
     assert trainer._early_stopping.best_epoch is not None
@@ -255,33 +251,31 @@ def test_fit_with_val_loader_and_restore_best_false_records_but_keeps_final(
 
 
 def test_fit_with_scheduler_updates_learning_rate(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, _ = trainer_factory(
         scheduler_fn=lambda opt: torch.optim.lr_scheduler.StepLR(
             opt, step_size=1, gamma=0.5
         )
     )
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     initial_lr = trainer.optimiser.param_groups[0]["lr"]
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=None)
+    trainer.fit(train_loader, val_loader=None)
 
     final_lr = trainer.optimiser.param_groups[0]["lr"]
     assert final_lr == pytest.approx(initial_lr * 0.5**3)
 
 
 def test_fit_logs_on_period_and_on_final_epoch(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory(
         config=TrainerConfig(epochs=5, print_freq=2, patience=None, grad_clip_norm=1.0)
     )
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=None)
+    trainer.fit(train_loader, val_loader=None)
 
     log_text = _read_log(session)
     # print_freq=2 over 5 epochs hits the periodic branch at 2 and 4, and the
@@ -291,7 +285,7 @@ def test_fit_logs_on_period_and_on_final_epoch(
 
 
 def test_fit_start_epoch_offsets_the_loop_and_final_epoch_log(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     # start_epoch shifts the epoch counter the loop, the callbacks, and the
     # final-epoch log line all see; the number of epochs run is unchanged.
@@ -299,10 +293,9 @@ def test_fit_start_epoch_offsets_the_loop_and_final_epoch_log(
         config=TrainerConfig(epochs=3, print_freq=1000, patience=None),
         start_epoch=10,
     )
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=None)
+    trainer.fit(train_loader, val_loader=None)
 
     assert len(trainer.history["train_loss"]) == 3
     # print_freq=1000 never hits, so only the final-epoch fallback logs, and
@@ -313,7 +306,7 @@ def test_fit_start_epoch_offsets_the_loop_and_final_epoch_log(
 
 
 def test_fit_early_stopping_triggers_and_breaks(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
     # A zero-learning-rate SGD optimiser leaves the model's weights bit-for-bit
     # unchanged epoch to epoch, and anneal_duration=1 pins PinnedFSMLoss's
@@ -324,14 +317,13 @@ def test_fit_early_stopping_triggers_and_breaks(
     # streak that trips patience=2 at exactly epoch 3.
     trainer, session = trainer_factory(
         optimiser_fn=lambda params: torch.optim.SGD(params, lr=0.0),
-        loss_fn=PinnedFSMLoss(anneal_duration=1),
+        loss_fn=PinnedFSMLoss(Problem(n_sites=2), anneal_duration=1),
         config=TrainerConfig(epochs=5, print_freq=1000, patience=2, grad_clip_norm=1.0),
     )
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader)
 
     assert len(trainer.history["train_loss"]) == 3
 
@@ -350,14 +342,12 @@ def test_fit_with_unlabeled_loader_trains_semi_supervised_loss(
     semi_supervised_trainer_factory,
     labeled_loader_factory,
     unlabeled_loader_factory,
-    kitaev_operators,
 ) -> None:
     trainer, _ = semi_supervised_trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = labeled_loader_factory(total_samples=4, batch_size=4)
     unlabeled_loader = unlabeled_loader_factory(total_samples=8, batch_size=4)
 
-    trainer.fit(train_loader, H_base, H_mu_diag, Xi, unlabeled_loader=unlabeled_loader)
+    trainer.fit(train_loader, unlabeled_loader=unlabeled_loader)
 
     assert len(trainer.history["train_loss"]) == 2
     assert all(math.isfinite(v) for v in trainer.history["train_loss"])
@@ -378,19 +368,14 @@ def test_fit_with_unlabeled_loader_also_augments_validation(
     semi_supervised_trainer_factory,
     labeled_loader_factory,
     unlabeled_loader_factory,
-    kitaev_operators,
 ) -> None:
     trainer, _ = semi_supervised_trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = labeled_loader_factory(total_samples=4, batch_size=4)
     val_loader = labeled_loader_factory(total_samples=4, batch_size=4)
     unlabeled_loader = unlabeled_loader_factory(total_samples=8, batch_size=4)
 
     trainer.fit(
         train_loader,
-        H_base,
-        H_mu_diag,
-        Xi,
         val_loader=val_loader,
         unlabeled_loader=unlabeled_loader,
     )
@@ -400,16 +385,14 @@ def test_fit_with_unlabeled_loader_also_augments_validation(
 
 
 def test_fit_without_unlabeled_loader_keeps_pinned_fsm_loss_unaffected(
-    trainer_factory, tiny_loader_factory, kitaev_operators
+    trainer_factory, tiny_loader_factory
 ) -> None:
-    # Regression guard: PinnedFSMLoss does not declare energy_batch/psi_batch,
-    # so a label-free run with unlabeled_loader left at None must never be
-    # handed label keywords.
+    # Regression guard: a label-free run with unlabeled_loader left at None
+    # hands PinnedFSMLoss its batch unchanged.
     trainer, _ = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    result = trainer.fit(train_loader, H_base, H_mu_diag, Xi)
+    result = trainer.fit(train_loader)
 
     assert isinstance(result, torch.nn.Module)
     assert len(trainer.history["train_loss"]) == 3
@@ -421,26 +404,24 @@ def test_fit_without_unlabeled_loader_keeps_pinned_fsm_loss_unaffected(
 
 
 def test_run_epoch_train_true_puts_model_in_train_mode(
-    trainer_factory, tiny_loader_factory, kitaev_operators, accelerator
+    trainer_factory, tiny_loader_factory, accelerator
 ) -> None:
     trainer, _ = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     loader = accelerator.prepare(tiny_loader_factory(n_samples=4, batch_size=4))
 
-    metrics = trainer._run_epoch(loader, H_base, H_mu_diag, Xi, train=True, epoch=1)
+    metrics = trainer._run_epoch(loader, train=True, epoch=1)
 
     assert math.isfinite(metrics["loss"])
     assert trainer.model.training is True
 
 
 def test_run_epoch_train_false_uses_no_grad(
-    trainer_factory, tiny_loader_factory, kitaev_operators, accelerator
+    trainer_factory, tiny_loader_factory, accelerator
 ) -> None:
     trainer, _ = trainer_factory()
-    H_base, H_mu_diag, Xi = kitaev_operators
     loader = accelerator.prepare(tiny_loader_factory(n_samples=4, batch_size=4))
 
-    metrics = trainer._run_epoch(loader, H_base, H_mu_diag, Xi, train=False, epoch=1)
+    metrics = trainer._run_epoch(loader, train=False, epoch=1)
 
     assert trainer.model.training is False
     assert math.isfinite(metrics["loss"])
@@ -454,19 +435,15 @@ def test_run_epoch_train_false_uses_no_grad(
 # ---------------------------------------------------------------------------
 
 
-def _evaluate(trainer, mu_batch, kitaev_operators):
+def _evaluate(trainer, mu_batch):
     """The zero-argument loss call `_run_epoch` hands to `_train_step`."""
-    return partial(trainer.loss_fn, trainer.model, mu_batch, *kitaev_operators, epoch=1)
+    return partial(trainer.loss_fn, trainer.model, (mu_batch,), 1)
 
 
-def test_train_step_with_a_standard_optimiser(
-    trainer_factory, kitaev_operators, mu_batch
-) -> None:
+def test_train_step_with_a_standard_optimiser(trainer_factory, mu_batch) -> None:
     trainer, _ = trainer_factory()
 
-    loss_value, metrics = trainer._train_step(
-        _evaluate(trainer, mu_batch, kitaev_operators)
-    )
+    loss_value, metrics = trainer._train_step(_evaluate(trainer, mu_batch))
 
     assert isinstance(loss_value, float)
     assert math.isfinite(loss_value)
@@ -474,28 +451,24 @@ def test_train_step_with_a_standard_optimiser(
 
 
 def test_train_step_reads_the_lbfgs_loss_back_from_its_closure(
-    trainer_factory, kitaev_operators, mu_batch
+    trainer_factory, mu_batch
 ) -> None:
     # Regression guard: accelerate's AcceleratedOptimizer.step(closure)
     # discards the closure's return value, so the loss must come from the
     # closure's own captured state, not from optimiser.step()'s return value.
     trainer, _ = trainer_factory(optimiser_fn=lambda params: torch.optim.LBFGS(params))
 
-    loss_value, metrics = trainer._train_step(
-        _evaluate(trainer, mu_batch, kitaev_operators)
-    )
+    loss_value, metrics = trainer._train_step(_evaluate(trainer, mu_batch))
 
     assert isinstance(loss_value, float)
     assert math.isfinite(loss_value)
     assert "pin_wt" in metrics
 
 
-def test_train_step_with_grad_clip_norm_set(
-    trainer_factory, kitaev_operators, mu_batch
-) -> None:
+def test_train_step_with_grad_clip_norm_set(trainer_factory, mu_batch) -> None:
     trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=1.0))
 
-    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch, kitaev_operators))
+    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch))
 
     assert math.isfinite(loss_value)
     grad_norms = [
@@ -506,12 +479,10 @@ def test_train_step_with_grad_clip_norm_set(
     assert total_norm <= 1.0 + 1e-4
 
 
-def test_train_step_with_grad_clip_norm_none(
-    trainer_factory, kitaev_operators, mu_batch
-) -> None:
+def test_train_step_with_grad_clip_norm_none(trainer_factory, mu_batch) -> None:
     trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=None))
 
-    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch, kitaev_operators))
+    loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch))
 
     assert math.isfinite(loss_value)
 

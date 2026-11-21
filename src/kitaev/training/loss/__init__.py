@@ -1,4 +1,4 @@
-from .base import BaseLoss
+from .base import Loss
 from .losses import (
     ChiralFSMLoss,
     ChiralSVDLoss,
@@ -6,20 +6,14 @@ from .losses import (
     PinnedFSMLoss,
     SemiSupervisedFSMLoss,
 )
-from .residuals import (
-    chiral_pointwise_residual,
-    chiral_svd_pointwise_residual,
-    nambu_pointwise_residual,
-)
+from .residuals import chiral_svd_pointwise_residual
 
 __all__ = [
-    "BaseLoss",
+    "Loss",
     "PinnedFSMLoss",
     "NambuFSMLoss",
     "SemiSupervisedFSMLoss",
     "ChiralFSMLoss",
     "ChiralSVDLoss",
-    "chiral_pointwise_residual",
     "chiral_svd_pointwise_residual",
-    "nambu_pointwise_residual",
 ]

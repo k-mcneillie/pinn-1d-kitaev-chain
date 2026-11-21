@@ -944,6 +944,20 @@ what was affected.
     written before the change, pins the per-step losses of four three-step
     operator runs and passes unchanged. The check used short runs; the full
     runs of Sections 6, 7, 10, 11 and 12 were not repeated.
+11. **Moving the physics out of the trainer leaves the results unchanged.**
+    Phase 3 of the re-organisation changed the loss interface to
+    `loss(model, batch, epoch)`: each loss now builds its own operators from a
+    `Problem` (the chain's `N`, `t` and `Δ`), and the trainer no longer passes
+    `(H_base, H_μ, Ξ)`. The per-`μ` residuals moved to `kitaev.residuals`.
+    Short seeded two-phase runs on the CPU, recorded through the old
+    interface before the change, reproduce bit for bit through the new one:
+    every loss (`PinnedFSMLoss`, `NambuFSMLoss`, `SemiSupervisedFSMLoss`,
+    `SemiSupervisedLoss`, `ChiralFSMLoss` and `ChiralSVDLoss` with its
+    reweighting, curriculum and gauge term), the probe metrics, the final
+    weights, the three pointwise residuals and the conditioning and
+    residual-field sweeps. The smoke runs of item 10 again give identical CSV
+    entries, apart from wall time, and identical checkpoints, and the pinned
+    operator losses are unchanged. The full runs were not repeated.
 
 ---
 

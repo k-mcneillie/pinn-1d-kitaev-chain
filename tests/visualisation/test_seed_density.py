@@ -14,6 +14,7 @@ import pytest
 import torch
 from matplotlib.figure import Figure
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import RayleighEnergyAdapter, SirenPINN
 from kitaev.visualisation.evaluation import SeedDensitySweep, sweep_seed_densities
@@ -45,9 +46,7 @@ def _seed_models(n: int) -> list[RayleighEnergyAdapter]:
     for seed in range(n):
         torch.manual_seed(seed)
         nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-        models.append(
-            RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5)
-        )
+        models.append(RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)))
     return models
 
 
@@ -103,7 +102,7 @@ def test_sweep_seed_densities_requires_a_seed(hamiltonian) -> None:
 def test_identical_seeds_have_zero_spread(hamiltonian) -> None:
     torch.manual_seed(0)
     nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-    model = RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5)
+    model = RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES))
     sweep = sweep_seed_densities(
         [model, model, model], hamiltonian, np.linspace(-4, 4, 9)
     )

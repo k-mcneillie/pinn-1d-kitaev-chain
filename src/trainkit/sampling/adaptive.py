@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 import torch
 from torch import Tensor
 
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from kitaev.training.utils import TrainingHistory
 
 from .config import AdaptiveConfig
@@ -16,7 +16,7 @@ from .interface import Sampler
 from .model import SamplingRegion
 
 
-class AdaptiveSampler(Sampler, TrainingCallback):
+class AdaptiveSampler(Sampler, Callback):
     """Concentrate ``mu`` where the model's pointwise residual is largest.
 
     Draws from ``regions`` alone until the first refinement. A trainer
@@ -43,7 +43,7 @@ class AdaptiveSampler(Sampler, TrainingCallback):
             regions: Weighted intervals of the background mixture.
             residual_fn: Pointwise residual scored on the candidate pool, for
                 example ``functools.partial(chiral_pointwise_residual,
-                n_sites=20)``.
+                problem=problem)``.
             config: Refinement settings; ``AdaptiveConfig()`` if omitted.
         """
         self.base = MuSampler(regions)

@@ -14,8 +14,8 @@ matching how :mod:`kitaev.xai.dispersion` treats the same models.
 The residual is the folded-spectrum plus eigenvector-consistency quantity
 that :class:`kitaev.training.loss.NambuFSMLoss` and
 :class:`kitaev.training.loss.ChiralFSMLoss` sum, evaluated through
-:func:`kitaev.training.loss.nambu_pointwise_residual` or
-:func:`kitaev.training.loss.chiral_pointwise_residual` depending on the
+:func:`kitaev.nambu_pointwise_residual` or
+:func:`kitaev.chiral_pointwise_residual` depending on the
 basis the model works in.
 """
 
@@ -28,7 +28,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.training.loss import chiral_pointwise_residual, nambu_pointwise_residual
+from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
 from kitaev.visualisation.evaluation import model_dtype
 
 _VALID_BASES = ("nambu", "chiral")
@@ -65,9 +65,7 @@ def sweep_residual_field(
     *,
     basis: str,
     label: str,
-    n_sites: int,
-    hopping: float,
-    pairing: float,
+    problem: Problem,
     mu_grid: npt.NDArray[np.float64],
     device: torch.device | str = "cpu",
 ) -> ResidualField:
@@ -83,9 +81,7 @@ def sweep_residual_field(
             has zero width.
         basis: ``"nambu"`` or ``"chiral"``.
         label: A short name for the model, used in figures.
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        problem: The chain the models were trained on.
         mu_grid: 1D array of chemical-potential values.
         device: Device for the forward passes.
 
@@ -114,9 +110,7 @@ def sweep_residual_field(
             mu_grid[:, None], dtype=model_dtype(model), device=device
         )
         with torch.no_grad():
-            residual = residual_fn(
-                model, mu_tensor, n_sites, hopping=hopping, pairing=pairing
-            )
+            residual = residual_fn(model, mu_tensor, problem)
         curves.append(residual.detach().cpu().numpy())
 
     stack = np.stack(curves)  # (n_seeds, n_mu)
@@ -128,5 +122,5 @@ def sweep_residual_field(
         n_seeds=len(models),
         basis=basis,
         label=label,
-        transition=2.0 * hopping,
+        transition=problem.transition,
     )

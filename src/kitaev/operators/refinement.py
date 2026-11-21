@@ -130,7 +130,7 @@ def refine_operator_output(
     """Refine an operator's prediction for a parameter batch on the CPU.
 
     Args:
-        params: The ``(B, 3)`` parameter batch ``(mu, delta, N)``.
+        params: The ``(B, 3)`` parameter batch ``(mu, pairing, N)``.
         u: Predicted left vectors, shape ``(B, N)``, on any device.
         v: Predicted right vectors.
         hopping: Hopping ``t``.
@@ -142,8 +142,8 @@ def refine_operator_output(
         ``(B,)``.
     """
     with torch.no_grad():
-        mu, delta, n_sites = split_params(params.detach().cpu().double())
-        h_batch = chiral_block_batched(mu, n_sites, hopping, delta)
+        mu, pairing, n_sites = split_params(params.detach().cpu().double())
+        h_batch = chiral_block_batched(mu, n_sites, hopping, pairing)
         u_ref, v_ref = rqi_refine(
             u.detach().cpu().double(),
             v.detach().cpu().double(),

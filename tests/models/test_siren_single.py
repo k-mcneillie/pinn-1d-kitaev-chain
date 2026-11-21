@@ -6,6 +6,7 @@ from unittest import TestCase
 import numpy as np
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian, bdg_block_batched
 from kitaev.models.siren_single import RayleighEnergyAdapter, SirenPINN
 
@@ -130,10 +131,7 @@ class TestRayleighEnergyAdapter(TestCase):
 
     def _adapter(self, model: torch.nn.Module) -> RayleighEnergyAdapter:
         return RayleighEnergyAdapter(
-            model,
-            n_sites=self.N_SITES,
-            hopping=self.HOPPING,
-            pairing=self.PAIRING,
+            model, Problem(self.N_SITES, self.HOPPING, self.PAIRING)
         )
 
     def test_forward_shapes(self):

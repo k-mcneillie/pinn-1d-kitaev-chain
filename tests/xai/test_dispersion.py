@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import ChiralToBdGAdapter, SirenPINNChiral
 from kitaev.xai.dispersion import sweep_seed_dispersion
@@ -16,7 +17,7 @@ N_SITES = 6
 def _adapter(seed: int) -> ChiralToBdGAdapter:
     torch.manual_seed(seed)
     model = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
-    return ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+    return ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
 
 
 def test_shapes_and_non_negative_spreads() -> None:

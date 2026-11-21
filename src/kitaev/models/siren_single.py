@@ -7,6 +7,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
+from kitaev import EigenpairModel, Problem
 from kitaev.analytical import bdg_block_batched
 
 from .layers import init_siren_head_, siren_backbone
@@ -237,7 +238,7 @@ class SirenPINN(nn.Module):
         return psi_pred
 
 
-class RayleighEnergyAdapter(nn.Module):
+class RayleighEnergyAdapter(EigenpairModel):
     """Attach a Rayleigh-quotient energy to a model that returns only ``psi``.
 
     :class:`SirenPINN` returns a single ``2N``-component Nambu-basis
@@ -262,32 +263,24 @@ class RayleighEnergyAdapter(nn.Module):
     removed here. Consumers that want a non-negative energy (the probe, the
     energy sweep) take the absolute value themselves.
 
-    Args:
-        model: The wrapped model, returning a ``(batch, 2 * n_sites)``
-            unit-norm eigenvector for a ``mu`` batch.
-        n_sites: Number of physical lattice sites, ``N`` (so the BdG
-            matrix is ``2N x 2N``). This is the physical site count, not
-            ``model.n_sites``, which for :class:`SirenPINN` is the output
-            width ``2N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``. Must match the
-            value the model was trained against.
-        pairing: P-wave pairing amplitude, ``delta``. Must likewise match.
+    Attributes:
+        model: The wrapped model.
+        problem: The chain ``H(mu)`` is rebuilt for. Its ``n_sites`` is the
+            physical site count, not ``model.n_sites``, which for
+            :class:`SirenPINN` is the output width ``2N``.
     """
 
-    def __init__(
-        self,
-        model: nn.Module,
-        *,
-        n_sites: int,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
-    ) -> None:
-        """Wrap a bare-eigenvector model in the ``(E, psi)`` interface."""
+    def __init__(self, model: nn.Module, problem: Problem = Problem()) -> None:
+        """Wrap a bare-eigenvector model in the ``(E, psi)`` interface.
+
+        Args:
+            model: The model to wrap, returning a ``(batch, 2 * n_sites)``
+                unit-norm eigenvector for a ``mu`` batch.
+            problem: The chain the model was trained on.
+        """
         super().__init__()
         self.model = model
-        self.n_sites = n_sites
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
 
     def forward(
         self,
@@ -304,6 +297,9 @@ class RayleighEnergyAdapter(nn.Module):
             ``psi_pred`` of shape ``(batch_size, 2 * n_sites)``.
         """
         psi_pred = self.model(x)
-        h_batch = bdg_block_batched(x, self.n_sites, self.hopping, self.pairing)
+        problem = self.problem
+        h_batch = bdg_block_batched(
+            x, problem.n_sites, problem.hopping, problem.pairing
+        )
         e_pred = torch.einsum("bi,bij,bj->b", psi_pred, h_batch, psi_pred)
         return e_pred.unsqueeze(-1), psi_pred

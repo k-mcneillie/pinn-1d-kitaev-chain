@@ -95,6 +95,10 @@ select = [
 # N803/N806: the physics keeps its upper-case names (H_base, H_mu_diag, Xi).
 ignore = ["N806", "N803"]
 
+[tool.ruff.lint.flake8-bugbear]
+# Problem is a frozen dataclass, so one shared default instance is safe.
+extend-immutable-calls = ["kitaev.Problem", "kitaev.problem.Problem"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

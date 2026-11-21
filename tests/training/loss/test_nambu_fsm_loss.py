@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import bdg_operator_split
 from kitaev.models import SirenPINN, SirenPINNNambuFolded
 from kitaev.training.loss.losses import NambuFSMLoss
@@ -15,6 +16,7 @@ from kitaev.training.loss.losses import NambuFSMLoss
 N_SITES = 4
 HOPPING = 1.0
 PAIRING = 0.5
+PROBLEM = Problem(N_SITES, HOPPING, PAIRING)
 METRIC_KEYS = {"fsm", "var", "lam_mean"}
 
 
@@ -31,7 +33,7 @@ def model() -> SirenPINN:
 
 @pytest.fixture
 def loss_fn() -> NambuFSMLoss:
-    return NambuFSMLoss()
+    return NambuFSMLoss(PROBLEM)
 
 
 @pytest.fixture
@@ -58,11 +60,8 @@ class _ExactLowestEigenvector(torch.nn.Module):
         return torch.tensor(np.array(vectors), dtype=mu_batch.dtype)
 
 
-def test_returns_scalar_loss_and_all_metric_keys(
-    model, loss_fn, mu_batch, operators
-) -> None:
-    H_base, H_mu_diag, Xi = operators
-    total_loss, metrics = loss_fn(model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
+def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> None:
+    total_loss, metrics = loss_fn(model, (mu_batch,), 0)
 
     assert isinstance(total_loss, torch.Tensor)
     assert total_loss.shape == ()
@@ -71,17 +70,13 @@ def test_returns_scalar_loss_and_all_metric_keys(
     assert all(math.isfinite(value) for value in metrics.values())
 
 
-def test_total_loss_is_fsm_plus_var(model, loss_fn, mu_batch, operators) -> None:
-    H_base, H_mu_diag, Xi = operators
-    total_loss, metrics = loss_fn(model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
+def test_total_loss_is_fsm_plus_var(model, loss_fn, mu_batch) -> None:
+    total_loss, metrics = loss_fn(model, (mu_batch,), 0)
     assert total_loss.item() == pytest.approx(metrics["fsm"] + metrics["var"])
 
 
-def test_gradients_flow_to_model_parameters(
-    model, loss_fn, mu_batch, operators
-) -> None:
-    H_base, H_mu_diag, Xi = operators
-    total_loss, _ = loss_fn(model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
+def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
+    total_loss, _ = loss_fn(model, (mu_batch,), 0)
     total_loss.backward()
 
     grads = [p.grad for p in model.parameters() if p.grad is not None]
@@ -89,18 +84,12 @@ def test_gradients_flow_to_model_parameters(
     assert any(torch.any(grad != 0) for grad in grads)
 
 
-def test_xi_and_epoch_are_ignored(model, loss_fn, mu_batch, operators) -> None:
-    """Xi and epoch must not affect the result."""
-    H_base, H_mu_diag, _ = operators
-    dim = 2 * N_SITES
-    junk = torch.randn(dim, dim)
-
+def test_epoch_is_ignored(model, loss_fn, mu_batch) -> None:
+    """The epoch must not affect the result: the loss has no schedule."""
     torch.manual_seed(1)
-    loss_a, metrics_a = loss_fn(model, mu_batch, H_base, H_mu_diag, junk, epoch=0)
+    loss_a, metrics_a = loss_fn(model, (mu_batch,), 0)
     torch.manual_seed(1)
-    loss_b, metrics_b = loss_fn(
-        model, mu_batch, H_base, H_mu_diag, torch.zeros(dim, dim), epoch=9999
-    )
+    loss_b, metrics_b = loss_fn(model, (mu_batch,), 9999)
 
     assert torch.equal(loss_a, loss_b)
     assert metrics_a == metrics_b
@@ -112,7 +101,7 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
     loss_pin be dropped. Xi psi sends E_R -> -E_R but leaves both terms
     numerically identical.
     """
-    H_base, H_mu_diag, Xi = operators
+    _, _, Xi = operators
     mu_batch = torch.tensor([[0.3], [1.7], [-2.4], [3.5]], dtype=torch.float64)
 
     torch.manual_seed(2)
@@ -128,17 +117,8 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
             return self.out
 
     xi64 = Xi.to(torch.float64)
-    loss_psi, m_psi = loss_fn(
-        _Fixed(psi), mu_batch, H_base.double(), H_mu_diag.double(), Xi, epoch=0
-    )
-    loss_xi, m_xi = loss_fn(
-        _Fixed(psi @ xi64.T),
-        mu_batch,
-        H_base.double(),
-        H_mu_diag.double(),
-        Xi,
-        epoch=0,
-    )
+    loss_psi, m_psi = loss_fn(_Fixed(psi), (mu_batch,), 0)
+    loss_xi, m_xi = loss_fn(_Fixed(psi @ xi64.T), (mu_batch,), 0)
 
     assert loss_psi.item() == pytest.approx(loss_xi.item(), rel=1e-10, abs=1e-12)
     assert m_psi["fsm"] == pytest.approx(m_xi["fsm"], rel=1e-10, abs=1e-12)
@@ -147,20 +127,11 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     """Feeding the exact lowest eigenvector leaves fsm ~ lambda_1^2 and var ~ 0."""
-    H_base, H_mu_diag, Xi = bdg_operator_split(
-        N_SITES, hopping=HOPPING, pairing=PAIRING
-    )
+    H_base, H_mu_diag, _ = bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
     exact = _ExactLowestEigenvector(N_SITES)
     mu_batch = torch.tensor([[0.5], [1.5], [2.5], [3.5]], dtype=torch.float64)
 
-    total_loss, metrics = loss_fn(
-        exact,
-        mu_batch,
-        H_base.double(),
-        H_mu_diag.double(),
-        Xi.double(),
-        epoch=0,
-    )
+    total_loss, metrics = loss_fn(exact, (mu_batch,), 0)
 
     lambda1_sq = np.mean(
         [
@@ -178,17 +149,16 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     assert metrics["lam_mean"] > 0.0
 
 
-def test_reflection_folded_model_makes_loss_even_in_mu(loss_fn, operators) -> None:
+def test_reflection_folded_model_makes_loss_even_in_mu(loss_fn) -> None:
     """With SirenPINNNambuFolded the per-sample loss at +mu equals that at -mu."""
-    H_base, H_mu_diag, Xi = operators
     torch.manual_seed(3)
     folded = SirenPINNNambuFolded(
         n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1
     )
     mu = torch.linspace(0.2, 4.0, 6).unsqueeze(-1)
 
-    _, m_pos = loss_fn(folded, mu, H_base, H_mu_diag, Xi, epoch=0)
-    _, m_neg = loss_fn(folded, -mu, H_base, H_mu_diag, Xi, epoch=0)
+    _, m_pos = loss_fn(folded, (mu,), 0)
+    _, m_neg = loss_fn(folded, (-mu,), 0)
 
     assert m_pos["fsm"] == pytest.approx(m_neg["fsm"], rel=1e-5, abs=1e-9)
     assert m_pos["var"] == pytest.approx(m_neg["var"], rel=1e-5, abs=1e-9)

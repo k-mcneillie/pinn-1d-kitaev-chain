@@ -10,7 +10,7 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader, TensorDataset
 
-from kitaev.analytical import bdg_operator_split
+from kitaev import Problem
 from kitaev.models import SirenPINN
 
 
@@ -27,25 +27,9 @@ def n_sites() -> int:
 
 
 @pytest.fixture
-def kitaev_operators(
-    accelerator: Accelerator, n_sites: int
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Real Kitaev-chain operators, placed on the accelerator's device.
-
-    Args:
-        accelerator: The test's Accelerator, whose device the operators
-            are moved to (as the experiment scripts do).
-        n_sites: Lattice size to build the operators for.
-
-    Returns:
-        Tuple of ``(H_base, H_mu_diag, Xi)`` on ``accelerator.device``.
-    """
-    H_base, H_mu_diag, Xi = bdg_operator_split(n_sites, hopping=1.0, pairing=0.5)
-    return (
-        H_base.to(accelerator.device),
-        H_mu_diag.to(accelerator.device),
-        Xi.to(accelerator.device),
-    )
+def problem(n_sites: int) -> Problem:
+    """The chain the trainer tests' losses are built for."""
+    return Problem(n_sites=n_sites)
 
 
 @pytest.fixture

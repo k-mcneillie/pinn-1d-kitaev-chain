@@ -6,6 +6,7 @@ from unittest import TestCase
 import numpy as np
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import bdg_block_batched
 from kitaev.models import RayleighEnergyAdapter, SirenPINNNambuFolded
 
@@ -112,7 +113,7 @@ class TestSirenPINNNambuFolded(TestCase):
         """E_R(-mu) = E_R(mu) exactly, via RayleighEnergyAdapter."""
         model = self._model()
         adapter = RayleighEnergyAdapter(
-            model, n_sites=self.N_PHYS, hopping=self.HOPPING, pairing=self.PAIRING
+            model, Problem(self.N_PHYS, self.HOPPING, self.PAIRING)
         )
         mu = torch.linspace(0.0, 4.0, 21).unsqueeze(-1)
         with torch.no_grad():

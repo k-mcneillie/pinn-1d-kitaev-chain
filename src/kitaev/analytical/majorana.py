@@ -95,7 +95,7 @@ def chiral_block(
 
 
 def chiral_block_batched(
-    mu_batch: torch.Tensor,
+    mu: torch.Tensor,
     n_sites: int,
     hopping: float = 1.0,
     pairing: float | torch.Tensor = 0.5,
@@ -105,10 +105,10 @@ def chiral_block_batched(
     The Torch, batch-vectorised counterpart of :func:`chiral_block`, used by
     the physics residual in :class:`kitaev.training.loss.ChiralFSMLoss` and
     by :class:`kitaev.models.ChiralToBdGAdapter`. Only the ``-mu`` diagonal
-    depends on ``mu_batch``; the bidiagonal off-diagonals are constant.
+    depends on ``mu``; the bidiagonal off-diagonals are constant.
 
     Args:
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
+        mu: Chemical-potential values, shape ``(batch_size, 1)`` or
             ``(batch_size,)``.
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -119,9 +119,9 @@ def chiral_block_batched(
 
     Returns:
         A tensor of shape ``(batch_size, n_sites, n_sites)``, on the same
-        device and dtype as ``mu_batch``.
+        device and dtype as ``mu``.
     """
-    mu = mu_batch.reshape(-1)
+    mu = mu.reshape(-1)
     block = mu.new_zeros(mu.shape[0], n_sites, n_sites)
 
     diagonal = torch.arange(n_sites, device=mu.device)
@@ -135,7 +135,7 @@ def chiral_block_batched(
 
 
 def chiral_block_matvec(
-    mu_batch: torch.Tensor,
+    mu: torch.Tensor,
     vec: torch.Tensor,
     *,
     hopping: float = 1.0,
@@ -149,7 +149,7 @@ def chiral_block_matvec(
     is the training hot-path counterpart of :func:`chiral_block_batched`: it
     returns exactly
 
-        torch.bmm(chiral_block_batched(mu_batch, N, hopping, pairing),
+        torch.bmm(chiral_block_batched(mu, N, hopping, pairing),
                   vec.unsqueeze(-1)).squeeze(-1)
 
     (or the same with ``.transpose(1, 2)`` when ``adjoint=True``), but at
@@ -168,7 +168,7 @@ def chiral_block_matvec(
     with out-of-range terms dropped at the chain ends.
 
     Args:
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
+        mu: Chemical-potential values, shape ``(batch_size, 1)`` or
             ``(batch_size,)``.
         vec: Vectors to apply ``h`` to, shape ``(batch_size, n_sites)``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -180,7 +180,7 @@ def chiral_block_matvec(
         ``h(mu) @ vec`` (or ``h(mu)^T @ vec``), shape
         ``(batch_size, n_sites)``, on the device and dtype of ``vec``.
     """
-    mu = mu_batch.reshape(-1, 1)
+    mu = mu.reshape(-1, 1)
 
     zero = vec.new_zeros(vec.shape[0], 1)
     shift_up = torch.cat([vec[:, 1:], zero], dim=1)  # position n <- vec[n + 1]
@@ -389,7 +389,7 @@ def fill_skew(vec: torch.Tensor, n_sites: int) -> torch.Tensor:
 
 
 def chiral_block_det_sign(
-    mu_batch: torch.Tensor,
+    mu: torch.Tensor,
     n_sites: int,
     hopping: float = 1.0,
     pairing: float = 0.5,
@@ -414,7 +414,7 @@ def chiral_block_det_sign(
     of ``V`` restores ``V in O(N)`` and makes every ``mu`` representable.
 
     Args:
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
+        mu: Chemical-potential values, shape ``(batch_size, 1)`` or
             ``(batch_size,)``.
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -423,9 +423,9 @@ def chiral_block_det_sign(
     Returns:
         A tensor of shape ``(batch_size,)`` with values in ``{-1.0, +1.0}``
         (an exact zero determinant is mapped to ``+1.0``), on the device
-        and dtype of ``mu_batch``.
+        and dtype of ``mu``.
     """
-    mu = mu_batch.reshape(-1)
+    mu = mu.reshape(-1)
     gap = hopping * hopping - pairing * pairing
 
     if n_sites < 1:  # pragma: no cover - a chain always has at least one site

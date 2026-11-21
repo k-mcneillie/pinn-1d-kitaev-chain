@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import chiral_block, chiral_block_batched
 from kitaev.models import SirenPINNChiral
 from kitaev.training.loss.losses import ChiralFSMLoss
@@ -15,6 +16,7 @@ from kitaev.training.loss.losses import ChiralFSMLoss
 N_SITES = 6
 HOPPING = 1.0
 PAIRING = 0.5
+PROBLEM = Problem(N_SITES, HOPPING, PAIRING)
 METRIC_KEYS = {"fsm", "var", "lam_mean"}
 
 
@@ -26,7 +28,7 @@ def model() -> SirenPINNChiral:
 
 @pytest.fixture
 def loss_fn() -> ChiralFSMLoss:
-    return ChiralFSMLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    return ChiralFSMLoss(PROBLEM)
 
 
 @pytest.fixture
@@ -67,7 +69,7 @@ def test_chiral_block_batched_matches_numpy_reference() -> None:
 
 
 def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> None:
-    total_loss, metrics = loss_fn(model, mu_batch, None, None, None, epoch=0)
+    total_loss, metrics = loss_fn(model, (mu_batch,), 0)
 
     assert isinstance(total_loss, torch.Tensor)
     assert total_loss.shape == ()
@@ -77,7 +79,7 @@ def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> No
 
 
 def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
-    total_loss, _ = loss_fn(model, mu_batch, None, None, None, epoch=0)
+    total_loss, _ = loss_fn(model, (mu_batch,), 0)
     total_loss.backward()
 
     grads = [p.grad for p in model.parameters() if p.grad is not None]
@@ -85,16 +87,12 @@ def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
     assert any(torch.any(grad != 0) for grad in grads)
 
 
-def test_hamiltonian_operator_arguments_are_ignored(model, loss_fn, mu_batch) -> None:
-    """H_base / H_mu_diag / Xi / epoch must not affect the result."""
-    dim = 2 * N_SITES
-    zeros = torch.zeros(dim, dim)
-    junk = torch.randn(dim, dim)
-
+def test_epoch_is_ignored(model, loss_fn, mu_batch) -> None:
+    """The epoch must not affect the result: the loss has no schedule."""
     torch.manual_seed(1)
-    loss_a, metrics_a = loss_fn(model, mu_batch, zeros, zeros, zeros, epoch=0)
+    loss_a, metrics_a = loss_fn(model, (mu_batch,), 0)
     torch.manual_seed(1)
-    loss_b, metrics_b = loss_fn(model, mu_batch, junk, junk, junk, epoch=9999)
+    loss_b, metrics_b = loss_fn(model, (mu_batch,), 9999)
 
     assert torch.equal(loss_a, loss_b)
     assert metrics_a == metrics_b
@@ -105,7 +103,7 @@ def test_exact_smallest_triple_drives_loss_to_gap_scale(loss_fn) -> None:
     exact = _ExactSmallestTriple(N_SITES)
     mu_batch = torch.tensor([[0.5], [1.5], [2.5], [3.5]], dtype=torch.float64)
 
-    total_loss, metrics = loss_fn(exact, mu_batch, None, None, None, epoch=0)
+    total_loss, metrics = loss_fn(exact, (mu_batch,), 0)
 
     lambda_min_sq = np.mean(
         [

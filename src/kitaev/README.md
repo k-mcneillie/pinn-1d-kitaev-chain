@@ -1,0 +1,125 @@
+# kitaev
+
+The Kitaev-chain physics core: the chain a model is trained on, the interface
+every eigenpair model presents, and the per-`mu` physics residuals.
+
+## Public API
+
+| Name | What it is | File |
+|---|---|---|
+| `Problem` | One open chain: `n_sites`, `hopping`, `pairing`, with the study's values as defaults | `problem.py` |
+| `EigenpairModel` | Abstract base class: `forward(x)` returns `(energy, psi)` | `eigenpair.py` |
+| `chiral_pointwise_residual` | Chiral folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
+| `nambu_pointwise_residual` | Nambu-basis folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
+
+The sub-packages (`analytical`, `data`, `models`, `training`, `operators`,
+`explorations`, `visualisation`, `xai`) export their own names.
+
+## How it fits
+
+```
+kitaev.analytical  (Hamiltonians and the chiral block, scalar arguments)
+        │
+        ▼
+Problem ──> losses, probes, adapters, residuals, xai sweeps
+EigenpairModel <── ChiralToBdGAdapter, RayleighEnergyAdapter,
+                   ChiralFullToBdGAdapter, OperatorToBdGAdapter, SirenPINNDualHead
+```
+
+- Imports: `torch`, `numpy` and `kitaev.analytical`.
+- Imported by: every sub-package that is configured by a chain, the
+  experiment scripts and the notebooks. `trainkit.sampling.AdaptiveSampler`
+  receives a residual as a function and does not import this package.
+
+## Run
+
+```bash
+python -m kitaev.problem      # the study chain: transition, and |E| in each phase
+python -m kitaev.residuals    # an untrained chiral model's residual over mu
+```
+
+Running a demo prints a harmless `RuntimeWarning`, since the package
+`__init__` has already imported the module.
+
+## Design notes
+
+### Problem
+
+`n_sites`, `hopping` and `pairing` used to travel as three separate
+arguments through about twenty functions, with the pairing spelled both
+`pairing` and `delta`. `Problem` carries them as one frozen dataclass, so a
+loss, its probe and its adapter are built from the same object and cannot
+disagree. It is frozen so that one instance can be shared, used as a
+default argument and used as a cache key (the Nambu losses key their
+operators on it).
+
+The defaults are the study's chain, $N = 20$, $t = 1$, $\Delta = 0.5\,t$,
+so `Problem()` is the chain of every headline result and a run sets only
+what differs, for example `Problem(n_sites=40)` for a rung of the size
+ladder.
+
+`Problem` sits above `kitaev.analytical`, which keeps scalar arguments
+(`chiral_block_batched(mu, n_sites, hopping, pairing)` and its siblings).
+The neural operators call those kernels with a different pairing on every
+row of a batch, which a single `Problem` cannot express, and the kernels
+are the layer that `Problem.hamiltonian()` is built from.
+
+`transition` is the topological transition $|\mu| = 2|t|$, used by the
+probes, the residual field and the animations to split results by phase.
+
+### EigenpairModel
+
+Every model in the study is scored as a lowest non-negative BdG eigenpair:
+an energy, shape `(batch, 1)`, and a unit-norm Nambu-basis eigenvector
+`[particle | hole]`, shape `(batch, 2N)`. The architectures return
+different things (a `2N` vector, a chiral singular pair `(u, v)`, a full
+SVD `(U, sigma, V)`, an operator's `(u, v)` on a parameter batch), so each
+is presented through an adapter that inherits `EigenpairModel`. The probes
+and figures depend on this interface alone.
+
+The input is whatever the wrapped model takes: `mu`, shape `(batch, 1)`, for
+a SIREN, and the parameter rows `(mu, pairing, N)` for an operator.
+
+The energy convention depends on the adapter. The chiral adapters resolve
+the branch with `resolve_singular_branch`, so their energy is non-negative
+wherever the branch is defined. `RayleighEnergyAdapter` returns the signed
+Rayleigh quotient, because the Nambu models select the $+E$ branch only
+softly or not at all; consumers that want a non-negative energy take the
+absolute value. `SirenPINNDualHead` returns its softplus energy head.
+
+### Pointwise residuals
+
+The chiral and Nambu losses reduce a per-`mu` physics residual to a scalar.
+The same quantities, kept per `mu`, drive residual-adaptive sampling
+(`AdaptiveSampler`, which looks for the `mu` where the model currently does
+worst) and the interpretability pipeline (`kitaev.xai.sweep_residual_field`,
+`kitaev.visualisation.build_wavefunction_movie`). Both the SIREN threads and
+the analysis code use them, so they live in the core.
+
+For a chiral model returning the singular pair $(u, v)$ of $h(\mu)$, with
+$\lambda_R = u^\top h v$,
+
+$$
+r(\mu) = \lVert h v\rVert^2 + \lVert h^\top u\rVert^2
+       + \lVert h v - \lambda_R u\rVert^2 + \lVert h^\top u - \lambda_R v\rVert^2 .
+$$
+
+For a model returning a Nambu eigenvector $\psi$, with
+$E_R = \psi^\top H \psi$,
+
+$$
+r(\mu) = \lVert H \psi\rVert^2 + \lVert H \psi - E_R\,\psi\rVert^2 .
+$$
+
+$H(\mu)$ is rebuilt from `mu` by `bdg_block_batched`, so no operator triple
+has to be passed in. An `(energy, psi)` model must be wrapped so that it
+returns `psi` alone (`kitaev.xai.psi_only`).
+
+Each residual sums over the sites, where the matching loss averages over
+them as well, so the batch mean of the residual is `N` times the chiral loss
+and `2N` times the Nambu loss. At the exact state only the folded-spectrum
+floor remains: $2\sigma_1^2$ for the chiral residual and $\sigma_1^2$ for
+the Nambu one.
+
+The full-SVD residual, `chiral_svd_pointwise_residual`, stays beside
+`ChiralSVDLoss` in `kitaev.training.loss`, since only that model uses it.

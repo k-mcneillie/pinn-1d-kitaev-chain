@@ -46,12 +46,8 @@ import torch
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import (
-    KitaevChainHamiltonian,
-    bdg_operator_split,
-    chiral_block,
-    resolve_svd_sign,
-)
+from kitaev import Problem
+from kitaev.analytical import chiral_block, resolve_svd_sign
 from kitaev.models import ChiralFullToBdGAdapter, SirenPINNChiralFull
 from kitaev.training import (
     BdGEvaluationProbe,
@@ -67,7 +63,8 @@ from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 N_SITES = 20
 T = 1.0
 DELTA = 0.5
-TRANSITION = 2.0 * T
+PROBLEM = Problem(N_SITES, T, DELTA)
+TRANSITION = PROBLEM.transition
 MU_GRID = np.linspace(-4.0, 4.0, 240)
 
 # The half-domain collocation mixture from four_model_comparison.py.
@@ -84,22 +81,20 @@ MAJORANA_MUS = (0.3, 0.9, 1.5, 1.9)
 
 
 def build_chiral_svd_model(
-    n_sites: int = N_SITES, *, sigma_source: str = "head"
+    problem: Problem = PROBLEM, *, sigma_source: str = "head"
 ) -> SirenPINNChiralFull:
     """The single-place model factory, reused by training and reload."""
     return SirenPINNChiralFull(
-        n_sites=n_sites,
+        problem,
         hidden_features=64,
         hidden_layers=2,
         input_scale=4.0,
-        hopping=T,
-        pairing=DELTA,
         sigma_source=sigma_source,
     )
 
 
-def _adapter(model: torch.nn.Module) -> ChiralFullToBdGAdapter:
-    return ChiralFullToBdGAdapter(model, hopping=T, pairing=DELTA)
+def _adapter(model: SirenPINNChiralFull) -> ChiralFullToBdGAdapter:
+    return ChiralFullToBdGAdapter(model, PROBLEM)
 
 
 def _spectrum_of(model: torch.nn.Module, mu_tensor: torch.Tensor) -> torch.Tensor:
@@ -169,7 +164,7 @@ def _physical_criteria(adapter: ChiralFullToBdGAdapter) -> dict:
     ``sigma_1 << sigma_2``, and that each individual Majorana localises on
     one end. Reported alongside (not instead of) the raw spectrum MAE.
     """
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=T, pairing=DELTA)
+    ham = PROBLEM.hamiltonian()
     mus = MU_GRID[np.abs(MU_GRID) < TRANSITION]
     x = torch.tensor(mus[:, None], dtype=torch.get_default_dtype())
     with torch.no_grad():
@@ -203,7 +198,7 @@ def _physical_criteria(adapter: ChiralFullToBdGAdapter) -> dict:
 
 def _plot_full_spectrum(adapter: ChiralFullToBdGAdapter, out_path: Path) -> None:
     """Predicted +-sigma_k(mu) over exact diagonalisation, with a residual panel."""
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=T, pairing=DELTA)
+    ham = PROBLEM.hamiltonian()
     exact = np.array(
         [np.sort(np.linalg.eigvalsh(ham.build(float(mu)))) for mu in MU_GRID]
     )
@@ -307,7 +302,7 @@ def _plot_det_sign(adapter: ChiralFullToBdGAdapter, out_path: Path) -> None:
     det_exact = np.array(
         [np.sign(np.linalg.det(chiral_block(mu, N_SITES, T, DELTA))) for mu in MU_GRID]
     )
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=T, pairing=DELTA)
+    ham = PROBLEM.hamiltonian()
     sigma_exact = np.array(
         [np.abs(np.linalg.eigvalsh(ham.build(float(mu)))).min() for mu in MU_GRID]
     )
@@ -416,18 +411,13 @@ def train_one(
     if force_cpu:
         session.info("matrix_exp unsupported on MPS; running on CPU")
     device = acc.device
-    H_base, H_mu_diag, Xi = (
-        x.to(device) for x in bdg_operator_split(N_SITES, hopping=T, pairing=DELTA)
-    )
 
     model = build_chiral_svd_model(sigma_source=sigma_source)
     # Under --smoke the 40-epoch budget cannot exercise the default
     # hold/ramp, so shrink the curriculum schedule to fit.
     hold, ramp = (5, 10) if smoke else (curriculum_hold, curriculum_ramp)
     loss_fn = ChiralSVDLoss(
-        n_sites=N_SITES,
-        hopping=T,
-        pairing=DELTA,
+        PROBLEM,
         gauge_weight=gauge_weight,
         reweight_eps=reweight_eps,
         curriculum_triples=curriculum_triples,
@@ -449,19 +439,15 @@ def train_one(
     )
     every = 2 if smoke else 50
     probe = BdGEvaluationProbe(
-        n_sites=N_SITES,
-        hopping=T,
-        pairing=DELTA,
+        PROBLEM,
         mu_grid=MU_GRID,
         every=every,
         session=session,
         adapt=_adapter,
     )
     spectrum_probe = SpectrumEvaluationProbe(
-        n_sites=N_SITES,
-        spectrum=_spectrum_of,
-        hopping=T,
-        pairing=DELTA,
+        _spectrum_of,
+        PROBLEM,
         mu_grid=MU_GRID,
         every=every,
         session=session,
@@ -475,9 +461,6 @@ def train_one(
         model=model,
         loss_fn=loss_fn,
         train_loader=train_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=two_phase,
         base_config=base_config,
         callbacks=[probe, spectrum_probe],
@@ -488,7 +471,7 @@ def train_one(
     wall = time.perf_counter() - t0
 
     adapter = _adapter(trained).to(device)
-    hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=T, pairing=DELTA)
+    hamiltonian = PROBLEM.hamiltonian()
     ckpt_dir = session.path("checkpoints", "chiral_svd")
     torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
 
@@ -545,7 +528,7 @@ def _rebuild_adapter(checkpoint: Path) -> ChiralFullToBdGAdapter:
     model = build_chiral_svd_model(sigma_source=sigma_source)
     model.load_state_dict(state)
     model.eval()
-    return ChiralFullToBdGAdapter(model, hopping=T, pairing=DELTA)
+    return ChiralFullToBdGAdapter(model, PROBLEM)
 
 
 def render_figures_only(session_dir: Path) -> list[Path]:

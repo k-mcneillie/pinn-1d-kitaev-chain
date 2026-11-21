@@ -238,7 +238,7 @@ class KitaevChainHamiltonian:
 
 
 def bdg_block_batched(
-    mu_batch: torch.Tensor,
+    mu: torch.Tensor,
     n_sites: int,
     hopping: float = 1.0,
     pairing: float = 0.5,
@@ -248,7 +248,7 @@ def bdg_block_batched(
     The Torch, batch-vectorised counterpart of
     :meth:`KitaevChainHamiltonian.build`, and the Nambu-basis analogue of
     :func:`kitaev.analytical.chiral_block_batched`. Only the diagonal
-    depends on ``mu_batch`` (``-mu`` in the particle sector, ``+mu`` in the
+    depends on ``mu`` (``-mu`` in the particle sector, ``+mu`` in the
     hole sector); the hopping and pairing blocks are constant. The result
     matches ``KitaevChainHamiltonian(n_sites, hopping, pairing).build(mu)``
     to machine precision.
@@ -259,7 +259,7 @@ def bdg_block_batched(
     :func:`bdg_operator_split`.
 
     Args:
-        mu_batch: Chemical-potential values, shape ``(batch_size, 1)`` or
+        mu: Chemical-potential values, shape ``(batch_size, 1)`` or
             ``(batch_size,)``.
         n_sites: Number of physical lattice sites, ``N``. The returned
             matrix is ``2N x 2N``.
@@ -268,9 +268,9 @@ def bdg_block_batched(
 
     Returns:
         A tensor of shape ``(batch_size, 2 * n_sites, 2 * n_sites)``, on the
-        same device and dtype as ``mu_batch``.
+        same device and dtype as ``mu``.
     """
-    mu = mu_batch.reshape(-1)
+    mu = mu.reshape(-1)
     dim = 2 * n_sites
     device = mu.device
     block = mu.new_zeros(mu.shape[0], dim, dim)
@@ -304,8 +304,8 @@ def bdg_operator_split(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """The constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
 
-    ``H(mu) = H_base + mu * H_mu_diag`` is affine in ``mu``, so the trainer
-    and the Nambu-basis losses form the batched Hamiltonian from these two
+    ``H(mu) = H_base + mu * H_mu_diag`` is affine in ``mu``, so
+    the Nambu-basis losses form the batched Hamiltonian from these two
     fixed matrices. ``Xi`` is the particle-hole operator, which swaps the
     particle and hole blocks. Built on the CPU; callers move them to their
     device.

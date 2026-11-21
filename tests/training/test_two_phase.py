@@ -6,10 +6,10 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
+from kitaev import Problem
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
 from kitaev.models import SirenPINN, SirenPINNChiral
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from kitaev.training.config import TrainerConfig, TwoPhaseConfig
 from kitaev.training.loss import ChiralFSMLoss, SemiSupervisedFSMLoss
 from kitaev.training.trainer import (
@@ -20,6 +20,7 @@ from kitaev.training.utils import TrainingHistory
 from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 
 N_SITES = 6
+PROBLEM = Problem(n_sites=N_SITES)
 KITAEV_REGIONS = (SamplingRegion(low=-4.0, high=4.0, weight=1.0),)
 HALF_REGIONS = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
 
@@ -40,7 +41,7 @@ class _SemiSupervisedLoaders:
     """Bundle of labelled + label-free loaders for a semi-supervised run."""
 
     def __init__(self, n_labeled: int = 8, n_unlabeled: int = 12) -> None:
-        hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
+        hamiltonian = PROBLEM.hamiltonian()
         labelled = SupervisedKitaevDataset(
             sampler=MuSampler(KITAEV_REGIONS),
             total_samples=n_labeled,
@@ -55,11 +56,6 @@ class _SemiSupervisedLoaders:
         self.lbfgs_unlabeled = DataLoader(
             self.lbfgs_spy, batch_size=n_unlabeled, shuffle=False
         )
-
-
-@pytest.fixture
-def operators():
-    return bdg_operator_split(N_SITES, 1.0, 0.5)
 
 
 @pytest.fixture
@@ -84,20 +80,16 @@ def test_concat_histories_appends_series_end_to_end() -> None:
 
 
 def test_run_two_phase_records_both_phases(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
-    H_base, H_mu_diag, Xi = operators
     model = _model()
 
     trained, history = run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=4,
             lbfgs_epochs=3,
@@ -112,19 +104,15 @@ def test_run_two_phase_records_both_phases(
 
 
 def test_run_two_phase_can_skip_lbfgs(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
-    H_base, H_mu_diag, Xi = operators
 
     _, history = run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=_model(),
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(adam_epochs=3, lbfgs_epochs=0),
     )
 
@@ -132,23 +120,19 @@ def test_run_two_phase_can_skip_lbfgs(
 
 
 def test_run_two_phase_uses_dedicated_lbfgs_loader_and_drops_callbacks(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
     """A frozen L-BFGS loader is honoured and the AdamW callbacks dropped."""
     lbfgs_loader = frozen(MuSampler(HALF_REGIONS), total_samples=128, batch_size=128)
 
     spy = _SpyEpochCounter()
-    H_base, H_mu_diag, Xi = operators
 
     _, history = run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=_model(),
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=3, lbfgs_epochs=2, lbfgs_max_iter=4, lbfgs_history_size=8
         ),
@@ -163,23 +147,19 @@ def test_run_two_phase_uses_dedicated_lbfgs_loader_and_drops_callbacks(
 
 
 def test_run_two_phase_keeps_explicit_lbfgs_callbacks(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
     """lbfgs_callbacks overrides the drop, so a probe spans both phases."""
     lbfgs_loader = frozen(MuSampler(HALF_REGIONS), total_samples=128, batch_size=128)
     adam_spy = _SpyEpochCounter()
     both_spy = _SpyEpochCounter()
-    H_base, H_mu_diag, Xi = operators
 
     run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=_model(),
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=3, lbfgs_epochs=2, lbfgs_max_iter=4, lbfgs_history_size=8
         ),
@@ -196,22 +176,18 @@ def test_run_two_phase_keeps_explicit_lbfgs_callbacks(
 
 
 def test_run_two_phase_continues_epoch_numbering_into_lbfgs(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
     """The L-BFGS phase counts from adam_epochs + 1, so an annealed loss
     schedule keeps the weight it had reached at the hand-over."""
-    H_base, H_mu_diag, Xi = operators
     spy = _SpyEpochCounter()
 
     run_two_phase(
         session=make_session(),
         accelerator=accelerator,
         model=_model(),
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=4, lbfgs_epochs=3, lbfgs_max_iter=4, lbfgs_history_size=8
         ),
@@ -224,13 +200,10 @@ def test_run_two_phase_continues_epoch_numbering_into_lbfgs(
 
 
 def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
-    accelerator, make_session, operators
+    accelerator, make_session
 ) -> None:
     """A dedicated label-free L-BFGS loader is honoured, and physics_weight
     has fully annealed by the time the L-BFGS phase runs."""
-    # SemiSupervisedFSMLoss contracts H(mu) from these, so they must sit on the
-    # same device as the (accelerate-placed) mu batches.
-    H_base, H_mu_diag, Xi = (t.to(accelerator.device) for t in operators)
     loaders = _SemiSupervisedLoaders()
     model = SirenPINN(n_sites=2 * N_SITES, hidden_features=4, hidden_layers=1)
 
@@ -238,11 +211,8 @@ def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=SemiSupervisedFSMLoss(anneal_duration=4),
+        loss_fn=SemiSupervisedFSMLoss(PROBLEM, anneal_duration=4),
         train_loader=loaders.adam_labelled,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=4, lbfgs_epochs=2, lbfgs_max_iter=4, lbfgs_history_size=8
         ),
@@ -262,7 +232,7 @@ def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
     assert history["train_physics_wt"][-1] == pytest.approx(1.0)
 
 
-class _SpyEpochCounter(TrainingCallback):
+class _SpyEpochCounter(Callback):
     def __init__(self) -> None:
         self.epochs: list[int] = []
 
@@ -275,9 +245,8 @@ class _SpyEpochCounter(TrainingCallback):
 
 
 def test_run_two_phase_actually_updates_parameters(
-    accelerator, make_session, operators, streaming_loader
+    accelerator, make_session, streaming_loader
 ) -> None:
-    H_base, H_mu_diag, Xi = operators
     model = _model()
     before = [p.detach().clone() for p in model.parameters()]
 
@@ -285,11 +254,8 @@ def test_run_two_phase_actually_updates_parameters(
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(PROBLEM),
         train_loader=streaming_loader,
-        H_base=H_base,
-        H_mu_diag=H_mu_diag,
-        Xi=Xi,
         two_phase=TwoPhaseConfig(
             adam_epochs=3, lbfgs_epochs=2, lbfgs_max_iter=4, lbfgs_history_size=8
         ),

@@ -12,9 +12,9 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader
 
-from .callbacks import TrainingCallback
+from .callbacks import Callback
 from .config import TrainerConfig, TwoPhaseConfig
-from .loss import BaseLoss
+from .loss import Loss
 from .utils import EarlyStopping, EpochAccumulator, TrainingHistory
 
 
@@ -38,11 +38,11 @@ class UnifiedTrainer:
         session: Session,
         accelerator: Accelerator,
         model: nn.Module,
-        loss_fn: BaseLoss,
+        loss_fn: Loss,
         optimiser: optim.Optimizer,
         scheduler: optim.lr_scheduler.LRScheduler | None = None,
         config: TrainerConfig | None = None,
-        callbacks: Sequence[TrainingCallback] = (),
+        callbacks: Sequence[Callback] = (),
         start_epoch: int = 1,
     ) -> None:
         """Prepares the model, optimiser and scheduler through accelerate.
@@ -51,12 +51,12 @@ class UnifiedTrainer:
             session: The run's :class:`sesh.Session`, used for logging.
             accelerator: The process's one shared ``Accelerator``.
             model: The model to train, already used to build ``optimiser``.
-            loss_fn: The physics loss to optimise.
+            loss_fn: The loss to optimise.
             optimiser: An optimiser over ``model.parameters()``.
             scheduler: An optional learning-rate scheduler on ``optimiser``.
             config: Training hyperparameters; ``TrainerConfig()`` if omitted.
-            callbacks: :class:`~kitaev.training.callbacks.TrainingCallback`
-                objects run, in order, at the start and end of each epoch.
+            callbacks: :class:`~kitaev.training.callbacks.Callback` objects
+                run, in order, at the start and end of each epoch.
             start_epoch: The first epoch number. :func:`run_two_phase` starts
                 the L-BFGS phase at ``adam_epochs + 1``, so an epoch-keyed
                 loss schedule carries on across the hand-over.
@@ -88,30 +88,24 @@ class UnifiedTrainer:
     def fit(
         self,
         train_loader: DataLoader,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
         val_loader: DataLoader | None = None,
         unlabeled_loader: DataLoader | None = None,
     ) -> nn.Module:
         """Runs the training loop and returns the trained model.
 
         Args:
-            train_loader: Batches of ``mu``, optionally followed by exact
-                ``energy`` and ``psi`` labels, which reach ``loss_fn`` as
-                ``energy_batch``/``psi_batch``. Prepared here, so pass it
+            train_loader: Batches whose first tensor is the model input,
+                optionally followed by labels; each batch reaches
+                ``loss_fn`` as a tuple, unchanged. Prepared here, so pass it
                 unprepared.
-            H_base: Mu-independent part of the Hamiltonian, on device.
-            H_mu_diag: Diagonal operator, ``H = H_base + mu * H_mu_diag``,
-                on device.
-            Xi: Particle-hole operator, on device.
             val_loader: Optional validation loader, batched like
                 ``train_loader``. It enables best-state tracking and, if
                 configured, early stopping.
-            unlabeled_loader: Optional label-free ``mu`` loader for
-                semi-supervised training. Each step appends one of its
-                batches, cycling as needed, to the train batch's ``mu``
-                (and, through a separate cycle, the validation batch's).
+            unlabeled_loader: Optional label-free loader for
+                semi-supervised training. Each step appends the first tensor
+                of one of its batches, cycling as needed, to the first tensor
+                of the train batch (and, through a separate cycle, of the
+                validation batch).
 
         Returns:
             The unwrapped model: the best validation state when
@@ -145,9 +139,6 @@ class UnifiedTrainer:
 
             train_metrics = self._run_epoch(
                 train_loader,
-                H_base,
-                H_mu_diag,
-                Xi,
                 train=True,
                 epoch=epoch,
                 unlabeled_cycle=train_unlabeled_cycle,
@@ -162,9 +153,6 @@ class UnifiedTrainer:
             if val_loader is not None:
                 val_metrics = self._run_epoch(
                     val_loader,
-                    H_base,
-                    H_mu_diag,
-                    Xi,
                     train=False,
                     epoch=epoch,
                     unlabeled_cycle=val_unlabeled_cycle,
@@ -193,9 +181,6 @@ class UnifiedTrainer:
     def _run_epoch(
         self,
         data_loader: DataLoader,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
         *,
         train: bool,
         epoch: int,
@@ -205,14 +190,11 @@ class UnifiedTrainer:
 
         Args:
             data_loader: Prepared dataloader, batched as in :meth:`fit`.
-            H_base: See :meth:`fit`.
-            H_mu_diag: See :meth:`fit`.
-            Xi: See :meth:`fit`.
             train: Whether to take optimiser steps in train mode, or only
                 evaluate in eval mode under ``torch.no_grad()``.
             epoch: Current epoch number.
             unlabeled_cycle: Optional endless label-free batch iterator;
-                one batch's ``mu`` is appended to each step's batch.
+                one batch's first tensor is appended to each step's.
 
         Returns:
             The epoch's averaged metrics, including ``"loss"``.
@@ -221,28 +203,13 @@ class UnifiedTrainer:
         accumulator = EpochAccumulator()
 
         with torch.enable_grad() if train else torch.no_grad():
-            for batch in data_loader:
+            for loaded in data_loader:
                 # Already on the correct device via accelerate.
-                mu_batch = batch[0]
+                batch = tuple(loaded)
                 if unlabeled_cycle is not None:
-                    unlabeled_mu = next(unlabeled_cycle)[0]
-                    mu_batch = torch.cat([mu_batch, unlabeled_mu], dim=0)
-
-                # Exact labels reach the loss by keyword, and only when the
-                # batch carries them, so a label-free loss never sees them.
-                labels = dict(
-                    zip(("energy_batch", "psi_batch"), batch[1:3], strict=False)
-                )
-                evaluate = partial(
-                    self.loss_fn,
-                    self.model,
-                    mu_batch,
-                    H_base,
-                    H_mu_diag,
-                    Xi,
-                    epoch=epoch,
-                    **labels,
-                )
+                    unlabeled = next(unlabeled_cycle)[0]
+                    batch = (torch.cat([batch[0], unlabeled], dim=0), *batch[1:])
+                evaluate = partial(self.loss_fn, self.model, batch, epoch)
 
                 if train:
                     loss_value, metrics = self._train_step(evaluate)
@@ -396,20 +363,17 @@ def run_two_phase(
     session: Session,
     accelerator: Accelerator,
     model: nn.Module,
-    loss_fn: BaseLoss,
+    loss_fn: Loss,
     train_loader: DataLoader,
-    H_base: torch.Tensor,
-    H_mu_diag: torch.Tensor,
-    Xi: torch.Tensor,
     *,
     two_phase: TwoPhaseConfig | None = None,
     base_config: TrainerConfig | None = None,
-    callbacks: Sequence[TrainingCallback] = (),
+    callbacks: Sequence[Callback] = (),
     val_loader: DataLoader | None = None,
     unlabeled_loader: DataLoader | None = None,
     lbfgs_train_loader: DataLoader | None = None,
     lbfgs_unlabeled_loader: DataLoader | None = None,
-    lbfgs_callbacks: Sequence[TrainingCallback] | None = None,
+    lbfgs_callbacks: Sequence[Callback] | None = None,
 ) -> tuple[nn.Module, TrainingHistory]:
     """Runs an AdamW warm-up then an L-BFGS fine-tuning phase on one model.
 
@@ -430,11 +394,8 @@ def run_two_phase(
         accelerator: The shared :class:`accelerate.Accelerator`.
         model: The model to train. Must not have been passed to
             ``accelerator.prepare`` yet.
-        loss_fn: The physics loss.
-        train_loader: The label-free training loader (frozen or streaming).
-        H_base: Mu-independent part of the batched Hamiltonian, on device.
-        H_mu_diag: Diagonal mu operator, on device.
-        Xi: Particle-hole operator, on device.
+        loss_fn: The loss, holding its own physics.
+        train_loader: The training loader (frozen, streaming or labelled).
         two_phase: The two-phase schedule. Defaults to
             :class:`TwoPhaseConfig`.
         base_config: Template :class:`TrainerConfig` for both phases; each
@@ -504,9 +465,6 @@ def run_two_phase(
     session.info("--- Two-phase: AdamW warm-up ---")
     model = phase_one.fit(
         train_loader,
-        H_base,
-        H_mu_diag,
-        Xi,
         val_loader=val_loader,
         unlabeled_loader=unlabeled_loader,
     )
@@ -533,7 +491,7 @@ def run_two_phase(
         else unlabeled_loader
     )
     if lbfgs_callbacks is not None:
-        phase_two_callbacks: Sequence[TrainingCallback] = lbfgs_callbacks
+        phase_two_callbacks: Sequence[Callback] = lbfgs_callbacks
     elif lbfgs_train_loader is not None:
         phase_two_callbacks = ()
     else:
@@ -552,9 +510,6 @@ def run_two_phase(
     session.info("--- Two-phase: L-BFGS fine-tuning ---")
     model = phase_two.fit(
         lbfgs_loader,
-        H_base,
-        H_mu_diag,
-        Xi,
         val_loader=val_loader,
         unlabeled_loader=lbfgs_unlabeled,
     )

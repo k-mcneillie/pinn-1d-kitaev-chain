@@ -24,7 +24,7 @@ SamplingRegion ──> MuSampler ──┬──> frozen(sampler, ...) ──> U
 CurriculumSampler, AdaptiveSampler: Samplers built on MuSampler, also passed in callbacks=[...]
 ```
 
-- Imports: `torch` only, apart from `TrainingCallback` and `TrainingHistory`,
+- Imports: `torch` only, apart from `Callback` and `TrainingHistory`,
   which `curriculum.py` and `adaptive.py` take from `kitaev.training` until
   those two classes move into `trainkit` (phase 4 of the re-organisation).
 - Imported by: the experiment harness and scripts, the SIREN and operator
@@ -73,7 +73,7 @@ one it has. A sampler returns either one tensor or a tuple of tensors with
 
 A sampler is a source of inputs only. The two samplers that change what they
 draw as training progresses (`CurriculumSampler`, `AdaptiveSampler`) also
-subclass `TrainingCallback`. The caller passes the same object to the loader
+subclass `Callback`. The caller passes the same object to the loader
 (which calls `sample`) and to `callbacks=[...]` (which calls the epoch hooks),
 so the state the hooks change is the state the loader reads.
 
@@ -173,9 +173,11 @@ package stays free of the physics. For the chiral SIREN:
 
 ```python
 from functools import partial
-from kitaev.training.loss import chiral_pointwise_residual
+from kitaev import Problem, chiral_pointwise_residual
 
-sampler = AdaptiveSampler(regions, partial(chiral_pointwise_residual, n_sites=20))
+sampler = AdaptiveSampler(
+    regions, partial(chiral_pointwise_residual, problem=Problem())
+)
 ```
 
 | Setting | Default | Meaning |

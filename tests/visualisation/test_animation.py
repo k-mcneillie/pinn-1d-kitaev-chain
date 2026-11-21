@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from matplotlib.animation import FuncAnimation
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import (
     ChiralToBdGAdapter,
@@ -55,13 +56,13 @@ def movie_models() -> list[MovieModel]:
     return [
         MovieModel(
             "nambu",
-            RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5),
+            RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)),
             nambu,
             "nambu",
         ),
         MovieModel(
             "chiral",
-            ChiralToBdGAdapter(chiral, hopping=1.0, pairing=0.5),
+            ChiralToBdGAdapter(chiral, Problem(n_sites=chiral.n_sites)),
             chiral,
             "chiral",
         ),
@@ -90,7 +91,7 @@ def test_build_wavefunction_movie_rejects_bad_basis(hamiltonian, mu_frames) -> N
     bad = [
         MovieModel(
             "x",
-            RayleighEnergyAdapter(nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5),
+            RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)),
             nambu,
             "majorana",
         )

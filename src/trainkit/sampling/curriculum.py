@@ -7,7 +7,7 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor
 
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from kitaev.training.utils import TrainingHistory
 
 from .fixed import MuSampler
@@ -15,7 +15,7 @@ from .interface import Sampler
 from .model import SamplingRegion
 
 
-class CurriculumSampler(Sampler, TrainingCallback):
+class CurriculumSampler(Sampler, Callback):
     """Draw ``mu`` from the region mixture of the current curriculum stage.
 
     A trainer callback as well as a sampler: pass it to the loader and to

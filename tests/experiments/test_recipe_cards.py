@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import pytest
 import torch
-from _harness import DELTA, RECIPES, SMOKE_TWO_PHASE, N, T
+from _harness import RECIPES, SMOKE_TWO_PHASE
 from _recipe_cards import CARDS
 
-from kitaev.analytical import bdg_operator_split
 from kitaev.xai.internalisation import KITAEV_PROFILES
 
 
@@ -20,11 +19,7 @@ def test_card_names_the_recipe_loss_and_its_live_terms(name: str) -> None:
     recipe, card = RECIPES[name], CARDS[name]
     torch.manual_seed(0)
     loss_fn = recipe.build_loss(SMOKE_TWO_PHASE)
-    H_base, H_mu_diag, Xi = bdg_operator_split(N, hopping=T, pairing=DELTA)
-
-    _, metrics = loss_fn(
-        recipe.build_model(), torch.rand(8, 1) * 4.0, H_base, H_mu_diag, Xi, 0
-    )
+    _, metrics = loss_fn(recipe.build_model(), (torch.rand(8, 1) * 4.0,), 0)
 
     assert card.loss["class"] == recipe.loss_class == type(loss_fn).__name__
     assert set(card.loss["terms"]) <= set(metrics)

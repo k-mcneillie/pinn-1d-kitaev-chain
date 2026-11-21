@@ -6,12 +6,13 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
+from kitaev import EigenpairModel, Problem
 from kitaev.models.layers import init_siren_head_, siren_backbone
-from kitaev.training.loss import BaseLoss
-from kitaev.training.loss.losses import align_sign, batched_hamiltonian
+from kitaev.training.loss import Loss
+from kitaev.training.loss.losses import align_sign, batched_hamiltonian, bdg_operators
 
 
-class SirenPINNDualHead(nn.Module):
+class SirenPINNDualHead(EigenpairModel):
     """SIREN-based neural network with separate energy and eigenvector heads.
 
     This model represents a continuous surrogate for the spectral properties
@@ -289,14 +290,14 @@ class SirenPINNDualHead(nn.Module):
         return energy_pred, psi_pred
 
 
-class SemiSupervisedLoss(BaseLoss):
+class SemiSupervisedLoss(Loss):
     """Semi-supervised loss combining exact-label data terms with FSM/PH residuals.
 
     Intended for a dual-head model (e.g. ``SirenPINNDualHead``) that
     predicts both an energy ``E_pred`` and an eigenvector ``psi_pred``
-    for each mu. ``mu_batch`` is expected to be the concatenation of a
+    for each mu. ``mu`` is expected to be the concatenation of a
     labelled block followed by a label-free block: the first
-    ``energy_batch.shape[0]`` rows have known ``(E, psi)`` targets, and
+    ``energy.shape[0]`` rows have known ``(E, psi)`` targets, and
     any remaining rows do not. The physics residual terms are evaluated
     over the *entire* batch, since they require no ground truth, while
     the data terms are restricted to the labelled rows only.
@@ -312,7 +313,7 @@ class SemiSupervisedLoss(BaseLoss):
             MSE between predicted and exact energy, on labelled rows.
         loss_psi:
             MSE between predicted and exact eigenvector, on labelled
-            rows, with ``psi_batch``'s sign aligned to ``psi_pred``'s
+            rows, with ``psi``'s sign aligned to ``psi_pred``'s
             per row before the comparison — an eigenvector is only
             defined up to an overall sign, and nothing else in this
             loss breaks that ambiguity (see below), so this term must.
@@ -335,59 +336,49 @@ class SemiSupervisedLoss(BaseLoss):
     ``loss_psi`` are left unweighted throughout, since they are exact
     ground truth wherever they are available at all.
 
-    Passing ``energy_batch=None``/``psi_batch=None`` drops the two data
-    terms, leaving a pure label-free physics loss usable on an
-    unsupervised-only batch.
+    A batch without labels, ``(mu,)``, drops the two data terms, leaving a
+    pure label-free physics loss usable on an unsupervised-only batch.
 
     Attributes:
+        problem: The chain ``H(mu)`` is built for.
         anneal_duration: Number of epochs over which ``physics_weight``
             rises from ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
+        problem: Problem = Problem(),
+        *,
         anneal_duration: int = 2000,
     ) -> None:
-        """Initialises the loss with its annealing schedule.
+        """Initialise the loss with its chain and annealing schedule.
 
         Args:
+            problem: The chain ``H(mu)`` is built for.
             anneal_duration: Number of epochs over which
                 ``physics_weight`` rises from ``0.01`` to ``1.0``.
         """
+        self.problem = problem
         self.anneal_duration = anneal_duration
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Computes the semi-supervised loss and its component metrics for a batch.
+        """Compute the semi-supervised loss and its component metrics for a batch.
 
         Args:
             model: The dual-head model being trained. Must return a
-                ``(E_pred, psi_pred)`` tuple when called on ``mu_batch``.
-            mu_batch: Batch of mu values. Rows ``[:n_labeled]`` must
-                correspond, in order, to ``energy_batch``/``psi_batch``
-                when those are given.
-            H_base: Mu-independent part of the batched Hamiltonian.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives the full Hamiltonian
-                at a given mu.
-            Xi: Particle-hole symmetry operator.
+                ``(E_pred, psi_pred)`` tuple when called on ``mu``.
+            batch: ``(mu,)`` or ``(mu, energy, psi)``. ``energy``, shape
+                ``(n_labeled, 1)``, and ``psi``, shape
+                ``(n_labeled, 2 * n_sites)``, are the exact labels of the
+                first ``n_labeled`` rows of ``mu``. Without them the data
+                terms are off.
             epoch: Current epoch number, used to anneal
                 ``physics_weight``.
-            energy_batch: Exact energies for the labelled rows of
-                ``mu_batch``, shape ``(n_labeled, 1)``. ``None`` disables
-                ``loss_e``.
-            psi_batch: Exact eigenvectors for the labelled rows of
-                ``mu_batch``, shape ``(n_labeled, 2*n_sites)``. ``None``
-                disables ``loss_psi``.
 
         Returns:
             Tuple of ``(total_loss, metrics)``, where ``metrics``
@@ -399,8 +390,10 @@ class SemiSupervisedLoss(BaseLoss):
         else:
             physics_weight = 1.0
 
-        E_pred, psi_pred = model(mu_batch)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
+        mu = batch[0]
+        H_base, H_mu_diag, Xi = bdg_operators(self.problem, mu)
+        E_pred, psi_pred = model(mu)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         residual = H_psi - E_pred * psi_pred
@@ -411,15 +404,16 @@ class SemiSupervisedLoss(BaseLoss):
         ph_residual = H_Xi_psi + E_pred * Xi_psi
         loss_ph = torch.mean(ph_residual**2)
 
-        if energy_batch is not None and psi_batch is not None:
-            n_labeled = energy_batch.shape[0]
-            loss_e = torch.nn.functional.mse_loss(E_pred[:n_labeled], energy_batch)
+        if len(batch) >= 3:
+            energy, psi = batch[1], batch[2]
+            n_labeled = energy.shape[0]
+            loss_e = torch.nn.functional.mse_loss(E_pred[:n_labeled], energy)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi)
             )
         else:
-            loss_e = torch.zeros((), device=mu_batch.device)
-            loss_psi = torch.zeros((), device=mu_batch.device)
+            loss_e = torch.zeros((), device=mu.device)
+            loss_psi = torch.zeros((), device=mu.device)
 
         total_loss = loss_e + loss_psi + physics_weight * (loss_res + loss_ph)
 

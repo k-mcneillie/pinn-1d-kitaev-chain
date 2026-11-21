@@ -106,6 +106,7 @@ from _harness import (
     MU_GRID,
     N_LABELLED_TRAIN,
     N_LABELLED_VAL,
+    PROBLEM,
     RECIPES,
     SMOKE_LABELLED_BATCH,
     SMOKE_N_LABELLED_TRAIN,
@@ -128,7 +129,6 @@ from _recipe_cards import CARDS
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.training import TwoPhaseConfig
 from kitaev.visualisation import (
     build_model_error_band,
@@ -792,7 +792,7 @@ def rerender_seed_wavefunctions(
     in place. The rest of the per-seed set needs the training history,
     which is not checkpointed, so it is left untouched.
     """
-    hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
+    hamiltonian = PROBLEM.hamiltonian()
     two_sided = bool(MU_GRID.min() < 0)
     written: list[Path] = []
     for name in models:
@@ -847,7 +847,7 @@ def render_comparison_figures(
     """
     from kitaev.xai.loading import load_seed_checkpoints
 
-    hamiltonian = KitaevChainHamiltonian(n_sites=N, hopping=T, pairing=DELTA)
+    hamiltonian = PROBLEM.hamiltonian()
     out_dir = session_dir / "figures" / "comparison"
     out_dir.mkdir(parents=True, exist_ok=True)
 

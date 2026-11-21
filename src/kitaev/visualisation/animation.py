@@ -24,8 +24,8 @@ import torch
 from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.figure import Figure
 
+from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
 from kitaev.analytical import KitaevChainHamiltonian
-from kitaev.training.loss import chiral_pointwise_residual, nambu_pointwise_residual
 
 from .evaluation import model_dtype
 from .style import (
@@ -153,7 +153,7 @@ def build_wavefunction_movie(
 
     mu_frames = np.asarray(mu_frames, dtype=float)
     n_sites = hamiltonian.n_sites
-    hopping, pairing = hamiltonian.hopping, hamiltonian.pairing
+    problem = Problem(n_sites, hamiltonian.hopping, hamiltonian.pairing)
     split = n_sites
 
     particle_exact = np.zeros((mu_frames.size, n_sites))
@@ -180,13 +180,7 @@ def build_wavefunction_movie(
                 if model.basis == "chiral"
                 else nambu_pointwise_residual
             )
-            residual = residual_fn(
-                model.residual_model,
-                mu_tensor,
-                n_sites,
-                hopping=hopping,
-                pairing=pairing,
-            )
+            residual = residual_fn(model.residual_model, mu_tensor, problem)
         p_density, h_density = _sector_densities(psi_pred, n_sites)
         particle[model.label] = p_density
         hole[model.label] = h_density
@@ -199,7 +193,7 @@ def build_wavefunction_movie(
         particle=particle,
         hole=hole,
         residuals=residuals,
-        transition=2.0 * hopping,
+        transition=problem.transition,
     )
 
 

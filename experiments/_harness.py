@@ -7,9 +7,10 @@ is defined here once: the physical parameters and ``mu`` grid, the
 collocation mixture and two-phase schedule, the four model recipes, and the
 loaders each recipe trains on.
 
-Recipe builders take ``n_sites`` and ``delta`` with the study's ``N`` and
-``DELTA`` as defaults, so ``recipe.build_model()`` rebuilds the canonical
-model and ``recipe.build_model(n_sites)`` a rung of the ``N`` ladder.
+Recipe builders take a :class:`kitaev.Problem` with the study's chain,
+``PROBLEM``, as the default, so ``recipe.build_model()`` rebuilds the
+canonical model and ``recipe.build_model(Problem(n_sites=n))`` a rung of the
+``N`` ladder.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from accelerate import Accelerator
 from sesh import Session
 from torch.utils.data import DataLoader
 
-from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
+from kitaev import Problem
 from kitaev.data import SupervisedKitaevDataset
 from kitaev.models import (
     ChiralToBdGAdapter,
@@ -61,7 +62,8 @@ from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 N = 20
 T = 1.0
 DELTA = 0.5
-TRANSITION = 2.0 * T
+PROBLEM = Problem(N, T, DELTA)
+TRANSITION = PROBLEM.transition
 MU_GRID = np.linspace(-4.0, 4.0, 240)
 
 # --------------------------------------------------------------------------
@@ -186,9 +188,7 @@ def unsupervised_loaders(two_sided: bool, smoke: bool) -> LoaderBundle:
     )
 
 
-def semisupervised_loaders(
-    smoke: bool, n_sites: int = N, delta: float = DELTA
-) -> LoaderBundle:
+def semisupervised_loaders(smoke: bool, problem: Problem = PROBLEM) -> LoaderBundle:
     """Small labelled set + matched label-free collocation stream.
 
     Labels come from exact diagonalisation of the same ``FULL_REGIONS``
@@ -202,7 +202,7 @@ def semisupervised_loaders(
     label_batch = SMOKE_LABELLED_BATCH if smoke else LABELLED_BATCH
     steps = steps_per_epoch(smoke)
 
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    hamiltonian = problem.hamiltonian()
     train_dataset = SupervisedKitaevDataset(
         sampler=MuSampler(FULL_REGIONS),
         total_samples=n_train,
@@ -235,19 +235,19 @@ def semisupervised_loaders(
 class Recipe:
     """How to build, train and plot one model of the study.
 
-    The builders take ``n_sites`` / ``delta`` with the study's ``N`` /
-    ``DELTA`` as defaults. The provenance text for each model's ``sesh``
-    card lives in ``_recipe_cards.py``.
+    The builders take a :class:`kitaev.Problem`, ``PROBLEM`` by default.
+    The provenance text for each model's ``sesh`` card lives in
+    ``_recipe_cards.py``.
     """
 
     name: str
     two_sided: bool  # False -> trains on [0, 4t] with a structural fold
-    # Builders. n_sites / delta are keyword-only in practice: each builder
-    # takes the ones it needs and absorbs the rest.
-    build_model: Callable[..., Any]  # (n_sites=N) -> nn.Module
-    build_loss: Callable[..., Any]  # (TwoPhaseConfig, *, n_sites, delta)
-    build_adapt: Callable[..., Any]  # (model, *, n_sites, delta) -> (E, psi)
-    build_loaders: Callable[..., LoaderBundle]  # (smoke, *, n_sites, delta)
+    # Builders. Each takes the problem as its last argument, PROBLEM by
+    # default; a builder that does not need it absorbs it.
+    build_model: Callable[..., Any]  # (problem) -> nn.Module
+    build_loss: Callable[..., Any]  # (TwoPhaseConfig, problem) -> Loss
+    build_adapt: Callable[..., Any]  # (model, problem) -> EigenpairModel
+    build_loaders: Callable[..., LoaderBundle]  # (smoke, problem)
     loss_class: str
     plot_label: str  # legend label for the predicted curves in the figures
     component_keys: tuple[str, ...]  # loss-component series for plot_loss_history
@@ -280,11 +280,11 @@ RECIPES: dict[str, Recipe] = {
         name="structural_nambu",
         adam_epochs=9000,  # pilot: flat 9k -> 12k
         two_sided=False,
-        build_model=lambda n_sites=N: _siren(SirenPINNNambuFolded, 2 * n_sites),
-        build_loss=lambda _tp, **_: NambuFSMLoss(),
-        build_adapt=lambda m, n_sites=N, delta=DELTA: RayleighEnergyAdapter(
-            m, n_sites=n_sites, hopping=T, pairing=delta
+        build_model=lambda problem=PROBLEM: _siren(
+            SirenPINNNambuFolded, 2 * problem.n_sites
         ),
+        build_loss=lambda _tp, problem=PROBLEM: NambuFSMLoss(problem),
+        build_adapt=lambda m, problem=PROBLEM: RayleighEnergyAdapter(m, problem),
         build_loaders=lambda smoke, **_: unsupervised_loaders(
             two_sided=False, smoke=smoke
         ),
@@ -298,13 +298,9 @@ RECIPES: dict[str, Recipe] = {
         # pilot: settles by ~12k (E MAE ~3e-6, two orders under the pass bar)
         adam_epochs=12000,
         two_sided=False,
-        build_model=lambda n_sites=N: _siren(SirenPINNChiral, n_sites),
-        build_loss=lambda _tp, n_sites=N, delta=DELTA: ChiralFSMLoss(
-            n_sites=n_sites, hopping=T, pairing=delta
-        ),
-        build_adapt=lambda m, delta=DELTA, **_: ChiralToBdGAdapter(
-            m, hopping=T, pairing=delta
-        ),
+        build_model=lambda problem=PROBLEM: _siren(SirenPINNChiral, problem.n_sites),
+        build_loss=lambda _tp, problem=PROBLEM: ChiralFSMLoss(problem),
+        build_adapt=lambda m, problem=PROBLEM: ChiralToBdGAdapter(m, problem),
         build_loaders=lambda smoke, **_: unsupervised_loaders(
             two_sided=False, smoke=smoke
         ),
@@ -320,13 +316,11 @@ RECIPES: dict[str, Recipe] = {
         # no direct pilot; follows structural_nambu (same basis, softer loss)
         adam_epochs=9000,
         two_sided=True,
-        build_model=lambda n_sites=N: _siren(SirenPINN, 2 * n_sites),
-        build_loss=lambda tp, **_: PinnedFSMLoss(
-            anneal_duration=max(1, int(tp.adam_epochs * 2 / 3)),
+        build_model=lambda problem=PROBLEM: _siren(SirenPINN, 2 * problem.n_sites),
+        build_loss=lambda tp, problem=PROBLEM: PinnedFSMLoss(
+            problem, anneal_duration=max(1, int(tp.adam_epochs * 2 / 3))
         ),
-        build_adapt=lambda m, n_sites=N, delta=DELTA: RayleighEnergyAdapter(
-            m, n_sites=n_sites, hopping=T, pairing=delta
-        ),
+        build_adapt=lambda m, problem=PROBLEM: RayleighEnergyAdapter(m, problem),
         build_loaders=lambda smoke, **_: unsupervised_loaders(
             two_sided=True, smoke=smoke
         ),
@@ -340,13 +334,11 @@ RECIPES: dict[str, Recipe] = {
         name="semi_supervised",
         adam_epochs=4000,  # label-driven; converges early
         two_sided=True,
-        build_model=lambda n_sites=N: _siren(SirenPINN, 2 * n_sites),
-        build_loss=lambda tp, **_: SemiSupervisedFSMLoss(
-            anneal_duration=max(1, tp.adam_epochs // 3),
+        build_model=lambda problem=PROBLEM: _siren(SirenPINN, 2 * problem.n_sites),
+        build_loss=lambda tp, problem=PROBLEM: SemiSupervisedFSMLoss(
+            problem, anneal_duration=max(1, tp.adam_epochs // 3)
         ),
-        build_adapt=lambda m, n_sites=N, delta=DELTA: RayleighEnergyAdapter(
-            m, n_sites=n_sites, hopping=T, pairing=delta
-        ),
+        build_adapt=lambda m, problem=PROBLEM: RayleighEnergyAdapter(m, problem),
         build_loaders=semisupervised_loaders,
         loss_class="SemiSupervisedFSMLoss",
         plot_label="semi-sup (Rayleigh)",
@@ -406,8 +398,7 @@ def train(
     two_phase: TwoPhaseConfig,
     base_config: TrainerConfig,
     session: Session,
-    n_sites: int = N,
-    delta: float = DELTA,
+    problem: Problem = PROBLEM,
     smoke: bool = False,
     dtype: torch.dtype = torch.float32,
 ) -> TrainedRun:
@@ -423,22 +414,16 @@ def train(
     np.random.seed(seed)
     accelerator = Accelerator(cpu=dtype == torch.float64)
     device = accelerator.device
-    H_base, H_mu_diag, Xi = (
-        x.to(device)
-        for x in bdg_operator_split(n_sites, hopping=T, pairing=delta, dtype=dtype)
-    )
 
     def adapt(model: torch.nn.Module) -> Any:
-        return recipe.build_adapt(model, n_sites=n_sites, delta=delta)
+        return recipe.build_adapt(model, problem)
 
     with default_dtype(dtype):
-        model = recipe.build_model(n_sites)
-        loss_fn = recipe.build_loss(two_phase, n_sites=n_sites, delta=delta)
-        loaders = recipe.build_loaders(smoke, n_sites=n_sites, delta=delta)
+        model = recipe.build_model(problem)
+        loss_fn = recipe.build_loss(two_phase, problem)
+        loaders = recipe.build_loaders(smoke, problem=problem)
         probe = BdGEvaluationProbe(
-            n_sites=n_sites,
-            hopping=T,
-            pairing=delta,
+            problem,
             mu_grid=MU_GRID,
             every=2 if smoke else 50,
             session=session,
@@ -451,9 +436,6 @@ def train(
             model=model,
             loss_fn=loss_fn,
             train_loader=loaders.train,
-            H_base=H_base,
-            H_mu_diag=H_mu_diag,
-            Xi=Xi,
             two_phase=two_phase,
             base_config=base_config,
             callbacks=[probe],
@@ -482,8 +464,7 @@ def save_run_artefacts(
     seed: int,
     split_epoch: int,
     model_label: str,
-    n_sites: int = N,
-    delta: float = DELTA,
+    problem: Problem = PROBLEM,
 ) -> None:
     """Checkpoint the trained weights and render the standard per-run figures.
 
@@ -494,7 +475,7 @@ def save_run_artefacts(
     checkpoint_dir = session.path("checkpoints", *path)
     torch.save(run.model.state_dict(), checkpoint_dir / f"seed_{seed}.pt")
 
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
+    hamiltonian = problem.hamiltonian()
     floor_value = (
         fsm_convergence_floor(hamiltonian, MU_GRID, factor=recipe.fsm_floor_factor)
         if recipe.fsm_floor_factor is not None
@@ -522,8 +503,7 @@ def save_run_artefacts(
 def topo_density_maes(
     adapter: Any,
     *,
-    n_sites: int = N,
-    delta: float = DELTA,
+    problem: Problem = PROBLEM,
     device: Any = "cpu",
 ) -> tuple[float, float]:
     """Topological-phase site-density error: gauge-invariant vs raw.
@@ -553,8 +533,9 @@ def topo_density_maes(
     of the density error confined to the gauge degree of freedom.
     """
     adapter.eval()
-    hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
-    mu = MU_GRID[np.abs(MU_GRID) < TRANSITION]
+    n_sites = problem.n_sites
+    hamiltonian = problem.hamiltonian()
+    mu = MU_GRID[np.abs(MU_GRID) < problem.transition]
     with torch.no_grad():
         mu_tensor = torch.tensor(mu[:, None], dtype=model_dtype(adapter), device=device)
         psi = adapter(mu_tensor)[1].detach().cpu().numpy()

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import torch
 
-from kitaev.analytical import bdg_operator_split
+from kitaev import Problem
 from kitaev.models import SirenPINNChiral
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss import ChiralFSMLoss
 from kitaev.training.trainer import UnifiedTrainer
@@ -19,7 +19,7 @@ REGIONS = (
 )
 
 
-class _SpyCallback(TrainingCallback):
+class _SpyCallback(Callback):
     def __init__(self) -> None:
         self.calls: list[tuple[str, int]] = []
 
@@ -38,7 +38,7 @@ def _trainer(accelerator, make_session, callbacks, epochs: int = 3) -> UnifiedTr
         session=make_session(),
         accelerator=accelerator,
         model=model,
-        loss_fn=ChiralFSMLoss(n_sites=N_SITES),
+        loss_fn=ChiralFSMLoss(Problem(n_sites=N_SITES)),
         optimiser=torch.optim.AdamW(model.parameters(), lr=1e-3),
         config=TrainerConfig(epochs=epochs, print_freq=100, patience=None),
         callbacks=callbacks,
@@ -51,7 +51,7 @@ def test_trainer_invokes_callbacks_each_epoch_in_order(
     spy = _SpyCallback()
     trainer = _trainer(accelerator, make_session, [spy])
     loader = stream(MuSampler(REGIONS), batch_size=32, steps_per_epoch=2)
-    trainer.fit(loader, *bdg_operator_split(N_SITES, 1.0, 0.5))
+    trainer.fit(loader)
 
     assert spy.calls == [
         ("start", 1),
@@ -69,6 +69,6 @@ def test_trainer_advances_a_curriculum_sampler(accelerator, make_session) -> Non
     )
     trainer = _trainer(accelerator, make_session, [curriculum], epochs=2)
     loader = stream(curriculum, batch_size=32, steps_per_epoch=2)
-    trainer.fit(loader, *bdg_operator_split(N_SITES, 1.0, 0.5))
+    trainer.fit(loader)
 
     assert curriculum._active is curriculum.stages[1][1]

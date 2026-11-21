@@ -8,13 +8,15 @@ import numpy as np
 import pytest
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, chiral_block
+from kitaev import Problem
+from kitaev.analytical import chiral_block
 from kitaev.models import SirenPINNChiralFull
 from kitaev.training.loss import ChiralSVDLoss, chiral_svd_pointwise_residual
 
 N_SITES = 6
 HOPPING = 1.0
 PAIRING = 0.5
+PROBLEM = Problem(N_SITES, HOPPING, PAIRING)
 METRIC_KEYS = {
     "svd",
     "svd_weighted",
@@ -31,12 +33,12 @@ METRIC_KEYS = {
 @pytest.fixture
 def model() -> SirenPINNChiralFull:
     torch.manual_seed(0)
-    return SirenPINNChiralFull(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
+    return SirenPINNChiralFull(PROBLEM, hidden_features=8, hidden_layers=1)
 
 
 @pytest.fixture
 def loss_fn() -> ChiralSVDLoss:
-    return ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    return ChiralSVDLoss(PROBLEM)
 
 
 @pytest.fixture
@@ -115,7 +117,7 @@ class _ConstantFrame(torch.nn.Module):
 
 
 def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> None:
-    total_loss, metrics = loss_fn(model, mu_batch, None, None, None, epoch=0)
+    total_loss, metrics = loss_fn(model, (mu_batch,), 0)
 
     assert isinstance(total_loss, torch.Tensor)
     assert total_loss.shape == ()
@@ -132,7 +134,7 @@ def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> No
 
 
 def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
-    total_loss, _ = loss_fn(model, mu_batch, None, None, None, epoch=0)
+    total_loss, _ = loss_fn(model, (mu_batch,), 0)
     total_loss.backward()
 
     grads = [p.grad for p in model.parameters() if p.grad is not None]
@@ -140,13 +142,9 @@ def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
     assert any(torch.any(grad != 0) for grad in grads)
 
 
-def test_hamiltonian_operator_arguments_are_ignored(model, loss_fn, mu_batch) -> None:
-    dim = 2 * N_SITES
-    zeros = torch.zeros(dim, dim)
-    junk = torch.randn(dim, dim)
-
-    loss_a, metrics_a = loss_fn(model, mu_batch, zeros, zeros, zeros, epoch=0)
-    loss_b, metrics_b = loss_fn(model, mu_batch, junk, junk, junk, epoch=9999)
+def test_epoch_is_ignored_without_the_curriculum(model, loss_fn, mu_batch) -> None:
+    loss_a, metrics_a = loss_fn(model, (mu_batch,), 0)
+    loss_b, metrics_b = loss_fn(model, (mu_batch,), 9999)
 
     assert torch.equal(loss_a, loss_b)
     assert metrics_a == metrics_b
@@ -156,7 +154,7 @@ def test_exact_svd_drives_residual_and_orthogonality_to_zero(loss_fn) -> None:
     exact = _ExactSVD(N_SITES)
     mu_batch = torch.tensor([[0.5], [1.5], [2.5], [3.5]], dtype=torch.float64)
 
-    total_loss, metrics = loss_fn(exact, mu_batch, None, None, None, epoch=0)
+    total_loss, metrics = loss_fn(exact, (mu_batch,), 0)
 
     assert metrics["svd"] == pytest.approx(0.0, abs=1e-10)
     assert metrics["ortho_u"] == pytest.approx(0.0, abs=1e-10)
@@ -167,7 +165,7 @@ def test_exact_svd_drives_residual_and_orthogonality_to_zero(loss_fn) -> None:
 def test_exact_frames_reproduce_the_full_bdg_spectrum() -> None:
     """sort(cat([sigma, -sigma])) from the exact frames matches eigvalsh(H)."""
     exact = _ExactSVD(N_SITES)
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = PROBLEM.hamiltonian()
 
     for mu in (0.5, 1.5, 2.5, 3.5):
         _u, sigma, _v = exact(torch.tensor([[mu]], dtype=torch.float64))
@@ -177,10 +175,8 @@ def test_exact_frames_reproduce_the_full_bdg_spectrum() -> None:
 
 
 def test_gauge_term_is_active_only_when_weighted(model, mu_batch) -> None:
-    weighted = ChiralSVDLoss(
-        n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING, gauge_weight=1e-2
-    )
-    total_loss, metrics = weighted(model, mu_batch, None, None, None, epoch=0)
+    weighted = ChiralSVDLoss(PROBLEM, gauge_weight=1e-2)
+    total_loss, metrics = weighted(model, (mu_batch,), 0)
 
     assert metrics["gauge_wt"] == 1e-2
     assert metrics["gauge"] > 0.0
@@ -189,7 +185,7 @@ def test_gauge_term_is_active_only_when_weighted(model, mu_batch) -> None:
     # A frame that does not move with mu makes the smoothness term vanish.
     constant = _ConstantFrame(N_SITES)
     mu64 = mu_batch.double()
-    _total, const_metrics = weighted(constant, mu64, None, None, None, epoch=0)
+    _total, const_metrics = weighted(constant, (mu64,), 0)
     assert const_metrics["gauge"] == pytest.approx(0.0, abs=1e-12)
 
 
@@ -198,9 +194,7 @@ def test_pointwise_residual_shape_and_exact_frames(loss_fn) -> None:
     exact = _ExactSVD(N_SITES)
     mu_batch = torch.tensor([[0.4], [1.9], [3.3]], dtype=torch.float64)
 
-    residual = chiral_svd_pointwise_residual(
-        exact, mu_batch, N_SITES, hopping=HOPPING, pairing=PAIRING
-    )
+    residual = chiral_svd_pointwise_residual(exact, mu_batch, PROBLEM)
 
     assert residual.shape == (3,)
     assert torch.all(residual >= 0.0)
@@ -222,44 +216,38 @@ def test_pointwise_residual_shape_and_exact_frames(loss_fn) -> None:
 )
 def test_invalid_configuration_raises(kwargs) -> None:
     with pytest.raises(ValueError):
-        ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING, **kwargs)
+        ChiralSVDLoss(PROBLEM, **kwargs)
 
 
 def test_reweighting_leaves_the_raw_residual_and_the_exact_case_untouched() -> None:
     mu_batch = torch.tensor([[0.5], [1.5], [2.5]], dtype=torch.float64)
-    plain = ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
-    reweighted = ChiralSVDLoss(
-        n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING, reweight_eps=1e-2
-    )
+    plain = ChiralSVDLoss(PROBLEM)
+    reweighted = ChiralSVDLoss(PROBLEM, reweight_eps=1e-2)
     corrupt = _PerturbedExactSVD(N_SITES, column=0, delta=1e-3)
 
-    _l_plain, m_plain = plain(corrupt, mu_batch, None, None, None, epoch=0)
-    _l_rw, m_rw = reweighted(corrupt, mu_batch, None, None, None, epoch=0)
+    _l_plain, m_plain = plain(corrupt, (mu_batch,), 0)
+    _l_rw, m_rw = reweighted(corrupt, (mu_batch,), 0)
 
     # The reported raw Frobenius residual is independent of the reweighting.
     assert m_rw["svd"] == pytest.approx(m_plain["svd"], rel=1e-9)
     assert m_rw["reweight_eps"] == 1e-2
 
     # Exact frames still drive the weighted objective to zero.
-    _l_exact, m_exact = reweighted(
-        _ExactSVD(N_SITES), mu_batch, None, None, None, epoch=0
-    )
+    _l_exact, m_exact = reweighted(_ExactSVD(N_SITES), (mu_batch,), 0)
     assert m_exact["svd_weighted"] == pytest.approx(0.0, abs=1e-10)
 
 
 def test_reweighting_rebalances_error_away_from_the_large_sigma_column() -> None:
     mu_batch = torch.tensor([[1.5]], dtype=torch.float64)
-    plain = ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
-    reweighted = ChiralSVDLoss(
-        n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING, reweight_eps=1e-2
-    )
+    plain = ChiralSVDLoss(PROBLEM)
+    reweighted = ChiralSVDLoss(PROBLEM, reweight_eps=1e-2)
     small_bad = _PerturbedExactSVD(N_SITES, column=N_SITES - 1, delta=1e-3)
     big_bad = _PerturbedExactSVD(N_SITES, column=0, delta=1e-3)
 
-    _l, m_small_plain = plain(small_bad, mu_batch, None, None, None, epoch=0)
-    _l, m_big_plain = plain(big_bad, mu_batch, None, None, None, epoch=0)
-    _l, m_small_rw = reweighted(small_bad, mu_batch, None, None, None, epoch=0)
-    _l, m_big_rw = reweighted(big_bad, mu_batch, None, None, None, epoch=0)
+    _l, m_small_plain = plain(small_bad, (mu_batch,), 0)
+    _l, m_big_plain = plain(big_bad, (mu_batch,), 0)
+    _l, m_small_rw = reweighted(small_bad, (mu_batch,), 0)
+    _l, m_big_rw = reweighted(big_bad, (mu_batch,), 0)
 
     # Plain: the same frame error costs far more on the large-sigma column,
     # so the smallest triple is comparatively starved.
@@ -271,13 +259,11 @@ def test_reweighting_rebalances_error_away_from_the_large_sigma_column() -> None
 
 
 def test_curriculum_fraction_schedule() -> None:
-    disabled = ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    disabled = ChiralSVDLoss(PROBLEM)
     assert disabled._curriculum_fraction(0) == 1.0
 
     loss = ChiralSVDLoss(
-        n_sites=N_SITES,
-        hopping=HOPPING,
-        pairing=PAIRING,
+        PROBLEM,
         curriculum_triples=2,
         curriculum_hold=100,
         curriculum_ramp=200,
@@ -293,9 +279,7 @@ def test_curriculum_fraction_schedule() -> None:
 def test_curriculum_excludes_and_then_readmits_the_smallest_triple() -> None:
     mu_batch = torch.tensor([[0.5], [1.5], [2.5]], dtype=torch.float64)
     loss = ChiralSVDLoss(
-        n_sites=N_SITES,
-        hopping=HOPPING,
-        pairing=PAIRING,
+        PROBLEM,
         curriculum_triples=1,
         curriculum_hold=100,
         curriculum_ramp=100,
@@ -306,22 +290,20 @@ def test_curriculum_excludes_and_then_readmits_the_smallest_triple() -> None:
 
     # During the hold the smallest triple carries zero weight, so an error
     # confined to it is invisible to the optimised objective ...
-    _l, m_hold = loss(small_bad, mu_batch, None, None, None, epoch=0)
+    _l, m_hold = loss(small_bad, (mu_batch,), 0)
     assert m_hold["curriculum_wt"] == 0.0
     assert m_hold["svd"] > 1e-8
     assert m_hold["svd_weighted"] == pytest.approx(0.0, abs=1e-12)
 
     # ... while an error on a bulk column is unaffected by the curriculum.
-    _l, m_hold_big = loss(big_bad, mu_batch, None, None, None, epoch=0)
-    _l, m_ref_big = ChiralSVDLoss(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)(
-        big_bad, mu_batch, None, None, None, epoch=0
-    )
+    _l, m_hold_big = loss(big_bad, (mu_batch,), 0)
+    _l, m_ref_big = ChiralSVDLoss(PROBLEM)(big_bad, (mu_batch,), 0)
     assert m_hold_big["svd_weighted"] == pytest.approx(
         m_ref_big["svd_weighted"], rel=1e-9
     )
 
     # After the ramp every triple is back at full weight.
-    _l, m_done = loss(small_bad, mu_batch, None, None, None, epoch=10_000)
+    _l, m_done = loss(small_bad, (mu_batch,), 10_000)
     assert m_done["curriculum_wt"] == 1.0
     assert m_done["svd_weighted"] == pytest.approx(m_done["svd"], rel=1e-9)
 

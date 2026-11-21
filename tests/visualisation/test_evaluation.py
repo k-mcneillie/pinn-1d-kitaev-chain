@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import RayleighEnergyAdapter, SirenPINN
 from kitaev.visualisation.evaluation import (
@@ -29,7 +30,7 @@ def hamiltonian() -> KitaevChainHamiltonian:
 @pytest.fixture
 def e_psi_model() -> RayleighEnergyAdapter:
     model = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-    return RayleighEnergyAdapter(model, n_sites=N_SITES, hopping=1.0, pairing=0.5)
+    return RayleighEnergyAdapter(model, Problem(n_sites=N_SITES))
 
 
 def test_sweep_spectrum_edge_weight_matches_manual_diagonalisation(

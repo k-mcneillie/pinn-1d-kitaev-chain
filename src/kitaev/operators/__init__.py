@@ -1,4 +1,4 @@
-"""Neural operators for the Kitaev chain: ``(mu, delta, N) -> (u, v)``."""
+"""Neural operators for the Kitaev chain: ``(mu, pairing, N) -> (u, v)``."""
 
 from .evaluation import (
     OperatorCase,

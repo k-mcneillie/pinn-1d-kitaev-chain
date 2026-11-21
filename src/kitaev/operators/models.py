@@ -1,8 +1,8 @@
 """Neural operators for the smallest singular pair of the Kitaev-chain block.
 
-The models learn the map ``(mu, delta, N) -> (u, v)``, the left and right
+The models learn the map ``(mu, pairing, N) -> (u, v)``, the left and right
 singular vectors of the smallest singular value of the ``N x N`` chiral
-block ``h(mu; delta, N)`` (see :func:`kitaev.analytical.chiral_block`). This
+block ``h(mu; pairing, N)`` (see :func:`kitaev.analytical.chiral_block`). This
 is the target of :class:`kitaev.models.SirenPINNChiral`, extended from one
 fixed chain to a family of chains. The architectures differ in how they
 treat the chain length:
@@ -52,6 +52,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
+from kitaev import EigenpairModel
 from kitaev.analytical import chiral_block_batched, resolve_singular_branch
 from kitaev.models.layers import init_siren_head_, siren_backbone
 
@@ -154,7 +155,7 @@ class ModifiedMLP(nn.Module):
 
 
 class ChiralDeepONet(nn.Module):
-    """DeepONet for ``(mu, delta, N) -> (u, v)``.
+    """DeepONet for ``(mu, pairing, N) -> (u, v)``.
 
     An unstacked DeepONet with the split-branch treatment of several outputs
     (Lu et al. 2022; DeepXDE's ``split_branch``): one branch network maps
@@ -162,13 +163,13 @@ class ChiralDeepONet(nn.Module):
     ``p`` basis values, and each output is a coefficient-weighted sum of the
     shared basis plus a learned bias,
 
-        u_n = sum_k b^u_k(mu, delta, N) tau_k(n; N) + b0_u,
+        u_n = sum_k b^u_k(mu, pairing, N) tau_k(n; N) + b0_u,
 
     and likewise ``v`` with the second half of the coefficients.
 
-    - **Branch:** a SIREN on ``(|mu| / mu_scale, delta, N / n_ref)``, the
+    - **Branch:** a SIREN on ``(|mu| / mu_scale, pairing, N / n_ref)``, the
       backbone of :class:`~kitaev.models.SirenPINNChiral`. At a single
-      ``(N, delta)`` with a one-hot trunk (``p = N``, ``tau_k(n) = [k = n]``)
+      ``(N, pairing)`` with a one-hot trunk (``p = N``, ``tau_k(n) = [k = n]``)
       this model is exactly that chiral PINN, so the operator strictly
       generalises it.
     - **Trunk:** a :class:`ModifiedMLP` on per-site features
@@ -243,17 +244,17 @@ class ChiralDeepONet(nn.Module):
         """Predict the singular pair for a parameter batch.
 
         Args:
-            params: A ``(batch_size, 3)`` batch ``(mu, delta, N)`` with one
+            params: A ``(batch_size, 3)`` batch ``(mu, pairing, N)`` with one
                 shared ``N`` (see :mod:`kitaev.operators.params`).
 
         Returns:
             ``(u, v)``, each of shape ``(batch_size, N)`` and unit norm.
         """
-        mu, delta, n_sites = split_params(params)
+        mu, pairing, n_sites = split_params(params)
         branch_in = torch.cat(
             [
                 mu.abs() / self.mu_scale,
-                delta,
+                pairing,
                 torch.full_like(mu, n_sites / self.n_ref),
             ],
             dim=1,
@@ -271,13 +272,13 @@ class ChiralDeepONet(nn.Module):
 
 
 def _scalar_channels(
-    mu: torch.Tensor, delta: torch.Tensor, n_sites: int, mu_scale: float
+    mu: torch.Tensor, pairing: torch.Tensor, n_sites: int, mu_scale: float
 ) -> list[torch.Tensor]:
-    """The constant channels ``|mu| / mu_scale`` and ``delta`` over ``N`` sites."""
+    """The constant channels ``|mu| / mu_scale`` and ``pairing`` over ``N`` sites."""
     batch = mu.shape[0]
     return [
         (mu.abs() / mu_scale).expand(batch, n_sites),
-        delta.expand(batch, n_sites),
+        pairing.expand(batch, n_sites),
     ]
 
 
@@ -340,7 +341,7 @@ class ChiralFNO1d(nn.Module):
     """Fourier neural operator on the chain's site axis, ``-> (u, v)``.
 
     The input is a field over the ``N`` sites with channels
-    ``(|mu| / mu_scale, delta, left-end indicator, right-end indicator)``,
+    ``(|mu| / mu_scale, pairing, left-end indicator, right-end indicator)``,
     plus the grid coordinate ``n / (N - 1)`` when ``grid_embedding`` is set
     (the reference library's default positional embedding). The chain
     length enters only as the length of this field.
@@ -455,10 +456,10 @@ class ChiralFNO1d(nn.Module):
         return max(math.ceil(self.padding_fraction * n_sites), self.min_padding)
 
     def input_field(
-        self, mu: torch.Tensor, delta: torch.Tensor, n_sites: int
+        self, mu: torch.Tensor, pairing: torch.Tensor, n_sites: int
     ) -> torch.Tensor:
         """The ``(batch_size, channels, N)`` input field."""
-        channels = _scalar_channels(mu, delta, n_sites, self.mu_scale)
+        channels = _scalar_channels(mu, pairing, n_sites, self.mu_scale)
         channels += _end_channels(mu, n_sites)
         if self.grid_embedding:
             channels.append(_grid_channel(mu, n_sites))
@@ -468,14 +469,14 @@ class ChiralFNO1d(nn.Module):
         """Predict the singular pair for a parameter batch.
 
         Args:
-            params: A ``(batch_size, 3)`` batch ``(mu, delta, N)`` with one
+            params: A ``(batch_size, 3)`` batch ``(mu, pairing, N)`` with one
                 shared ``N``.
 
         Returns:
             ``(u, v)``, each of shape ``(batch_size, N)`` and unit norm.
         """
-        mu, delta, n_sites = split_params(params)
-        out = self.stack(self.input_field(mu, delta, n_sites), self.padding(n_sites))
+        mu, pairing, n_sites = split_params(params)
+        out = self.stack(self.input_field(mu, pairing, n_sites), self.padding(n_sites))
         u, v = _pair_from_output(out, tie_reflection=self.tie_reflection)
         return apply_mu_fold(mu, u, v, represent=self.represent)
 
@@ -496,12 +497,12 @@ class TwoScaleFNO1d(nn.Module):
     Each kind has a coordinate in which a longer chain is no extrapolation,
     and each branch works in one of them:
 
-    - the **chain branch** sees ``(|mu|, delta, x)`` and uses the reference
+    - the **chain branch** sees ``(|mu|, pairing, x)`` and uses the reference
       FNO's bin-indexed weights with padding proportional to ``N`` and no
       local path. In ``x`` a longer chain is a finer grid on the same
       domain, the refinement under which an FNO is discretisation-invariant
       (up to aliasing and the rounding of the padding to whole sites);
-    - the **site branch** sees ``(|mu|, delta, end indicators)`` and uses
+    - the **site branch** sees ``(|mu|, pairing, end indicators)`` and uses
       wavenumber-basis weights, a kernel-3 local path and a fixed padding in
       sites. It is translation-equivariant in site units away from the
       ends. With ``M`` wavenumber nodes each spectral kernel is concentrated
@@ -616,7 +617,7 @@ class TwoScaleFNO1d(nn.Module):
         """The raw output field of each active branch, before the sum.
 
         Args:
-            params: A ``(batch_size, 3)`` batch ``(mu, delta, N)`` with one
+            params: A ``(batch_size, 3)`` batch ``(mu, pairing, N)`` with one
                 shared ``N``.
 
         Returns:
@@ -624,8 +625,8 @@ class TwoScaleFNO1d(nn.Module):
             shape ``(batch_size, 1 or 2, N)``. The fields are those of the
             represented half of the ``mu`` axis (no reflection applied).
         """
-        mu, delta, n_sites = split_params(params)
-        scalars = _scalar_channels(mu, delta, n_sites, self.mu_scale)
+        mu, pairing, n_sites = split_params(params)
+        scalars = _scalar_channels(mu, pairing, n_sites, self.mu_scale)
         outputs = {}
         if self.chain is not None:
             field = torch.stack([*scalars, _grid_channel(mu, n_sites)], dim=1)
@@ -639,7 +640,7 @@ class TwoScaleFNO1d(nn.Module):
         """Predict the singular pair for a parameter batch.
 
         Args:
-            params: A ``(batch_size, 3)`` batch ``(mu, delta, N)`` with one
+            params: A ``(batch_size, 3)`` batch ``(mu, pairing, N)`` with one
                 shared ``N``.
 
         Returns:
@@ -651,14 +652,14 @@ class TwoScaleFNO1d(nn.Module):
         return apply_mu_fold(mu, u, v, represent=self.represent)
 
 
-class OperatorToBdGAdapter(nn.Module):
+class OperatorToBdGAdapter(EigenpairModel):
     """Presents a chiral operator as an ``(E, psi)`` model.
 
     The operator counterpart of :class:`kitaev.models.ChiralToBdGAdapter`:
     ``E`` is the Rayleigh quotient ``u^T h v`` placed on the ``E >= 0``
     branch by :func:`kitaev.analytical.resolve_singular_branch`, and ``psi``
     the Nambu-basis eigenvector ``((u + v) / 2, (u - v) / 2)``, with ``h``
-    rebuilt from each row's ``(mu, delta)`` at the batch's ``N``.
+    rebuilt from each row's ``(mu, pairing)`` at the batch's ``N``.
 
     Attributes:
         model: The wrapped operator.
@@ -679,9 +680,9 @@ class OperatorToBdGAdapter(nn.Module):
 
     def forward(self, params: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Return ``(E_pred, psi_pred)`` of shapes ``(B, 1)`` and ``(B, 2N)``."""
-        mu, delta, n_sites = split_params(params)
+        mu, pairing, n_sites = split_params(params)
         u, v = self.model(params)
-        h_batch = chiral_block_batched(mu, n_sites, self.hopping, delta)
+        h_batch = chiral_block_batched(mu, n_sites, self.hopping, pairing)
         u, v, _h_v, energy = resolve_singular_branch(u, v, h_batch)
         psi = torch.cat([(u + v) / 2.0, (u - v) / 2.0], dim=1)
         return energy, psi

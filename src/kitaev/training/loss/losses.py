@@ -1,20 +1,54 @@
 from __future__ import annotations
 
+from functools import cache
+
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import (
+    bdg_operator_split,
     chiral_block_batched,
     chiral_block_matvec,
 )
 
-from .base import BaseLoss
+from .base import Loss
 
 
 def batched_hamiltonian(
-    H_base: torch.Tensor, H_mu_diag: torch.Tensor, mu_batch: torch.Tensor
+    H_base: torch.Tensor, H_mu_diag: torch.Tensor, mu: torch.Tensor
 ) -> torch.Tensor:
     """``H(mu) = H_base + mu * H_mu_diag`` for a ``(B, 1)`` batch: ``(B, 2N, 2N)``."""
-    return H_base.unsqueeze(0) + mu_batch.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+    return H_base.unsqueeze(0) + mu.unsqueeze(-1) * H_mu_diag.unsqueeze(0)
+
+
+def bdg_operators(
+    problem: Problem, like: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return ``problem``'s ``(H_base, H_mu_diag, Xi)`` on ``like``'s device and dtype.
+
+    Built by :func:`kitaev.analytical.bdg_operator_split` once per problem,
+    device and dtype, then reused. See kitaev/training/README.md, Design
+    notes: The Nambu losses' operators.
+
+    Args:
+        problem: The chain.
+        like: Any tensor on the target device, in the target dtype.
+
+    Returns:
+        ``(H_base, H_mu_diag, Xi)``, each of shape ``(2N, 2N)``.
+    """
+    return _bdg_operators(problem, like.device, like.dtype)
+
+
+@cache
+def _bdg_operators(
+    problem: Problem, device: torch.device, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Build and cache :func:`bdg_operators` for one key."""
+    H_base, H_mu_diag, Xi = bdg_operator_split(
+        problem.n_sites, problem.hopping, problem.pairing, dtype=dtype
+    )
+    return H_base.to(device), H_mu_diag.to(device), Xi.to(device)
 
 
 def align_sign(psi_pred: torch.Tensor, psi_target: torch.Tensor) -> torch.Tensor:
@@ -33,7 +67,7 @@ def align_sign(psi_pred: torch.Tensor, psi_target: torch.Tensor) -> torch.Tensor
     return sign * psi_target
 
 
-class PinnedFSMLoss(BaseLoss):
+class PinnedFSMLoss(Loss):
     """Physics loss combining an FSM residual with a pinned-eigenstate term.
 
     Penalises deviation from a zero-energy eigenstate of the batched
@@ -44,41 +78,40 @@ class PinnedFSMLoss(BaseLoss):
     residual term are also included.
 
     Attributes:
+        problem: The chain ``H(mu)`` is built for.
         anneal_duration: Number of epochs over which ``pin_weight``
             decays from ``1.0`` to ``0.01``.
     """
 
     def __init__(
         self,
+        problem: Problem = Problem(),
+        *,
         anneal_duration: int = 2000,
     ) -> None:
-        """Initialises the loss with its annealing schedule.
+        """Initialise the loss with its chain and annealing schedule.
 
         Args:
+            problem: The chain ``H(mu)`` is built for.
             anneal_duration: Number of epochs over which ``pin_weight``
                 decays from ``1.0`` to ``0.01``.
         """
+        self.problem = problem
         self.anneal_duration = anneal_duration
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Computes the pinned-FSM loss and its component metrics for a batch.
+        """Compute the pinned-FSM loss and its component metrics for a batch.
 
         Args:
-            model: The model being trained.
-            mu_batch: Batch of mu values.
-            H_base: Mu-independent part of the batched Hamiltonian.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives the full Hamiltonian
-                at a given mu.
-            Xi: Particle-hole symmetry operator.
+            model: The model being trained. Must return a unit-norm Nambu
+                eigenvector, shape ``(batch_size, 2 * n_sites)``.
+            batch: ``(mu, ...)`` with ``mu`` of shape ``(batch_size, 1)``;
+                anything after ``mu`` is ignored.
             epoch: Current epoch number, used to anneal ``pin_weight``.
 
         Returns:
@@ -91,8 +124,10 @@ class PinnedFSMLoss(BaseLoss):
         else:
             pin_weight = 0.01
 
-        psi_pred = model(mu_batch)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
+        mu = batch[0]
+        H_base, H_mu_diag, Xi = bdg_operators(self.problem, mu)
+        psi_pred = model(mu)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -117,7 +152,7 @@ class PinnedFSMLoss(BaseLoss):
         }
 
 
-class NambuFSMLoss(BaseLoss):
+class NambuFSMLoss(Loss):
     """Minimal folded-spectrum loss on the Nambu-basis BdG Hamiltonian.
 
     The two-term, schedule-free physics loss for a single-head model that
@@ -154,20 +189,25 @@ class NambuFSMLoss(BaseLoss):
       sign-alignment to the reference, not by a training penalty. The
       reported ``lam_mean`` is therefore ``mean(|E_R|)``.
 
-    ``Xi`` and ``epoch`` are accepted to match the :class:`BaseLoss` call
-    contract but are unused: this loss has no ``Xi`` term and no schedule.
+    ``epoch`` is accepted for the :class:`Loss` contract but unused: this
+    loss has no schedule.
+
+    Attributes:
+        problem: The chain ``H(mu)`` is built for.
     """
 
-    def __init__(self) -> None:
-        """Initialise the loss. Takes no arguments: no schedule, no weights."""
+    def __init__(self, problem: Problem = Problem()) -> None:
+        """Initialise the loss with its chain; it has no schedule or weights.
+
+        Args:
+            problem: The chain ``H(mu)`` is built for.
+        """
+        self.problem = problem
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the folded-spectrum loss and its components for a batch.
@@ -175,12 +215,9 @@ class NambuFSMLoss(BaseLoss):
         Args:
             model: The model being trained. Must return a
                 ``(batch_size, 2N)`` unit-norm Nambu eigenvector when
-                called on ``mu_batch``.
-            mu_batch: Batch of mu values, shape ``(batch_size, 1)``.
-            H_base: Mu-independent part of the batched Hamiltonian.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives ``H(mu)``.
-            Xi: Unused (kept for the :class:`BaseLoss` contract).
+                called on ``mu``.
+            batch: ``(mu, ...)`` with ``mu`` of shape ``(batch_size, 1)``;
+                anything after ``mu`` is ignored.
             epoch: Unused (this loss has no annealing schedule).
 
         Returns:
@@ -188,10 +225,12 @@ class NambuFSMLoss(BaseLoss):
             two loss components and the mean absolute Rayleigh-quotient
             energy.
         """
-        del Xi, epoch
+        del epoch
 
-        psi_pred = model(mu_batch)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
+        mu = batch[0]
+        H_base, H_mu_diag, _Xi = bdg_operators(self.problem, mu)
+        psi_pred = model(mu)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -208,7 +247,7 @@ class NambuFSMLoss(BaseLoss):
         }
 
 
-class SemiSupervisedFSMLoss(BaseLoss):
+class SemiSupervisedFSMLoss(Loss):
     """Label-anchored folded-spectrum loss for a single-head Nambu model.
 
     The label-free, single-head, Rayleigh-quotient counterpart of
@@ -220,8 +259,8 @@ class SemiSupervisedFSMLoss(BaseLoss):
     ``E_R = psi_pred^T H(mu) psi_pred`` -- exactly the energy mechanism of
     :class:`NambuFSMLoss`, :class:`PinnedFSMLoss` and :class:`ChiralFSMLoss`.
 
-    ``mu_batch`` is expected to be the concatenation of a labelled block
-    followed by a label-free block: the first ``energy_batch.shape[0]``
+    ``mu`` is expected to be the concatenation of a labelled block
+    followed by a label-free block: the first ``energy.shape[0]``
     rows carry exact ``(E, psi)`` targets, the rest do not. The two physics
     residual terms are evaluated over the *whole* batch; the two data terms
     are restricted to the labelled rows::
@@ -263,9 +302,9 @@ class SemiSupervisedFSMLoss(BaseLoss):
     ``loss_e``/``loss_psi`` are left unweighted throughout, being exact
     ground truth wherever they are available at all.
 
-    Passing ``energy_batch=None``/``psi_batch=None`` drops the two data
-    terms, leaving a pure label-free ``w_phys * (loss_fsm + loss_var)``
-    physics loss usable on an unsupervised-only batch.
+    A batch without labels, ``(mu,)``, drops the two data terms, leaving a
+    pure label-free ``w_phys * (loss_fsm + loss_var)`` physics loss usable on
+    an unsupervised-only batch.
 
     Dropped relative to :class:`~kitaev.explorations.SemiSupervisedLoss`:
 
@@ -277,58 +316,46 @@ class SemiSupervisedFSMLoss(BaseLoss):
       term, so it carries no independent gradient (see
       ``docs/markdown/derivations/particle-hole-redundancy.md``).
 
-    ``Xi`` is accepted only for the :class:`BaseLoss` call contract and is
-    unused: this loss has no ``Xi`` term.
-
     Attributes:
+        problem: The chain ``H(mu)`` is built for.
         anneal_duration: Number of epochs over which ``w_phys`` rises from
             ``0.01`` to ``1.0``.
     """
 
     def __init__(
         self,
+        problem: Problem = Problem(),
+        *,
         anneal_duration: int = 2000,
     ) -> None:
-        """Initialises the loss with its annealing schedule.
+        """Initialise the loss with its chain and annealing schedule.
 
         Args:
+            problem: The chain ``H(mu)`` is built for.
             anneal_duration: Number of epochs over which ``w_phys`` rises
                 from ``0.01`` to ``1.0``.
         """
+        self.problem = problem
         self.anneal_duration = anneal_duration
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
-        energy_batch: torch.Tensor | None = None,
-        psi_batch: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Computes the label-anchored folded-spectrum loss for a batch.
+        """Compute the label-anchored folded-spectrum loss for a batch.
 
         Args:
             model: The single-head model being trained. Must return a
                 ``(batch_size, 2N)`` unit-norm Nambu eigenvector when
-                called on ``mu_batch`` (e.g.
-                :class:`kitaev.models.SirenPINN`).
-            mu_batch: Batch of mu values, shape ``(batch_size, 1)``. Rows
-                ``[:n_labeled]`` must correspond, in order, to
-                ``energy_batch``/``psi_batch`` when those are given.
-            H_base: Mu-independent part of the batched Hamiltonian.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives ``H(mu)``.
-            Xi: Unused (kept for the :class:`BaseLoss` contract).
+                called on ``mu`` (e.g. :class:`kitaev.models.SirenPINN`).
+            batch: ``(mu,)`` or ``(mu, energy, psi)``. ``mu`` has shape
+                ``(batch_size, 1)``; ``energy``, shape ``(n_labeled, 1)``,
+                and ``psi``, shape ``(n_labeled, 2 * n_sites)``, are the
+                exact labels of the first ``n_labeled`` rows of ``mu``.
+                Without them the data terms are off.
             epoch: Current epoch number, used to anneal ``w_phys``.
-            energy_batch: Exact energies for the labelled rows of
-                ``mu_batch``, shape ``(n_labeled, 1)``. ``None`` disables
-                ``loss_e``.
-            psi_batch: Exact eigenvectors for the labelled rows of
-                ``mu_batch``, shape ``(n_labeled, 2 * n_sites)``. ``None``
-                disables ``loss_psi``.
 
         Returns:
             Tuple of ``(total_loss, metrics)``, where ``metrics`` holds the
@@ -336,15 +363,15 @@ class SemiSupervisedFSMLoss(BaseLoss):
             Rayleigh-quotient energy (``lam_mean``) and the current
             ``physics_wt``.
         """
-        del Xi
-
         if epoch < self.anneal_duration:
             physics_weight = 0.01 + 0.99 * (epoch / self.anneal_duration)
         else:
             physics_weight = 1.0
 
-        psi_pred = model(mu_batch)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu_batch)
+        mu = batch[0]
+        H_base, H_mu_diag, _Xi = bdg_operators(self.problem, mu)
+        psi_pred = model(mu)
+        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
 
         H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
         loss_fsm = torch.mean(H_psi**2)
@@ -352,15 +379,16 @@ class SemiSupervisedFSMLoss(BaseLoss):
         E_rayleigh = torch.sum(psi_pred * H_psi, dim=1, keepdim=True)
         loss_var = torch.mean((H_psi - E_rayleigh * psi_pred) ** 2)
 
-        if energy_batch is not None and psi_batch is not None:
-            n_labeled = energy_batch.shape[0]
-            loss_e = torch.nn.functional.mse_loss(E_rayleigh[:n_labeled], energy_batch)
+        if len(batch) >= 3:
+            energy, psi = batch[1], batch[2]
+            n_labeled = energy.shape[0]
+            loss_e = torch.nn.functional.mse_loss(E_rayleigh[:n_labeled], energy)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi_batch)
+                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi)
             )
         else:
-            loss_e = torch.zeros((), device=mu_batch.device)
-            loss_psi = torch.zeros((), device=mu_batch.device)
+            loss_e = torch.zeros((), device=mu.device)
+            loss_psi = torch.zeros((), device=mu.device)
 
         total_loss = loss_e + loss_psi + physics_weight * (loss_fsm + loss_var)
 
@@ -374,7 +402,7 @@ class SemiSupervisedFSMLoss(BaseLoss):
         }
 
 
-class ChiralFSMLoss(BaseLoss):
+class ChiralFSMLoss(Loss):
     """Folded-spectrum loss on the Majorana-basis chiral block ``h(mu)``.
 
     Intended for :class:`kitaev.models.SirenPINNChiral`, which returns the
@@ -411,42 +439,25 @@ class ChiralFSMLoss(BaseLoss):
     :func:`kitaev.analytical.resolve_singular_branch` fixes the branch at
     reconstruction time.
 
-    ``H_base``, ``H_mu_diag``, ``Xi`` and ``epoch`` are accepted to match the
-    :class:`BaseLoss` call contract but are unused: this loss builds its own
-    ``h(mu)`` from ``mu_batch``.
+    ``epoch`` is accepted for the :class:`Loss` contract but unused: this
+    loss has no schedule.
 
     Attributes:
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        problem: The chain ``h(mu)`` is built for.
     """
 
-    def __init__(
-        self,
-        n_sites: int,
-        *,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
-    ) -> None:
-        """Initialise the loss with the chain's physical parameters.
+    def __init__(self, problem: Problem = Problem()) -> None:
+        """Initialise the loss with its chain.
 
         Args:
-            n_sites: Number of physical lattice sites, ``N``.
-            hopping: Nearest-neighbour hopping amplitude, ``t``.
-            pairing: P-wave pairing amplitude, ``delta``. Both ``hopping``
-                and ``pairing`` are in the same energy units as ``mu``.
+            problem: The chain ``h(mu)`` is built for.
         """
-        self.n_sites = n_sites
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
 
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the chiral folded-spectrum loss for a batch.
@@ -454,25 +465,23 @@ class ChiralFSMLoss(BaseLoss):
         Args:
             model: The model being trained. Must return a ``(u, v)`` tuple
                 of unit-norm ``(batch_size, n_sites)`` tensors when called
-                on ``mu_batch``.
-            mu_batch: Batch of mu values, shape ``(batch_size, 1)``.
-            H_base: Unused (kept for the :class:`BaseLoss` contract).
-            H_mu_diag: Unused.
-            Xi: Unused.
+                on ``mu``.
+            batch: ``(mu, ...)`` with ``mu`` of shape ``(batch_size, 1)``;
+                anything after ``mu`` is ignored.
             epoch: Unused (this loss has no annealing schedule).
 
         Returns:
             Tuple of ``(total_loss, metrics)``, where ``metrics`` holds the
             two loss components and the mean Rayleigh-quotient energy.
         """
-        del H_base, H_mu_diag, Xi, epoch
+        del epoch
 
-        u, v = model(mu_batch)
-        h_v = chiral_block_matvec(
-            mu_batch, v, hopping=self.hopping, pairing=self.pairing
-        )
+        mu = batch[0]
+        hopping, pairing = self.problem.hopping, self.problem.pairing
+        u, v = model(mu)
+        h_v = chiral_block_matvec(mu, v, hopping=hopping, pairing=pairing)
         ht_u = chiral_block_matvec(
-            mu_batch, u, hopping=self.hopping, pairing=self.pairing, adjoint=True
+            mu, u, hopping=hopping, pairing=pairing, adjoint=True
         )
 
         loss_fsm = torch.mean(h_v**2) + torch.mean(ht_u**2)
@@ -492,7 +501,7 @@ class ChiralFSMLoss(BaseLoss):
         }
 
 
-class ChiralSVDLoss(BaseLoss):
+class ChiralSVDLoss(Loss):
     """Single Frobenius residual for the full SVD of the chiral block.
 
     Intended for :class:`kitaev.models.SirenPINNChiralFull`, which returns
@@ -545,15 +554,10 @@ class ChiralSVDLoss(BaseLoss):
       ``1.0`` over ``curriculum_ramp`` epochs. Keyed off ``epoch`` exactly
       as the annealing schedules of the other losses.
 
-    ``H_base``, ``H_mu_diag`` and ``Xi`` are accepted for the
-    :class:`BaseLoss` call contract but unused; the loss builds its own
-    ``h(mu)`` from ``mu_batch``. ``epoch`` is used only by the optional
-    curriculum.
+    ``epoch`` is used only by the optional curriculum.
 
     Attributes:
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        problem: The chain ``h(mu)`` is built for.
         gauge_weight: Weight of the optional frame-smoothness term.
         gauge_delta: Finite-difference step in ``mu`` for that term.
         reweight_eps: Floor for the per-column ``1 / sigma_k^2``
@@ -570,10 +574,8 @@ class ChiralSVDLoss(BaseLoss):
 
     def __init__(
         self,
-        n_sites: int,
+        problem: Problem = Problem(),
         *,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
         gauge_weight: float = 0.0,
         gauge_delta: float = 1e-2,
         reweight_eps: float | None = None,
@@ -582,12 +584,10 @@ class ChiralSVDLoss(BaseLoss):
         curriculum_ramp: int = 1000,
         curriculum_start: float = 0.0,
     ) -> None:
-        """Initialise the loss with the chain's physical parameters.
+        """Initialise the loss with its chain and its optional terms.
 
         Args:
-            n_sites: Number of physical lattice sites, ``N``.
-            hopping: Nearest-neighbour hopping amplitude, ``t``.
-            pairing: P-wave pairing amplitude, ``delta``.
+            problem: The chain ``h(mu)`` is built for.
             gauge_weight: Weight of the finite-difference frame-smoothness
                 term. ``0.0`` (the default) disables it entirely.
             gauge_delta: Step in ``mu`` used by the smoothness term.
@@ -613,7 +613,7 @@ class ChiralSVDLoss(BaseLoss):
         """
         if reweight_eps is not None and reweight_eps <= 0.0:
             raise ValueError("reweight_eps must be positive when set.")
-        if not 0 <= curriculum_triples <= n_sites:
+        if not 0 <= curriculum_triples <= problem.n_sites:
             raise ValueError("curriculum_triples must lie in [0, n_sites].")
         if curriculum_hold < 0:
             raise ValueError("curriculum_hold must be non-negative.")
@@ -622,9 +622,7 @@ class ChiralSVDLoss(BaseLoss):
         if not 0.0 <= curriculum_start <= 1.0:
             raise ValueError("curriculum_start must lie in [0, 1].")
 
-        self.n_sites = n_sites
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
         self.gauge_weight = gauge_weight
         self.gauge_delta = gauge_delta
         self.reweight_eps = reweight_eps
@@ -652,10 +650,7 @@ class ChiralSVDLoss(BaseLoss):
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """Compute the full-SVD Frobenius residual for a batch.
@@ -664,11 +659,9 @@ class ChiralSVDLoss(BaseLoss):
             model: The model being trained. Must return an
                 ``(U, sigma, V)`` triple of shapes ``(batch_size, N, N)``,
                 ``(batch_size, N)`` and ``(batch_size, N, N)`` when called
-                on ``mu_batch``.
-            mu_batch: Batch of mu values, shape ``(batch_size, 1)``.
-            H_base: Unused (kept for the :class:`BaseLoss` contract).
-            H_mu_diag: Unused.
-            Xi: Unused.
+                on ``mu``.
+            batch: ``(mu, ...)`` with ``mu`` of shape ``(batch_size, 1)``;
+                anything after ``mu`` is ignored.
             epoch: Drives the optional curriculum weight; ignored when
                 ``curriculum_triples == 0``.
 
@@ -680,11 +673,11 @@ class ChiralSVDLoss(BaseLoss):
             tripwire for ``U``, the optional gauge term with its weight,
             the reweighting floor and the current curriculum weight.
         """
-        del H_base, H_mu_diag, Xi
-
-        u_mat, sigma, v_mat = model(mu_batch)
+        mu = batch[0]
+        n_sites = self.problem.n_sites
+        u_mat, sigma, v_mat = model(mu)
         h_batch = chiral_block_batched(
-            mu_batch, self.n_sites, self.hopping, self.pairing
+            mu, n_sites, self.problem.hopping, self.problem.pairing
         )
 
         resid = torch.bmm(h_batch, v_mat) - u_mat * sigma.unsqueeze(1)
@@ -705,18 +698,18 @@ class ChiralSVDLoss(BaseLoss):
                 ramp = torch.ones_like(col_sq)
                 ramp.scatter_(1, smallest, curriculum_frac)
                 col_weight = col_weight * ramp
-            loss_svd = torch.mean(col_sq * col_weight.detach()) / self.n_sites
+            loss_svd = torch.mean(col_sq * col_weight.detach()) / n_sites
 
-        eye = torch.eye(self.n_sites, device=u_mat.device, dtype=u_mat.dtype)
+        eye = torch.eye(n_sites, device=u_mat.device, dtype=u_mat.dtype)
         ortho_u = torch.mean((torch.bmm(u_mat.transpose(1, 2), u_mat) - eye) ** 2)
 
         if self.gauge_weight > 0.0:
-            u_next, _sigma_next, v_next = model(mu_batch + self.gauge_delta)
+            u_next, _sigma_next, v_next = model(mu + self.gauge_delta)
             loss_gauge = torch.mean((u_next - u_mat) ** 2) + torch.mean(
                 (v_next - v_mat) ** 2
             )
         else:
-            loss_gauge = mu_batch.new_zeros(())
+            loss_gauge = mu.new_zeros(())
 
         total_loss = loss_svd + self.gauge_weight * loss_gauge
 

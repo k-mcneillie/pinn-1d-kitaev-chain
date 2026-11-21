@@ -1,14 +1,14 @@
-"""Parameter batches ``(mu, delta, N)`` for neural-operator training.
+"""Parameter batches ``(mu, pairing, N)`` for neural-operator training.
 
 A :class:`trainkit.sampling.Sampler`, streamed with
 :func:`trainkit.sampling.stream` so that every optimiser step sees a freshly
 drawn batch and the residual is never evaluated twice on the same points. One
 chain length ``N`` is drawn per batch (the output length depends on it);
-``mu`` comes from the project's usual region mixture and ``delta`` uniformly
+``mu`` comes from the project's usual region mixture and ``pairing`` uniformly
 from an interval.
 
 With ``labels=True`` each batch also carries the exact smallest singular
-triple of ``h(mu; delta, N)``, which the supervised baseline
+triple of ``h(mu; pairing, N)``, which the supervised baseline
 :class:`kitaev.operators.ChiralOperatorSupervisedLoss` trains against. The
 labelled rows are drawn from a fixed pool of ``label_pool_size`` rows per
 ``N``, diagonalised once at construction: a finite labelled training set,
@@ -35,7 +35,7 @@ def exact_singular_pair(
     *,
     hopping: float = 1.0,
 ) -> tuple[Tensor, Tensor]:
-    """Smallest singular triple of ``h(mu; delta, N)`` for a parameter batch.
+    """Smallest singular triple of ``h(mu; pairing, N)`` for a parameter batch.
 
     ``h = U diag(S) V^T`` gives ``h v_k = sigma_k u_k``, so the pair the
     operators learn is the last column of ``U`` and the last row of
@@ -52,8 +52,8 @@ def exact_singular_pair(
         ``(batch_size, 1)``, and the concatenated pair ``(u, v)``, shape
         ``(batch_size, 2N)``, both in the dtype of ``params``.
     """
-    mu, delta, n_sites = split_params(params.detach().cpu().double())
-    h_batch = chiral_block_batched(mu, n_sites, hopping, delta)
+    mu, pairing, n_sites = split_params(params.detach().cpu().double())
+    h_batch = chiral_block_batched(mu, n_sites, hopping, pairing)
     left, singular, right_t = torch.linalg.svd(h_batch)
     sigma = singular[:, -1:]
     uv = torch.cat([left[:, :, -1], right_t[:, -1, :]], dim=1)
@@ -61,12 +61,12 @@ def exact_singular_pair(
 
 
 class OperatorParamSampler(Sampler):
-    """Draws parameter batches ``(mu, delta, N)``, optionally with labels.
+    """Draws parameter batches ``(mu, pairing, N)``, optionally with labels.
 
     Attributes:
         mu_sampler: The ``mu`` region mixture.
         n_values: Chain lengths to draw from, one per batch, uniformly.
-        delta_range: ``(low, high)`` interval ``delta`` is drawn from.
+        pairing_range: ``(low, high)`` interval ``pairing`` is drawn from.
         hopping: Hopping ``t`` used for the exact labels.
         labels: Whether :meth:`sample` attaches the exact singular triple.
         label_pool_size: Labelled rows held per ``N`` when ``labels`` is set.
@@ -76,7 +76,7 @@ class OperatorParamSampler(Sampler):
         self,
         mu_regions: Sequence[SamplingRegion],
         n_values: Sequence[int],
-        delta_range: tuple[float, float],
+        pairing_range: tuple[float, float],
         *,
         hopping: float = 1.0,
         labels: bool = False,
@@ -88,24 +88,24 @@ class OperatorParamSampler(Sampler):
             mu_regions: Weighted ``mu`` intervals, as for
                 :class:`~trainkit.sampling.MuSampler`.
             n_values: Chain lengths to draw from.
-            delta_range: ``(low, high)`` for the uniform ``delta`` draw.
+            pairing_range: ``(low, high)`` for the uniform ``pairing`` draw.
             hopping: Hopping ``t`` for the exact labels.
             labels: Attach ``(sigma, uv)`` from :func:`exact_singular_pair`
                 to every batch, drawing the rows from a labelled pool.
             label_pool_size: Rows per ``N`` in the labelled pool, which is
-                built here from the same ``mu`` and ``delta`` distributions.
+                built here from the same ``mu`` and ``pairing`` distributions.
 
         Raises:
             ValueError: If ``n_values`` is empty or contains a length below
-                two, or if ``delta_range`` is not increasing.
+                two, or if ``pairing_range`` is not increasing.
         """
         if not n_values or min(n_values) < 2:
             raise ValueError(f"n_values must be lengths >= 2, got {n_values!r}.")
-        if delta_range[1] < delta_range[0]:
-            raise ValueError(f"delta_range must be increasing, got {delta_range}.")
+        if pairing_range[1] < pairing_range[0]:
+            raise ValueError(f"pairing_range must be increasing, got {pairing_range}.")
         self.mu_sampler = MuSampler(mu_regions)
         self.n_values = tuple(int(n) for n in n_values)
-        self.delta_range = delta_range
+        self.pairing_range = pairing_range
         self.hopping = hopping
         self.labels = labels
         self.label_pool_size = label_pool_size
@@ -121,9 +121,9 @@ class OperatorParamSampler(Sampler):
     def _fresh_params(self, batch_size: int, n_sites: int) -> Tensor:
         """Draw ``batch_size`` fresh rows at chain length ``n_sites``."""
         mu = self.mu_sampler.sample(batch_size)
-        low, high = self.delta_range
-        delta = torch.rand(batch_size, 1) * (high - low) + low
-        return make_params(mu, delta, n_sites)
+        low, high = self.pairing_range
+        pairing = torch.rand(batch_size, 1) * (high - low) + low
+        return make_params(mu, pairing, n_sites)
 
     def sample(self, n: int) -> tuple[Tensor, ...]:
         """Draw one batch at a single, randomly chosen ``N``.

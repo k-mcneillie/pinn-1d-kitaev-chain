@@ -1,38 +1,29 @@
-# src/kitaev/training/callbacks.py
-"""Epoch-boundary hooks for :class:`kitaev.training.trainer.UnifiedTrainer`.
-
-A callback is a small, optional object the trainer invokes once at the
-start and once at the end of every epoch. Both hook methods default to
-no-ops, so a subclass overrides only the one it needs. Two families use
-it: the stateful samplers in :mod:`trainkit.sampling`, each of which
-updates what the next epoch samples, and the exact-diagonalisation
-probe in :mod:`kitaev.training.probes`. Both stay out of the trainer's own
-epoch loop.
-"""
+"""Epoch-boundary hooks for :class:`kitaev.training.trainer.UnifiedTrainer`."""
 
 from __future__ import annotations
+
+from abc import ABC
 
 import torch
 
 from .utils import TrainingHistory
 
 
-class TrainingCallback:
-    """Base class for objects hooked into the trainer's epoch loop.
+class Callback(ABC):  # noqa: B024 (both hooks are optional, so neither is abstract)
+    """An object the trainer calls at the start and end of every epoch.
 
-    Subclasses override :meth:`on_epoch_start` and/or :meth:`on_epoch_end`.
-    The trainer calls every callback in the order it was given, passing the
-    (accelerate-unwrapped) model and the run's :class:`TrainingHistory` so a
-    callback can inspect progress so far.
+    Both hooks default to no-ops, so a subclass overrides only the one it
+    needs. The trainer calls the callbacks in the order it was given them.
+    See README.md, Design notes: Callback.
     """
 
-    def on_epoch_start(
+    def on_epoch_start(  # noqa: B027 (an optional hook, empty by design)
         self,
         epoch: int,
         model: torch.nn.Module,
         history: TrainingHistory,
     ) -> None:
-        """Called immediately before an epoch's training pass.
+        """Run immediately before an epoch's training pass.
 
         Args:
             epoch: The 1-based epoch about to run.
@@ -41,13 +32,13 @@ class TrainingCallback:
             history: Per-epoch metric history for the run so far.
         """
 
-    def on_epoch_end(
+    def on_epoch_end(  # noqa: B027 (an optional hook, empty by design)
         self,
         epoch: int,
         model: torch.nn.Module,
         history: TrainingHistory,
     ) -> None:
-        """Called after an epoch's training and validation passes.
+        """Run after an epoch's training and validation passes.
 
         Args:
             epoch: The 1-based epoch that just finished.

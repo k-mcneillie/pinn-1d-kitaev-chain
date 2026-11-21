@@ -64,10 +64,8 @@ from _harness import (
 )
 from sesh import Session
 
-from kitaev.analytical import (
-    KitaevChainHamiltonian,
-    exact_reference,
-)
+from kitaev import Problem
+from kitaev.analytical import exact_reference
 from kitaev.visualisation import (
     PALETTE,
     model_dtype,
@@ -89,7 +87,7 @@ TRAINER_CONFIG = replace(TWO_PHASE_BASE, print_freq=2000)
 
 
 def evaluate(
-    adapter: Any, n_sites: int, device: str, delta: float
+    adapter: Any, problem: Problem, device: str
 ) -> tuple[float, float, float, float, float]:
     """One eigh sweep -> (e_mae_topo, infid_mean, infid_max, pair_mae, raw_mae).
 
@@ -102,8 +100,7 @@ def evaluate(
     silently downcast.
     """
     adapter.eval()
-    ham = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=delta)
-    reference = exact_reference(ham, MU_GRID)
+    reference = exact_reference(problem.hamiltonian(), MU_GRID)
     with torch.no_grad():
         e_t, psi_t = adapter(
             torch.tensor(MU_GRID[:, None], dtype=model_dtype(adapter), device=device)
@@ -115,9 +112,7 @@ def evaluate(
     topo = np.abs(MU_GRID) < TRANSITION
     projection = np.einsum("gij,gi->gj", reference.near_zero, psi)
     infid = 1.0 - np.linalg.norm(projection, axis=1)
-    pair_mae, raw_mae = topo_density_maes(
-        adapter, n_sites=n_sites, delta=delta, device=device
-    )
+    pair_mae, raw_mae = topo_density_maes(adapter, problem=problem, device=device)
     return (
         float(np.abs(e_pred - reference.energy)[topo].mean()),
         float(infid.mean()),
@@ -146,6 +141,7 @@ def train_one(
     ladder's own run at that ``N``.
     """
     recipe = RECIPES[kind]
+    problem = Problem(n_sites, T, delta)
     two_phase = replace(TWO_PHASE, adam_epochs=budget)
     session.info(
         f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
@@ -156,12 +152,11 @@ def train_one(
         two_phase=two_phase,
         base_config=TRAINER_CONFIG,
         session=session,
-        n_sites=n_sites,
-        delta=delta,
+        problem=problem,
         dtype=dtype,
     )
     e_mae, infid_mean, infid_max, pair_mae, raw_mae = evaluate(
-        run.adapter, n_sites, run.device, delta
+        run.adapter, problem, run.device
     )
 
     # The same per-run artefacts as four_model_comparison, keyed by N (and,
@@ -176,8 +171,7 @@ def train_one(
         seed=seed,
         split_epoch=two_phase.adam_epochs,
         model_label=f"{recipe.plot_label} (N={n_sites})",
-        n_sites=n_sites,
-        delta=delta,
+        problem=problem,
     )
     row = {
         "n_sites": n_sites,
@@ -229,10 +223,8 @@ def summarise(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _rebuild_adapter(
-    kind: str, n_sites: int, checkpoint: Path, delta: float = DELTA
-) -> Any:
-    """Load one ``seed_*.pt`` for ``(kind, n_sites)`` into its (E, psi) adapter.
+def _rebuild_adapter(kind: str, problem: Problem, checkpoint: Path) -> Any:
+    """Load one ``seed_*.pt`` for ``(kind, problem)`` into its (E, psi) adapter.
 
     The model is built and cast to the checkpoint's own dtype (read off its
     first tensor) before ``load_state_dict``, rather than assuming
@@ -243,10 +235,10 @@ def _rebuild_adapter(
     state_dict = torch.load(checkpoint, map_location="cpu", weights_only=True)
     dtype = next(iter(state_dict.values())).dtype
     recipe = RECIPES[kind]
-    model = recipe.build_model(n_sites).to(dtype)
+    model = recipe.build_model(problem).to(dtype)
     model.load_state_dict(state_dict)
     model.eval()
-    return recipe.build_adapt(model, n_sites=n_sites, delta=delta)
+    return recipe.build_adapt(model, problem)
 
 
 def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
@@ -267,14 +259,12 @@ def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
             out_dir = session_dir / "figures" / kind / ckpt.parent.name / ckpt.stem
             if not out_dir.is_dir():
                 continue
-            adapter = _rebuild_adapter(kind, n_sites, ckpt, delta)
-            hamiltonian = KitaevChainHamiltonian(
-                n_sites=n_sites, hopping=T, pairing=delta
-            )
+            problem = Problem(n_sites, T, delta)
+            adapter = _rebuild_adapter(kind, problem, ckpt)
             written.append(
                 rerender_wavefunctions(
                     adapter=adapter,
-                    hamiltonian=hamiltonian,
+                    hamiltonian=problem.hamiltonian(),
                     out_dir=out_dir,
                     two_sided=two_sided,
                 )

@@ -1,7 +1,7 @@
 """Scoring a chiral neural operator against exact diagonalisation.
 
 An operator is scored on a set of chains, each an :class:`OperatorCase`
-``(N, delta)`` tagged with a band (for example ``"train"``,
+``(N, pairing)`` tagged with a band (for example ``"train"``,
 ``"held-out"``, ``"extrapolation"``), over a common ``mu`` grid. Per case
 and per ``mu`` the scorer records:
 
@@ -55,7 +55,7 @@ from kitaev.analytical import (
     edge_weight,
     exact_reference,
 )
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from kitaev.training.utils import TrainingHistory
 
 from .models import OperatorToBdGAdapter
@@ -425,7 +425,7 @@ def summarise_by_band(
     return result
 
 
-class OperatorEvaluationProbe(TrainingCallback):
+class OperatorEvaluationProbe(Callback):
     """Records per-band operator errors into the training history.
 
     The operator counterpart of :class:`kitaev.training.BdGEvaluationProbe`:

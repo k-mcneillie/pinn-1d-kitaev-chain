@@ -7,6 +7,7 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 
+from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.models import ChiralToBdGAdapter, SirenPINNChiral
 from kitaev.training.utils import TrainingHistory
@@ -41,7 +42,7 @@ def _history(*, with_probe: bool) -> TrainingHistory:
 
 def _adapter() -> ChiralToBdGAdapter:
     model = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
-    return ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+    return ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
 
 
 def test_save_run_figures_writes_the_full_set(tmp_path: Path) -> None:

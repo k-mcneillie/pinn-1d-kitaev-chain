@@ -1,3 +1,5 @@
+"""The contract every training loss follows."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -5,48 +7,32 @@ from abc import ABC, abstractmethod
 import torch
 
 
-class BaseLoss(ABC):
-    """Abstract base for all PINN physics losses used by :class:`UnifiedTrainer`.
+class Loss(ABC):
+    """A training objective the trainer calls once per batch.
 
-    Subclasses receive the model, a batch of mu values, and the three
-    constant Hamiltonian pieces (``H_base``, ``H_mu_diag``, ``Xi``), and
-    must return a scalar loss tensor plus a dictionary of scalar metrics
-    for logging.
-
-    A subclass that trains semi-supervised (e.g. ``SemiSupervisedFSMLoss``)
-    may additionally declare two optional, keyword-only parameters,
-    ``energy_batch`` and ``psi_batch``, defaulting to ``None``.
-    ``UnifiedTrainer`` forwards a batch's exact labels through these two
-    keywords whenever its dataloader supplies them, and omits them
-    entirely otherwise — so a subclass that does not declare them (like
-    ``PinnedFSMLoss``) is never called with them and needs no changes.
+    A loss holds everything it needs besides the batch (its physics, its
+    weights and schedule), so the trainer passes only the model, the batch
+    and the epoch. See kitaev/training/README.md, Design notes: Loss.
     """
 
     @abstractmethod
     def __call__(
         self,
         model: torch.nn.Module,
-        mu_batch: torch.Tensor,
-        H_base: torch.Tensor,
-        H_mu_diag: torch.Tensor,
-        Xi: torch.Tensor,
+        batch: tuple[torch.Tensor, ...],
         epoch: int,
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Computes the loss and metrics for a single batch.
+        """Compute the loss and its logged components for one batch.
 
         Args:
             model: The model being trained.
-            mu_batch: Batch of mu values.
-            H_base: Mu-independent part of the batched Hamiltonian.
-            H_mu_diag: Diagonal matrix such that
-                ``H_base + mu * H_mu_diag`` gives the full Hamiltonian
-                at a given mu.
-            Xi: Particle-hole symmetry operator.
-            epoch: Current epoch number, for losses whose weighting
-                anneals over the course of training.
+            batch: The loader's batch: the model inputs first, shape
+                ``(batch_size, in_features)``, followed by any labels the
+                loader carries.
+            epoch: The 1-based epoch, for losses whose weighting follows a
+                schedule.
 
         Returns:
-            Tuple of ``(loss, metrics)``, where ``metrics`` is a
-            dictionary of scalar values for logging.
+            ``(loss, metrics)``: the scalar loss to minimise and the named
+            scalar components to log.
         """
-        raise NotImplementedError

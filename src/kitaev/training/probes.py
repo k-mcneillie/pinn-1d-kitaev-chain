@@ -1,4 +1,3 @@
-# src/kitaev/training/probes.py
 """Physical-error probe for BdG spectral PINNs, hooked into the epoch loop.
 
 The label-free training losses in this project (e.g.
@@ -22,12 +21,11 @@ interpretable errors into the run's :class:`TrainingHistory`:
 - ``probe_psi_norm``: mean Euclidean norm of ``psi_pred`` (should be ~1),
   a sanity check when comparing architectures.
 
-The probe is model-agnostic: it expects a callable returning
-``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` Nambu-basis vector. An
-``(E, psi)`` model satisfies this directly; a model that returns something
-else (e.g. the chiral ``(u, v)`` pair) is bridged with the ``adapt``
-argument. Every architecture in the project can therefore be scored on the
-same grid with the same metrics.
+The probe is model-agnostic: it scores a :class:`kitaev.EigenpairModel`,
+which returns ``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` Nambu-basis
+vector. A model that returns something else (e.g. the chiral ``(u, v)``
+pair) is bridged with the ``adapt`` argument. Every architecture in the
+project can therefore be scored on the same grid with the same metrics.
 
 The exact references are computed once, at construction, in a single
 diagonalisation sweep; each probe call is then only a forward pass.
@@ -42,27 +40,27 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, edge_weight, exact_reference
+from kitaev import EigenpairModel, Problem
+from kitaev.analytical import edge_weight, exact_reference
 
-from .callbacks import TrainingCallback
+from .callbacks import Callback
 from .utils import TrainingHistory
 
 if TYPE_CHECKING:
     from sesh import Session
 
-#: A callable turning the model under training into one whose ``forward``
-#: returns ``(E_pred, psi_pred)``.
-ModelAdapter = Callable[[torch.nn.Module], torch.nn.Module]
+#: A callable turning the model under training into an eigenpair model.
+ModelAdapter = Callable[[torch.nn.Module], EigenpairModel]
 
 #: A callable mapping ``(model, mu_grid_tensor)`` to the model's predicted
 #: full BdG spectrum, shape ``(n_mu, 2 * n_sites)``.
 SpectrumMap = Callable[[torch.nn.Module, torch.Tensor], torch.Tensor]
 
 
-class BdGEvaluationProbe(TrainingCallback):
+class BdGEvaluationProbe(Callback):
     """Records energy / edge-weight / eigenvector errors against ``eigh``.
 
-    A :class:`~kitaev.training.callbacks.TrainingCallback` that evaluates the
+    A :class:`~kitaev.training.callbacks.Callback` that evaluates the
     model on a fixed ``mu`` grid every ``every`` epochs and appends the
     resulting scalar errors to the run history under the ``probe_*`` keys
     (see the module docstring). The cumulative epoch index of each
@@ -72,13 +70,12 @@ class BdGEvaluationProbe(TrainingCallback):
     continuous ``probe_epoch`` axis across the AdamW and L-BFGS phases.
 
     Attributes:
+        problem: The chain the exact references are diagonalised for.
         mu_grid: The chemical-potential grid the probe evaluates on.
         every: Evaluate once every this many epochs (plus the first).
 
     Args:
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        problem: The chain the model was trained on.
         mu_grid: Grid to evaluate on. Defaults to 200 points spanning
             ``[0.05, 4 t]``.
         every: Epoch interval between evaluations. The first epoch is
@@ -87,23 +84,17 @@ class BdGEvaluationProbe(TrainingCallback):
             weight.
         session: Optional :class:`sesh.Session`; when given, each
             evaluation is also written to the run log.
-        adapt: Optional callable mapping the model under training to one
-            whose ``forward`` returns ``(E_pred, psi_pred)`` with
-            ``psi_pred`` a ``(batch, 2 * n_sites)`` Nambu-basis tensor and
-            ``E_pred`` broadcastable to ``(batch,)``. Pass ``None`` (the
-            default) when the model already returns that pair. For the
-            chiral model pass
-            ``lambda m: ChiralToBdGAdapter(m, hopping=t, pairing=delta)``.
-            The adapted object must be an ``nn.Module`` sharing the model's
-            parameters.
+        adapt: Optional callable mapping the model under training to an
+            :class:`kitaev.EigenpairModel` sharing its parameters. Pass
+            ``None`` (the default) when the model already returns
+            ``(E_pred, psi_pred)``. For the chiral model pass
+            ``lambda m: ChiralToBdGAdapter(m, problem)``.
     """
 
     def __init__(
         self,
+        problem: Problem = Problem(),
         *,
-        n_sites: int,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
         mu_grid: npt.NDArray[np.float64] | None = None,
         every: int = 100,
         n_edge_sites: int = 2,
@@ -111,24 +102,18 @@ class BdGEvaluationProbe(TrainingCallback):
         adapt: ModelAdapter | None = None,
     ) -> None:
         """Diagonalise the exact references once and cache them."""
-        self.n_sites = n_sites
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
         self.every = every
         self.n_edge_sites = n_edge_sites
         self.session = session
         self.adapt = adapt
 
         if mu_grid is None:
-            mu_grid = np.linspace(0.05, 4.0 * hopping, 200)
+            mu_grid = np.linspace(0.05, 4.0 * problem.hopping, 200)
         self.mu_grid = np.asarray(mu_grid, dtype=float)
-        self._transition = 2.0 * hopping
 
-        hamiltonian = KitaevChainHamiltonian(
-            n_sites=n_sites, hopping=hopping, pairing=pairing
-        )
         self._e_exact, self._edge_exact, self._near_zero = exact_reference(
-            hamiltonian, self.mu_grid, n_edge_sites
+            problem.hamiltonian(), self.mu_grid, n_edge_sites
         )
 
         self._calls = 0
@@ -179,7 +164,7 @@ class BdGEvaluationProbe(TrainingCallback):
         # The transition sits at |mu| = 2t, so the phase split is on the
         # magnitude: this stays correct for a two-sided grid (e.g. the full
         # [-4t, 4t] domain), where mu < -2t is trivial too.
-        topological = np.abs(self.mu_grid) < self._transition
+        topological = np.abs(self.mu_grid) < self.problem.transition
         trivial = ~topological
 
         edge_pred = edge_weight(psi_unit, self.n_edge_sites)
@@ -220,7 +205,7 @@ def _safe_mean(values: npt.NDArray[np.float64], mask: npt.NDArray[np.bool_]) -> 
     return float(values[mask].mean())
 
 
-class SpectrumEvaluationProbe(TrainingCallback):
+class SpectrumEvaluationProbe(Callback):
     """Records the whole predicted BdG spectrum against ``eigvalsh``.
 
     :class:`BdGEvaluationProbe` scores only the lowest eigenpair, which is
@@ -228,7 +213,7 @@ class SpectrumEvaluationProbe(TrainingCallback):
     singular value of the chiral block -- :class:`kitaev.models.SirenPINNChiralFull`
     via :meth:`kitaev.models.ChiralFullToBdGAdapter.full_spectrum` -- can be
     scored on the full ``2N`` spectrum as well. This
-    :class:`~kitaev.training.callbacks.TrainingCallback` evaluates the model
+    :class:`~kitaev.training.callbacks.Callback` evaluates the model
     on a fixed ``mu`` grid every ``every`` epochs and appends, under the
     ``probe_spectrum_*`` keys:
 
@@ -247,13 +232,11 @@ class SpectrumEvaluationProbe(TrainingCallback):
     list. The exact spectrum is diagonalised once, at construction.
 
     Args:
-        n_sites: Number of physical lattice sites, ``N``.
         spectrum: Callable mapping ``(model, mu_grid_tensor)`` to the
             predicted spectrum, shape ``(n_mu, 2 * n_sites)``. For the
             full-SVD model pass ``lambda m, x: ChiralFullToBdGAdapter(
-            m, hopping=t, pairing=d).full_spectrum(x)``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+            m, problem).full_spectrum(x)``.
+        problem: The chain the model was trained on.
         mu_grid: Grid to evaluate on. Defaults to 200 points spanning
             ``[0.05, 4 t]``.
         every: Epoch interval between evaluations. The first epoch is always
@@ -264,30 +247,25 @@ class SpectrumEvaluationProbe(TrainingCallback):
 
     def __init__(
         self,
-        *,
-        n_sites: int,
         spectrum: SpectrumMap,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
+        problem: Problem = Problem(),
+        *,
         mu_grid: npt.NDArray[np.float64] | None = None,
         every: int = 100,
         session: Session | None = None,
     ) -> None:
         """Diagonalise the exact spectrum once and cache it."""
-        self.n_sites = n_sites
         self.spectrum = spectrum
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
         self.every = every
         self.session = session
 
         if mu_grid is None:
-            mu_grid = np.linspace(0.05, 4.0 * hopping, 200)
+            mu_grid = np.linspace(0.05, 4.0 * problem.hopping, 200)
         self.mu_grid = np.asarray(mu_grid, dtype=float)
 
-        hamiltonian = KitaevChainHamiltonian(
-            n_sites=n_sites, hopping=hopping, pairing=pairing
-        )
+        n_sites = problem.n_sites
+        hamiltonian = problem.hamiltonian()
         grid_size = self.mu_grid.shape[0]
         self._spectrum_exact = np.zeros((grid_size, 2 * n_sites))
         for i, mu in enumerate(self.mu_grid):

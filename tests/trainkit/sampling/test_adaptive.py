@@ -6,22 +6,23 @@ from functools import partial
 
 import torch
 
+from kitaev import Problem, chiral_pointwise_residual
 from kitaev.models import SirenPINNChiral
-from kitaev.training.callbacks import TrainingCallback
-from kitaev.training.loss import chiral_pointwise_residual
+from kitaev.training.callbacks import Callback
 from trainkit.sampling import AdaptiveConfig, AdaptiveSampler, Sampler, SamplingRegion
 
 REGIONS = (
     SamplingRegion(low=0.05, high=4.0, weight=1.0),
     SamplingRegion(low=1.8, high=2.2, weight=1.0),
 )
-RESIDUAL = partial(chiral_pointwise_residual, n_sites=6)
+PROBLEM = Problem(n_sites=6)
+RESIDUAL = partial(chiral_pointwise_residual, problem=PROBLEM)
 
 
 def test_is_a_sampler_and_a_callback() -> None:
     sampler = AdaptiveSampler(REGIONS, RESIDUAL)
     assert isinstance(sampler, Sampler)
-    assert isinstance(sampler, TrainingCallback)
+    assert isinstance(sampler, Callback)
     assert sampler.config == AdaptiveConfig()
 
 
@@ -48,7 +49,7 @@ def test_adaptive_refines_on_schedule_only() -> None:
     assert sampler._hot.shape == (50,)  # 200 * 0.25
 
     hot = sampler._hot.unsqueeze(-1)
-    residual = chiral_pointwise_residual(model, hot, 6)
+    residual = chiral_pointwise_residual(model, hot, PROBLEM)
     assert residual.min() > 0.0
 
 

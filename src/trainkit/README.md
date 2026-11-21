@@ -14,9 +14,9 @@ the Kitaev-chain physics, so that a second problem could reuse them.
 ## How it fits
 
 The re-organisation plan (`docs/markdown/plans/re-organisation-plan.md`)
-moves the trainer, its configs, callbacks, training history, `BaseLoss` and
+moves the trainer, its configs, callbacks, training history, `Loss` and
 the SIREN layers here in phase 4. Until then `trainkit.sampling` takes
-`TrainingCallback` and `TrainingHistory` from `kitaev.training`; that is the
+`Callback` and `TrainingHistory` from `kitaev.training`; that is the
 only project import in the package.
 
 ## Run

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.models import RayleighEnergyAdapter, SirenPINN, SirenPINNChiral
 from kitaev.xai.loading import psi_only
 from kitaev.xai.residual_field import sweep_residual_field
@@ -29,9 +30,7 @@ def test_chiral_basis_residual_over_seeds() -> None:
         _chiral_models(3),
         basis="chiral",
         label="chiral",
-        n_sites=N_SITES,
-        hopping=1.0,
-        pairing=0.5,
+        problem=Problem(n_sites=N_SITES),
         mu_grid=MU_GRID,
     )
 
@@ -48,9 +47,7 @@ def test_single_model_has_a_zero_width_band() -> None:
         _chiral_models(1),
         basis="chiral",
         label="chiral",
-        n_sites=N_SITES,
-        hopping=1.0,
-        pairing=0.5,
+        problem=Problem(n_sites=N_SITES),
         mu_grid=MU_GRID,
     )
 
@@ -64,18 +61,14 @@ def test_nambu_basis_accepts_wrapped_e_psi_models() -> None:
     for seed in range(2):
         torch.manual_seed(seed)
         nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-        adapted = RayleighEnergyAdapter(
-            nambu, n_sites=N_SITES, hopping=1.0, pairing=0.5
-        )
+        adapted = RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES))
         models.append(psi_only(adapted))
 
     field = sweep_residual_field(
         models,
         basis="nambu",
         label="nambu",
-        n_sites=N_SITES,
-        hopping=1.0,
-        pairing=0.5,
+        problem=Problem(n_sites=N_SITES),
         mu_grid=MU_GRID,
     )
 
@@ -92,9 +85,7 @@ def test_rejects_unknown_basis_and_empty_models() -> None:
             [model],
             basis="other",
             label="",
-            n_sites=N_SITES,
-            hopping=1.0,
-            pairing=0.5,
+            problem=Problem(n_sites=N_SITES),
             mu_grid=MU_GRID,
         )
     with pytest.raises(ValueError, match="at least one model"):
@@ -102,9 +93,7 @@ def test_rejects_unknown_basis_and_empty_models() -> None:
             [],
             basis="nambu",
             label="",
-            n_sites=N_SITES,
-            hopping=1.0,
-            pairing=0.5,
+            problem=Problem(n_sites=N_SITES),
             mu_grid=MU_GRID,
         )
 
@@ -114,9 +103,7 @@ def test_float64_models_are_fed_a_float64_grid() -> None:
         [model.double() for model in _chiral_models(2)],
         basis="chiral",
         label="chiral",
-        n_sites=N_SITES,
-        hopping=1.0,
-        pairing=0.5,
+        problem=Problem(n_sites=N_SITES),
         mu_grid=MU_GRID,
     )
 

@@ -31,7 +31,8 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
-from kitaev.analytical import KitaevChainHamiltonian, chiral_block
+from kitaev import Problem
+from kitaev.analytical import chiral_block
 
 _VALID_BASES = ("nambu", "chiral")
 
@@ -58,26 +59,18 @@ class ConditioningSweep:
     transition: float
 
 
-def _nambu_gaps(
-    mu: float, n_sites: int, hopping: float, pairing: float
-) -> npt.NDArray[np.float64]:
+def _nambu_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
     """Absolute distances ``|E_k - E|`` from every BdG level to the target."""
-    hamiltonian = KitaevChainHamiltonian(
-        n_sites=n_sites, hopping=hopping, pairing=pairing
-    )
-    eigenvalues = np.linalg.eigvalsh(hamiltonian.build(mu))
-    target = eigenvalues[n_sites]  # lowest non-negative eigenvalue
+    eigenvalues = np.linalg.eigvalsh(problem.hamiltonian().build(mu))
+    target = eigenvalues[problem.n_sites]  # lowest non-negative eigenvalue
     gaps: npt.NDArray[np.float64] = np.abs(eigenvalues - target)
     return gaps
 
 
-def _chiral_gaps(
-    mu: float, n_sites: int, hopping: float, pairing: float
-) -> npt.NDArray[np.float64]:
+def _chiral_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
     """Absolute distances ``|sigma_k - sigma_1|`` between the singular values."""
-    singular_values = np.linalg.svd(
-        chiral_block(mu, n_sites, hopping, pairing), compute_uv=False
-    )
+    block = chiral_block(mu, problem.n_sites, problem.hopping, problem.pairing)
+    singular_values = np.linalg.svd(block, compute_uv=False)
     gaps: npt.NDArray[np.float64] = np.abs(singular_values - singular_values.min())
     return gaps
 
@@ -85,9 +78,7 @@ def _chiral_gaps(
 def sweep_conditioning(
     *,
     basis: str,
-    n_sites: int,
-    hopping: float,
-    pairing: float,
+    problem: Problem,
     mu_grid: npt.NDArray[np.float64],
     tol: float = 1e-9,
 ) -> ConditioningSweep:
@@ -96,9 +87,7 @@ def sweep_conditioning(
     Args:
         basis: ``"nambu"`` for the full ``2N x 2N`` eigen-residual or
             ``"chiral"`` for the ``N x N`` singular-value residual.
-        n_sites: Number of physical lattice sites, ``N``.
-        hopping: Nearest-neighbour hopping amplitude, ``t``.
-        pairing: P-wave pairing amplitude, ``delta``.
+        problem: The chain.
         mu_grid: 1D array of chemical-potential values.
         tol: Gaps below this are treated as the residual's own null
             direction and excluded from ``sigma_min``.
@@ -118,7 +107,7 @@ def sweep_conditioning(
     sigma_min = np.empty_like(mu_grid)
     sigma_max = np.empty_like(mu_grid)
     for i, mu in enumerate(mu_grid):
-        gaps = gap_fn(float(mu), n_sites, hopping, pairing)
+        gaps = gap_fn(float(mu), problem)
         non_zero = gaps[gaps > tol]
         sigma_min[i] = non_zero.min() if non_zero.size else float("nan")
         sigma_max[i] = gaps.max()
@@ -129,5 +118,5 @@ def sweep_conditioning(
         sigma_max=sigma_max,
         condition_number=sigma_max / sigma_min,
         basis=basis,
-        transition=2.0 * hopping,
+        transition=problem.transition,
     )

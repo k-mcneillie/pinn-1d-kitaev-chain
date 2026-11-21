@@ -7,6 +7,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
+from kitaev import EigenpairModel, Problem
 from kitaev.analytical import chiral_block_batched, resolve_singular_branch
 
 from .layers import init_siren_head_, siren_backbone
@@ -193,7 +194,7 @@ class SirenPINNChiral(nn.Module):
         return u, v
 
 
-class ChiralToBdGAdapter(nn.Module):
+class ChiralToBdGAdapter(EigenpairModel):
     """Presents a :class:`SirenPINNChiral` as an ``(E, psi)`` model.
 
     :class:`SirenPINNChiral` returns a singular pair ``(u, v)`` of the
@@ -214,31 +215,21 @@ class ChiralToBdGAdapter(nn.Module):
       block), which is unit-norm by construction (see
       :func:`kitaev.analytical.reconstruct_bdg_eigenvector`).
 
-    Args:
-        model: The wrapped :class:`SirenPINNChiral` instance.
-        hopping: Nearest-neighbour hopping amplitude, ``t``. Must match the
-            value the model was trained against.
-        pairing: P-wave pairing amplitude, ``delta``. Must likewise match.
+    Attributes:
+        model: The wrapped :class:`SirenPINNChiral`.
+        problem: The chain ``h(mu)`` is rebuilt for.
     """
 
-    def __init__(
-        self,
-        model: SirenPINNChiral,
-        *,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
-    ) -> None:
+    def __init__(self, model: SirenPINNChiral, problem: Problem = Problem()) -> None:
         """Wrap a chiral model in the ``(E, psi)`` interface.
 
         Args:
             model: The :class:`SirenPINNChiral` to wrap.
-            hopping: Hopping amplitude used to rebuild ``h(mu)``.
-            pairing: Pairing amplitude used to rebuild ``h(mu)``.
+            problem: The chain the model was trained on.
         """
         super().__init__()
         self.model = model
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
 
     def forward(
         self,
@@ -254,8 +245,9 @@ class ChiralToBdGAdapter(nn.Module):
             ``(batch_size, 2 * n_sites)``.
         """
         u, v = self.model(x)
+        problem = self.problem
         h_batch = chiral_block_batched(
-            x, self.model.n_sites, self.hopping, self.pairing
+            x, problem.n_sites, problem.hopping, problem.pairing
         )
         u, v, _h_v, energy_pred = resolve_singular_branch(u, v, h_batch)
         psi_pred = torch.cat([(u + v) / 2.0, (u - v) / 2.0], dim=1)

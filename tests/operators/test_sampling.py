@@ -22,35 +22,35 @@ REGIONS = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
 
 
 def test_make_and_split_round_trip():
-    """make_params builds (mu, delta, N) rows that split_params recovers."""
+    """make_params builds (mu, pairing, N) rows that split_params recovers."""
     mu = torch.linspace(0.0, 4.0, 5)
     params = make_params(mu, 0.3, 12)
     assert params.shape == (5, 3)
-    mu_out, delta_out, n_sites = split_params(params)
+    mu_out, pairing_out, n_sites = split_params(params)
     assert torch.allclose(mu_out.squeeze(1), mu)
-    assert torch.allclose(delta_out, torch.full((5, 1), 0.3))
+    assert torch.allclose(pairing_out, torch.full((5, 1), 0.3))
     assert n_sites == 12
 
 
 def test_sampler_draws_one_n_per_batch_within_ranges():
-    """Every batch has one N from n_values, delta in range, mu in the regions."""
+    """Every batch has one N from n_values, pairing in range, mu in the regions."""
     torch.manual_seed(0)
     sampler = OperatorParamSampler(REGIONS, [6, 9, 14], (0.2, 0.8))
     assert isinstance(sampler, Sampler)
     seen = set()
     for _ in range(30):
         (params,) = sampler.sample(64)
-        mu, delta, n_sites = split_params(params)
+        mu, pairing, n_sites = split_params(params)
         assert torch.all(params[:, 2] == n_sites)
         assert n_sites in (6, 9, 14)
-        assert torch.all((delta >= 0.2) & (delta <= 0.8))
+        assert torch.all((pairing >= 0.2) & (pairing <= 0.8))
         assert torch.all((mu >= 0.05) & (mu <= 4.0))
         seen.add(n_sites)
     assert seen == {6, 9, 14}
 
 
 def test_sampler_rejects_bad_configuration():
-    """Empty or too-short n_values and a decreasing delta range are rejected."""
+    """Empty or too-short n_values and a decreasing pairing range are rejected."""
     with pytest.raises(ValueError):
         OperatorParamSampler(REGIONS, [], (0.2, 0.8))
     with pytest.raises(ValueError):
@@ -60,11 +60,11 @@ def test_sampler_rejects_bad_configuration():
 
 
 def test_exact_singular_pair_matches_numpy_svd():
-    """The labels are the smallest singular triple of h(mu; delta, N)."""
+    """The labels are the smallest singular triple of h(mu; pairing, N)."""
     params = make_params(torch.tensor([0.5, 2.7]), torch.tensor([0.3, 0.7]), 7)
     sigma, uv = exact_singular_pair(params)
-    for row, (mu, delta) in enumerate(((0.5, 0.3), (2.7, 0.7))):
-        h = chiral_block(mu, 7, 1.0, delta)
+    for row, (mu, pairing) in enumerate(((0.5, 0.3), (2.7, 0.7))):
+        h = chiral_block(mu, 7, 1.0, pairing)
         u, v = uv[row, :7].double().numpy(), uv[row, 7:].double().numpy()
         expected = np.linalg.svd(h, compute_uv=False)[-1]
         assert sigma[row, 0].item() == pytest.approx(expected, abs=1e-6)

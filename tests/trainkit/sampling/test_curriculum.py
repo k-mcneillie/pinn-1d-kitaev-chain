@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from kitaev.training.callbacks import TrainingCallback
+from kitaev.training.callbacks import Callback
 from trainkit.sampling import CurriculumSampler, Sampler, SamplingRegion
 
 REGIONS = (
@@ -17,7 +17,7 @@ REGIONS = (
 def test_is_a_sampler_and_a_callback():
     sampler = CurriculumSampler([(1, REGIONS)])
     assert isinstance(sampler, Sampler)
-    assert isinstance(sampler, TrainingCallback)
+    assert isinstance(sampler, Callback)
 
 
 def test_curriculum_switches_active_stage_on_epoch_start() -> None:

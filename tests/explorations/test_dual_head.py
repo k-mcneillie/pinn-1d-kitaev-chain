@@ -8,10 +8,11 @@ import numpy as np
 import pytest
 import torch
 
-from kitaev.analytical import bdg_operator_split
+from kitaev import Problem
 from kitaev.explorations import SemiSupervisedLoss, SirenPINNDualHead
 
 N_SITES = 2
+PROBLEM = Problem(n_sites=N_SITES)
 HIDDEN_FEATURES = 4
 SEMI_SUPERVISED_METRIC_KEYS = {"e", "psi", "res", "ph", "physics_wt"}
 
@@ -102,11 +103,6 @@ class TestSirenPINNDualHead(TestCase):
 
 
 @pytest.fixture
-def kitaev_operators_cpu() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    return bdg_operator_split(N_SITES, hopping=1.0, pairing=0.5)
-
-
-@pytest.fixture
 def mu_batch() -> torch.Tensor:
     return torch.rand(6, 1) * 6.0 - 3.0
 
@@ -126,49 +122,39 @@ def labeled_batch() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     return mu, energy, psi
 
 
-def test_physics_weight_before_anneal_duration(
-    kitaev_operators_cpu, dual_head_model, mu_batch
-) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(anneal_duration=10)
+def test_physics_weight_before_anneal_duration(dual_head_model, mu_batch) -> None:
+    loss_fn = SemiSupervisedLoss(PROBLEM, anneal_duration=10)
 
-    _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0)
+    _, metrics = loss_fn(dual_head_model, (mu_batch,), 0)
 
     assert metrics["physics_wt"] == pytest.approx(0.01)
 
 
-def test_physics_weight_midway_through_anneal(
-    kitaev_operators_cpu, dual_head_model, mu_batch
-) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(anneal_duration=10)
+def test_physics_weight_midway_through_anneal(dual_head_model, mu_batch) -> None:
+    loss_fn = SemiSupervisedLoss(PROBLEM, anneal_duration=10)
 
-    _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=5)
+    _, metrics = loss_fn(dual_head_model, (mu_batch,), 5)
 
     assert metrics["physics_wt"] == pytest.approx(0.01 + 0.99 * 0.5)
 
 
 @pytest.mark.parametrize("epoch", [10, 50])
 def test_physics_weight_at_and_after_anneal_duration(
-    kitaev_operators_cpu, dual_head_model, mu_batch, epoch: int
+    dual_head_model, mu_batch, epoch: int
 ) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(PROBLEM, anneal_duration=10)
 
-    _, metrics = loss_fn(dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=epoch)
+    _, metrics = loss_fn(dual_head_model, (mu_batch,), epoch)
 
     assert metrics["physics_wt"] == pytest.approx(1.0)
 
 
 def test_physics_weight_scales_res_and_ph_in_total_loss(
-    kitaev_operators_cpu, dual_head_model, mu_batch
+    dual_head_model, mu_batch
 ) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss(anneal_duration=10)
+    loss_fn = SemiSupervisedLoss(PROBLEM, anneal_duration=10)
 
-    total_loss, metrics = loss_fn(
-        dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0
-    )
+    total_loss, metrics = loss_fn(dual_head_model, (mu_batch,), 0)
 
     # No labels given, so total_loss should be exactly physics_wt * (res + ph).
     expected = metrics["physics_wt"] * (metrics["res"] + metrics["ph"])
@@ -176,21 +162,13 @@ def test_physics_weight_scales_res_and_ph_in_total_loss(
 
 
 def test_returns_finite_total_loss_and_all_metric_keys_when_labelled(
-    kitaev_operators_cpu, dual_head_model, mu_batch, labeled_batch
+    dual_head_model, mu_batch, labeled_batch
 ) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
     mu_labeled, energy, psi = labeled_batch
-    loss_fn = SemiSupervisedLoss()
+    loss_fn = SemiSupervisedLoss(PROBLEM)
 
     total_loss, metrics = loss_fn(
-        dual_head_model,
-        torch.cat([mu_labeled, mu_batch], dim=0),
-        H_base,
-        H_mu_diag,
-        Xi,
-        epoch=0,
-        energy_batch=energy,
-        psi_batch=psi,
+        dual_head_model, (torch.cat([mu_labeled, mu_batch], dim=0), energy, psi), 0
     )
 
     assert isinstance(total_loss, torch.Tensor)
@@ -203,50 +181,26 @@ def test_returns_finite_total_loss_and_all_metric_keys_when_labelled(
 
 
 def test_loss_psi_is_invariant_to_psi_batch_sign(
-    kitaev_operators_cpu, dual_head_model, mu_batch, labeled_batch
+    dual_head_model, mu_batch, labeled_batch
 ) -> None:
     # An eigenvector's overall sign is arbitrary. loss_psi must therefore
     # report the same value whichever sign convention psi_batch happens to
     # use, since a psi_pred that is the correct eigenstate up to sign is not
     # actually wrong.
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
     mu_labeled, energy, psi = labeled_batch
     mu_full = torch.cat([mu_labeled, mu_batch], dim=0)
-    loss_fn = SemiSupervisedLoss()
+    loss_fn = SemiSupervisedLoss(PROBLEM)
 
-    _, metrics_pos = loss_fn(
-        dual_head_model,
-        mu_full,
-        H_base,
-        H_mu_diag,
-        Xi,
-        epoch=0,
-        energy_batch=energy,
-        psi_batch=psi,
-    )
-    _, metrics_neg = loss_fn(
-        dual_head_model,
-        mu_full,
-        H_base,
-        H_mu_diag,
-        Xi,
-        epoch=0,
-        energy_batch=energy,
-        psi_batch=-psi,
-    )
+    _, metrics_pos = loss_fn(dual_head_model, (mu_full, energy, psi), 0)
+    _, metrics_neg = loss_fn(dual_head_model, (mu_full, energy, -psi), 0)
 
     assert metrics_pos["psi"] == pytest.approx(metrics_neg["psi"])
 
 
-def test_data_terms_are_zero_without_labels(
-    kitaev_operators_cpu, dual_head_model, mu_batch
-) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
-    loss_fn = SemiSupervisedLoss()
+def test_data_terms_are_zero_without_labels(dual_head_model, mu_batch) -> None:
+    loss_fn = SemiSupervisedLoss(PROBLEM)
 
-    total_loss, metrics = loss_fn(
-        dual_head_model, mu_batch, H_base, H_mu_diag, Xi, epoch=0
-    )
+    total_loss, metrics = loss_fn(dual_head_model, (mu_batch,), 0)
 
     assert torch.isfinite(total_loss)
     assert metrics["e"] == 0.0
@@ -255,21 +209,13 @@ def test_data_terms_are_zero_without_labels(
 
 
 def test_semi_supervised_gradients_flow_to_model_parameters(
-    kitaev_operators_cpu, dual_head_model, mu_batch, labeled_batch
+    dual_head_model, mu_batch, labeled_batch
 ) -> None:
-    H_base, H_mu_diag, Xi = kitaev_operators_cpu
     mu_labeled, energy, psi = labeled_batch
-    loss_fn = SemiSupervisedLoss()
+    loss_fn = SemiSupervisedLoss(PROBLEM)
 
     total_loss, _ = loss_fn(
-        dual_head_model,
-        torch.cat([mu_labeled, mu_batch], dim=0),
-        H_base,
-        H_mu_diag,
-        Xi,
-        epoch=0,
-        energy_batch=energy,
-        psi_batch=psi,
+        dual_head_model, (torch.cat([mu_labeled, mu_batch], dim=0), energy, psi), 0
     )
     total_loss.backward()
 

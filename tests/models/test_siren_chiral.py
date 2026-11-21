@@ -6,6 +6,7 @@ from unittest import TestCase
 import numpy as np
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import (
     chiral_block_batched,
     reconstruct_bdg_eigenvector,
@@ -117,7 +118,7 @@ class TestChiralToBdGAdapter(TestCase):
 
     def test_forward_shapes(self):
         model = SirenPINNChiral(n_sites=7)
-        adapter = ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
         x = torch.randn(4, 1)
 
         energy_pred, psi_pred = adapter(x)
@@ -127,7 +128,7 @@ class TestChiralToBdGAdapter(TestCase):
 
     def test_psi_is_unit_norm_and_reconstruction_consistent(self):
         model = SirenPINNChiral(n_sites=7)
-        adapter = ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
         x = torch.tensor([[0.4], [1.6], [3.2]])
 
         u, v = model(x)
@@ -149,7 +150,7 @@ class TestChiralToBdGAdapter(TestCase):
 
     def test_energy_is_branch_resolved_rayleigh_quotient(self):
         model = SirenPINNChiral(n_sites=9)
-        adapter = ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
         x = torch.tensor([[0.7], [2.4]])
 
         u, v = model(x)
@@ -163,7 +164,7 @@ class TestChiralToBdGAdapter(TestCase):
         """The branch fix leaves E_pred >= 0 wherever lambda_R is resolved."""
         torch.manual_seed(0)
         model = SirenPINNChiral(n_sites=12)
-        adapter = ChiralToBdGAdapter(model, hopping=1.0, pairing=0.5)
+        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
         x = torch.linspace(0.05, 4.0, 200).unsqueeze(-1)
 
         energy_pred, _ = adapter(x)

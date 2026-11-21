@@ -17,7 +17,6 @@ from accelerate import Accelerator
 from accelerate.state import AcceleratorState
 from sesh import Session
 
-from kitaev.analytical import bdg_operator_split
 from kitaev.operators import (
     ChiralDeepONet,
     ChiralFNO1d,
@@ -28,7 +27,7 @@ from kitaev.operators import (
     TwoScaleFNO1d,
 )
 from kitaev.training import TrainerConfig, UnifiedTrainer
-from kitaev.training.loss import BaseLoss
+from kitaev.training.loss import Loss
 from trainkit.sampling import SamplingRegion, stream
 
 REGIONS = (
@@ -39,7 +38,7 @@ REGIONS = (
 #: (model factory, loss factory, labelled batches, pinned train_loss per step).
 CASES: dict[
     str,
-    tuple[Callable[[], torch.nn.Module], Callable[[], BaseLoss], bool, list[float]],
+    tuple[Callable[[], torch.nn.Module], Callable[[], Loss], bool, list[float]],
 ] = {
     "deeponet_fsm": (
         lambda: ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8),
@@ -98,6 +97,6 @@ def test_three_step_losses_are_pinned(
             epochs=3, print_freq=100, patience=None, restore_best=False
         ),
     )
-    trainer.fit(loader, *bdg_operator_split(7, 1.0, 0.5))
+    trainer.fit(loader)
 
     assert trainer.history["train_loss"] == pytest.approx(expected, rel=1e-5)

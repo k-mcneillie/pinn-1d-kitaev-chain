@@ -23,9 +23,12 @@ chiral_n_sweep: Any = importlib.util.module_from_spec(_spec)
 sys.modules["chiral_n_sweep"] = chiral_n_sweep
 _spec.loader.exec_module(chiral_n_sweep)
 
+from kitaev import Problem  # noqa: E402 (after the script import above)
+
 N_SITES = 8
 HOPPING = 1.0
 PAIRING = 0.5
+PROBLEM = Problem(N_SITES, HOPPING, PAIRING)
 
 
 class _ExactAdapter(torch.nn.Module):
@@ -41,9 +44,7 @@ class _ExactAdapter(torch.nn.Module):
         super().__init__()
         self.n_sites = n_sites
         self.register_parameter("_dummy", torch.nn.Parameter(torch.zeros(1)))
-        self._hamiltonian = chiral_n_sweep.KitaevChainHamiltonian(
-            n_sites=n_sites, hopping=hopping, pairing=pairing
-        )
+        self._hamiltonian = Problem(n_sites, hopping, pairing).hamiltonian()
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         e_list, psi_list = [], []
@@ -59,11 +60,11 @@ class _ExactAdapter(torch.nn.Module):
 def test_evaluate_float64_resolves_below_the_fp32_floor() -> None:
     """A float64 adapter gets a float64 grid, matching well below the fp32 floor."""
     adapter32 = _ExactAdapter(N_SITES, HOPPING, PAIRING)
-    _, _, _, pair32, raw32 = chiral_n_sweep.evaluate(adapter32, N_SITES, "cpu", PAIRING)
+    _, _, _, pair32, raw32 = chiral_n_sweep.evaluate(adapter32, PROBLEM, "cpu")
     gap32 = raw32 - pair32
 
     adapter64 = _ExactAdapter(N_SITES, HOPPING, PAIRING).double()
-    _, _, _, pair64, raw64 = chiral_n_sweep.evaluate(adapter64, N_SITES, "cpu", PAIRING)
+    _, _, _, pair64, raw64 = chiral_n_sweep.evaluate(adapter64, PROBLEM, "cpu")
     gap64 = raw64 - pair64
 
     assert gap64 == pytest.approx(0.0, abs=1e-10)

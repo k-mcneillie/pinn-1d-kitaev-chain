@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import (
-    KitaevChainHamiltonian,
     chiral_block,
     reconstruct_bdg_eigenvector,
 )
@@ -26,6 +26,7 @@ from kitaev.training.utils import TrainingHistory
 N_SITES = 8
 HOPPING = 1.0
 PAIRING = 0.5
+PROBLEM = Problem(N_SITES, HOPPING, PAIRING)
 
 PROBE_KEYS = {
     "probe_epoch",
@@ -40,7 +41,7 @@ PROBE_KEYS = {
 
 
 def _chiral_adapter(model: torch.nn.Module) -> ChiralToBdGAdapter:
-    return ChiralToBdGAdapter(model, hopping=HOPPING, pairing=PAIRING)
+    return ChiralToBdGAdapter(model, PROBLEM)
 
 
 class _ExactChiralModel(torch.nn.Module):
@@ -119,9 +120,7 @@ class _ExactPsiOnlyModel(torch.nn.Module):
 
 
 def _rayleigh_adapter(model: torch.nn.Module) -> RayleighEnergyAdapter:
-    return RayleighEnergyAdapter(
-        model, n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING
-    )
+    return RayleighEnergyAdapter(model, PROBLEM)
 
 
 class _RecordingSession:
@@ -134,9 +133,7 @@ class _RecordingSession:
 
 def _probe(**overrides) -> BdGEvaluationProbe:
     kwargs = {
-        "n_sites": N_SITES,
-        "hopping": HOPPING,
-        "pairing": PAIRING,
+        "problem": PROBLEM,
         "mu_grid": np.linspace(0.1, 4.0, 40),
         "every": 3,
     }
@@ -150,7 +147,7 @@ def _probe(**overrides) -> BdGEvaluationProbe:
 
 
 def test_probe_default_grid_spans_the_valid_half_domain() -> None:
-    probe = BdGEvaluationProbe(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    probe = BdGEvaluationProbe(PROBLEM)
     assert probe.mu_grid.shape == (200,)
     assert probe.mu_grid[0] == pytest.approx(0.05)
     assert probe.mu_grid[-1] == pytest.approx(4.0 * HOPPING)
@@ -159,7 +156,7 @@ def test_probe_default_grid_spans_the_valid_half_domain() -> None:
 def test_probe_caches_exact_references_at_construction() -> None:
     grid = np.linspace(0.1, 4.0, 25)
     probe = _probe(mu_grid=grid)
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = PROBLEM.hamiltonian()
 
     assert probe._e_exact.shape == (25,)
     assert probe._edge_exact.shape == (25,)
@@ -342,7 +339,7 @@ SPECTRUM_PROBE_KEYS = {
 def _exact_spectrum(model: torch.nn.Module, mu_tensor: torch.Tensor) -> torch.Tensor:
     """Ignores the model; returns the exact sorted 2N spectrum per mu."""
     del model
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = PROBLEM.hamiltonian()
     rows = [
         np.sort(np.linalg.eigvalsh(ham.build(float(mu))))
         for mu in mu_tensor.reshape(-1).tolist()
@@ -363,10 +360,8 @@ def _exact_spectrum_but_inner_pair_wrong(
 
 def _spectrum_probe(**overrides) -> SpectrumEvaluationProbe:
     kwargs = {
-        "n_sites": N_SITES,
         "spectrum": _exact_spectrum,
-        "hopping": HOPPING,
-        "pairing": PAIRING,
+        "problem": PROBLEM,
         # Topological phase only: the innermost pair is well below the bulk
         # gap, so a small nudge cannot reorder the sorted spectrum.
         "mu_grid": np.linspace(0.1, 1.9, 30),
@@ -377,13 +372,11 @@ def _spectrum_probe(**overrides) -> SpectrumEvaluationProbe:
 
 
 def _dummy_model() -> torch.nn.Module:
-    return SirenPINNChiralFull(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
+    return SirenPINNChiralFull(PROBLEM, hidden_features=8, hidden_layers=1)
 
 
 def test_spectrum_probe_default_grid_spans_the_valid_half_domain() -> None:
-    probe = SpectrumEvaluationProbe(
-        n_sites=N_SITES, spectrum=_exact_spectrum, hopping=HOPPING, pairing=PAIRING
-    )
+    probe = SpectrumEvaluationProbe(_exact_spectrum, PROBLEM)
     assert probe.mu_grid.shape == (200,)
     assert probe.mu_grid[0] == pytest.approx(0.05)
     assert probe.mu_grid[-1] == pytest.approx(4.0 * HOPPING)
@@ -392,7 +385,7 @@ def test_spectrum_probe_default_grid_spans_the_valid_half_domain() -> None:
 def test_spectrum_probe_caches_the_exact_2n_spectrum() -> None:
     grid = np.linspace(0.1, 4.0, 20)
     probe = _spectrum_probe(mu_grid=grid)
-    ham = KitaevChainHamiltonian(n_sites=N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = PROBLEM.hamiltonian()
 
     assert probe._spectrum_exact.shape == (20, 2 * N_SITES)
     expected = np.sort(np.linalg.eigvalsh(ham.build(float(grid[7]))))
@@ -452,9 +445,7 @@ def test_spectrum_probe_isolates_the_near_zero_pair_error() -> None:
 
 def test_spectrum_probe_scores_the_full_svd_model_through_its_adapter() -> None:
     def spectrum(model: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
-        return ChiralFullToBdGAdapter(
-            model, hopping=HOPPING, pairing=PAIRING
-        ).full_spectrum(x)
+        return ChiralFullToBdGAdapter(model, PROBLEM).full_spectrum(x)
 
     probe = _spectrum_probe(every=1, spectrum=spectrum)
     model = _dummy_model()

@@ -81,6 +81,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
+from kitaev import EigenpairModel, Problem
 from kitaev.analytical import (
     chiral_block_batched,
     chiral_block_det_sign,
@@ -119,17 +120,13 @@ class SirenPINNChiralFull(nn.Module):
         D: Buffer holding ``(-1)^n``, used for the ``mu -> -mu`` fold.
 
     Args:
-        n_sites: Number of physical lattice sites, ``N`` (assumed even).
+        problem: The chain; its ``n_sites`` is assumed even.
         in_features: Number of input features, normally one (``mu``).
         hidden_features: Width of the shared SIREN representation.
         hidden_layers: Number of hidden SIREN layers after the first.
         hidden_omega_0: Frequency parameter for every hidden SIREN layer.
         input_scale: Divides ``|mu|`` before the first SIREN layer. The
             default of ``4.0`` matches the ``mu`` in ``[0, 4 t]`` domain.
-        hopping: Nearest-neighbour hopping amplitude, ``t``. Used for the
-            analytic ``sign(det h(mu))`` reflection and, under
-            ``sigma_source="rayleigh"``, to rebuild ``h(mu)``.
-        pairing: P-wave pairing amplitude, ``delta``. Likewise.
         sigma_source: ``"head"`` (default) for ``softplus(head_s)``, or
             ``"rayleigh"`` for ``sigma_k = |u_k^T h(mu) v_k|`` with no
             singular-value head.
@@ -139,30 +136,29 @@ class SirenPINNChiralFull(nn.Module):
 
     def __init__(
         self,
-        n_sites: int,
+        problem: Problem = Problem(),
         *,
         in_features: int = 1,
         hidden_features: int = 32,
         hidden_layers: int = 2,
         hidden_omega_0: float = 1.0,
         input_scale: float = 4.0,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
         sigma_source: str = "head",
     ) -> None:
         """Initialise the full-SVD chiral SIREN PINN.
 
         Args:
-            n_sites: Number of physical lattice sites, ``N`` (assumed even).
+            problem: The chain whose ``h(mu)`` the model decomposes. Its
+                ``hopping`` and ``pairing`` set the analytic
+                ``sign(det h(mu))`` reflection of ``V`` and, under
+                ``sigma_source="rayleigh"``, the singular values; its
+                ``n_sites`` is assumed even.
             in_features: Number of input features.
             hidden_features: Width of the shared SIREN representation.
             hidden_layers: Number of hidden SIREN layers following the first.
             hidden_omega_0: Frequency parameter used by every hidden SIREN
                 layer (the first layer always uses ``30.0``).
             input_scale: Divides ``|mu|`` before the first SIREN layer.
-            hopping: Hopping amplitude ``t`` for the ``sign(det h(mu))``
-                reflection of ``V`` and the ``"rayleigh"`` singular values.
-            pairing: Pairing amplitude ``delta`` for the same.
             sigma_source: ``"head"`` (default) or ``"rayleigh"`` -- see the
                 class docstring.
 
@@ -175,15 +171,14 @@ class SirenPINNChiralFull(nn.Module):
         if sigma_source not in ("head", "rayleigh"):
             raise ValueError("sigma_source must be 'head' or 'rayleigh'.")
         self.sigma_source = sigma_source
-        self.n_sites = n_sites
+        self.problem = problem
+        self.n_sites = problem.n_sites
         self.in_features = in_features
         self.hidden_features = hidden_features
         self.hidden_layers = hidden_layers
         self.hidden_omega_0 = hidden_omega_0
         self.input_scale = input_scale
-        self.hopping = hopping
-        self.pairing = pairing
-        self.skew_dim = n_sites * (n_sites - 1) // 2
+        self.skew_dim = self.n_sites * (self.n_sites - 1) // 2
 
         layers = [
             SineLayer(
@@ -250,7 +245,9 @@ class SirenPINNChiralFull(nn.Module):
 
         # Last-column reflection so det V = sign(det h(mu)); s is analytic
         # and detached, contributing no gradient.
-        s = chiral_block_det_sign(x, self.n_sites, self.hopping, self.pairing).detach()
+        s = chiral_block_det_sign(
+            x, self.n_sites, self.problem.hopping, self.problem.pairing
+        ).detach()
         reflect = torch.cat(
             [s.new_ones(batch, self.n_sites - 1), s.unsqueeze(1)], dim=1
         )
@@ -268,13 +265,15 @@ class SirenPINNChiralFull(nn.Module):
             # Rayleigh readout: sigma_k = |u_k^T h(mu) v_k|. No head regresses
             # an exponentially small number; the diag of U^T h V is fold-
             # invariant, so it is taken on the post-fold frames at mu.
-            h_batch = chiral_block_batched(x, self.n_sites, self.hopping, self.pairing)
+            h_batch = chiral_block_batched(
+                x, self.n_sites, self.problem.hopping, self.problem.pairing
+            )
             sigma = torch.einsum("bik,bij,bjk->bk", u_mat, h_batch, v_mat).abs()
 
         return u_mat, sigma, v_mat
 
 
-class ChiralFullToBdGAdapter(nn.Module):
+class ChiralFullToBdGAdapter(EigenpairModel):
     """Presents :class:`SirenPINNChiralFull` as a dual-head ``(E, psi)`` model.
 
     ``forward`` selects the smallest singular triple ``argmin(sigma)`` and
@@ -295,31 +294,23 @@ class ChiralFullToBdGAdapter(nn.Module):
       value the model was fed, so it verifies the frame carries the ``Z2``
       datum consistently rather than discovering it.
 
-    Args:
-        model: The wrapped :class:`SirenPINNChiralFull` instance.
-        hopping: Hopping amplitude ``t`` used to rebuild ``h(mu)``. Must
-            match the value the model was trained against.
-        pairing: Pairing amplitude ``delta``. Must likewise match.
+    Attributes:
+        model: The wrapped :class:`SirenPINNChiralFull`.
+        problem: The chain ``h(mu)`` is rebuilt for.
     """
 
     def __init__(
-        self,
-        model: SirenPINNChiralFull,
-        *,
-        hopping: float = 1.0,
-        pairing: float = 0.5,
+        self, model: SirenPINNChiralFull, problem: Problem = Problem()
     ) -> None:
         """Wrap a full-SVD chiral model in the dual-head interface.
 
         Args:
             model: The :class:`SirenPINNChiralFull` to wrap.
-            hopping: Hopping amplitude used to rebuild ``h(mu)``.
-            pairing: Pairing amplitude used to rebuild ``h(mu)``.
+            problem: The chain the model was trained on.
         """
         super().__init__()
         self.model = model
-        self.hopping = hopping
-        self.pairing = pairing
+        self.problem = problem
 
     def _smallest_pair(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Left/right singular vectors of the smallest singular value."""
@@ -344,8 +335,9 @@ class ChiralFullToBdGAdapter(nn.Module):
             ``(batch_size, 2 * n_sites)``.
         """
         u, v = self._smallest_pair(x)
+        problem = self.problem
         h_batch = chiral_block_batched(
-            x, self.model.n_sites, self.hopping, self.pairing
+            x, problem.n_sites, problem.hopping, problem.pairing
         )
         u, v, _h_v, energy_pred = resolve_singular_branch(u, v, h_batch)
         psi_pred = torch.cat([(u + v) / 2.0, (u - v) / 2.0], dim=1)
