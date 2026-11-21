@@ -35,7 +35,7 @@ def chiral_pointwise_residual(
 
     with ``(u, v)`` the model output at ``mu`` and
     ``lambda_R = u^T h(mu) v``. Used by
-    :class:`kitaev.training.sampling.AdaptiveSampling` to find the mu values
+    :class:`trainkit.sampling.AdaptiveSampler` to find the mu values
     where the model is currently doing worst.
 
     Args:
@@ -126,7 +126,7 @@ def chiral_svd_pointwise_residual(
         residual(mu) = || h(mu) V - U diag(sigma) ||_F^2
 
     with ``(U, sigma, V)`` the model output at ``mu``. Used by
-    :class:`kitaev.training.sampling.AdaptiveSampling` to concentrate
+    :class:`trainkit.sampling.AdaptiveSampler` to concentrate
     collocation on the mu values the full-SVD model currently fits worst.
 
     Args:

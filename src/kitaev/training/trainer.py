@@ -441,20 +441,21 @@ def run_two_phase(
             phase overrides ``epochs`` (and the L-BFGS phase disables
             gradient clipping). Defaults to :class:`TrainerConfig`.
         callbacks: Trainer callbacks forwarded to the AdamW phase (e.g. a
-            sampling strategy). They are forwarded to the L-BFGS phase too
-            *unless* ``lbfgs_train_loader`` is given (a fixed objective is the
-            whole point of passing a dedicated loader) or ``lbfgs_callbacks``
-            is set, either of which replaces them for that phase.
+            curriculum or adaptive sampler). They are forwarded to the L-BFGS
+            phase too *unless* ``lbfgs_train_loader`` is given (a fixed
+            objective is the whole point of passing a dedicated loader) or
+            ``lbfgs_callbacks`` is set, either of which replaces them for that
+            phase.
         val_loader: Optional validation loader, used in both phases.
         unlabeled_loader: Optional label-free loader concatenated onto the
             train batch, for semi-supervised losses.
         lbfgs_train_loader: Optional loader for the L-BFGS phase only.
             L-BFGS builds its inverse-Hessian estimate from gradient
             differences across steps and is destabilised when each step sees
-            a freshly drawn batch (as ``mode="infinite"`` and the other
-            streaming samplers produce). Pass a fixed, large-batch
-            ``mode="frozen"`` loader here so the second phase optimises a
-            stationary objective. Defaults to ``train_loader``. For a
+            a freshly drawn batch (as :func:`trainkit.sampling.stream`
+            produces). Pass a fixed, large-batch
+            :func:`trainkit.sampling.frozen` loader here so the second phase
+            optimises a stationary objective. Defaults to ``train_loader``. For a
             semi-supervised run this is the labelled loader; pass it as a
             single full-size batch (``batch_size=len(dataset)``,
             ``shuffle=False``) so the labelled contribution is fixed too.
@@ -464,8 +465,9 @@ def run_two_phase(
             label-free collocation points through ``unlabeled_loader``,
             each L-BFGS step would otherwise see a different label-free
             batch and break the stationarity the quasi-Newton update
-            relies on. Pass a single fixed ``mode="frozen"`` batch here.
-            Defaults to ``unlabeled_loader``.
+            relies on. Pass a single fixed
+            :func:`~trainkit.sampling.frozen` batch here. Defaults to
+            ``unlabeled_loader``.
         lbfgs_callbacks: Explicit callback list for the L-BFGS phase. Use it
             to keep a diagnostic callback (e.g.
             :class:`~kitaev.training.probes.BdGEvaluationProbe`) running in

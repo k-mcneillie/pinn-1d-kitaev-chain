@@ -928,6 +928,22 @@ what was affected.
    error is one of terminology. The entries, the code and every result are
    unaffected, and the Chebyshev form of `det h` in Section 11 is that of a
    tridiagonal matrix. Not yet corrected.
+10. **The sampler re-organisation of November 2026 leaves the results
+    unchanged.** Phase 2 of the package re-organisation moved the samplers
+    into `trainkit.sampling` and replaced `build_sampling` and its `mode`
+    strings with the `frozen` and `stream` loaders. Seeded draws through the
+    new interface reproduce those of the old one bit for bit for every
+    sampler (the frozen pool, streamed batches, the curriculum and adaptive
+    samplers, the operators' labelled and label-free parameter batches, and
+    the labelled dataset), as does the loss history of a short two-phase
+    chiral run on the CPU. Smoke runs of `four_model_comparison.py` (four
+    models, five seeds) and `chiral_svd_spectrum.py` (seed 0) give identical
+    CSV entries, apart from wall time, and identical checkpoint tensors under
+    the code before the change (commit `85a4b7a`) and after it. The operator
+    models have no scripted run; `tests/operators/test_pinned_training.py`,
+    written before the change, pins the per-step losses of four three-step
+    operator runs and passes unchanged. The check used short runs; the full
+    runs of Sections 6, 7, 10, 11 and 12 were not repeated.
 
 ---
 

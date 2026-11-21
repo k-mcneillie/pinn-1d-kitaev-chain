@@ -1,3 +1,5 @@
+from typing import Protocol
+
 import numpy as np
 import numpy.typing as npt
 import torch
@@ -5,13 +7,20 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from kitaev.analytical import KitaevChainHamiltonian
-from kitaev.data.mu_sampler import MuSampler
+
+
+class MuSource(Protocol):
+    """Anything that draws ``mu`` values, such as ``trainkit.sampling.MuSampler``."""
+
+    def sample(self, n: int, /) -> Tensor:
+        """Draw ``n`` values, shape ``(n, 1)``."""
+        ...
 
 
 class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
     """A labelled (mu, E, psi) dataset built by exact diagonalisation.
 
-    Unlike the unsupervised generator, this class carries real numerical
+    Unlike the label-free loaders, this class carries real numerical
     responsibility: for every sampled mu it must diagonalise the BdG
     Hamiltonian and apply sign-continuity gauge fixing across
     neighbouring mu values. Gauge fixing is required because the
@@ -44,15 +53,15 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
 
     def __init__(
         self,
-        sampler: MuSampler,
+        sampler: MuSource,
         total_samples: int,
         hamiltonian: KitaevChainHamiltonian,
     ) -> None:
         """Samples mu and computes gauge-fixed exact labels for each value.
 
         Args:
-            sampler: The :class:`MuSampler` used to draw the mu values
-                to be labelled.
+            sampler: The source of the mu values to be labelled, typically a
+                ``trainkit.sampling.MuSampler``.
             total_samples: Number of (mu, E, psi) triples to generate.
             hamiltonian: The Hamiltonian builder used to diagonalise
                 each sampled mu.

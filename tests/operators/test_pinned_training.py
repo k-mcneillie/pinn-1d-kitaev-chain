@@ -18,7 +18,6 @@ from accelerate.state import AcceleratorState
 from sesh import Session
 
 from kitaev.analytical import bdg_operator_split
-from kitaev.data.sampling_region import SamplingRegion
 from kitaev.operators import (
     ChiralDeepONet,
     ChiralFNO1d,
@@ -27,10 +26,10 @@ from kitaev.operators import (
     ChiralOperatorSupervisedLoss,
     OperatorParamSampler,
     TwoScaleFNO1d,
-    operator_dataloader,
 )
 from kitaev.training import TrainerConfig, UnifiedTrainer
 from kitaev.training.loss import BaseLoss
+from trainkit.sampling import SamplingRegion, stream
 
 REGIONS = (
     SamplingRegion(low=0.05, high=4.0, weight=1.0),
@@ -87,7 +86,7 @@ def test_three_step_losses_are_pinned(
     sampler = OperatorParamSampler(
         REGIONS, [5, 7], (0.2, 0.8), labels=labels, label_pool_size=64
     )
-    loader = operator_dataloader(sampler, batch_size=16, steps_per_epoch=1)
+    loader = stream(sampler, batch_size=16, steps_per_epoch=1)
     model = make_model()
     trainer = UnifiedTrainer(
         Session(name=case, output_root=tmp_path, enable_mlflow=False),

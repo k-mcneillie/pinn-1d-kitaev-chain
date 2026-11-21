@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import runpy
+import warnings
+
 import numpy as np
 import pytest
 import torch
 
 from kitaev.analytical import chiral_block
-from kitaev.data.sampling_region import SamplingRegion
 from kitaev.operators import (
     OperatorParamSampler,
     exact_singular_pair,
     make_params,
-    operator_dataloader,
     split_params,
 )
+from trainkit.sampling import Sampler, SamplingRegion, stream
 
 REGIONS = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
 
@@ -34,9 +36,10 @@ def test_sampler_draws_one_n_per_batch_within_ranges():
     """Every batch has one N from n_values, delta in range, mu in the regions."""
     torch.manual_seed(0)
     sampler = OperatorParamSampler(REGIONS, [6, 9, 14], (0.2, 0.8))
+    assert isinstance(sampler, Sampler)
     seen = set()
     for _ in range(30):
-        (params,) = sampler.draw(64)
+        (params,) = sampler.sample(64)
         mu, delta, n_sites = split_params(params)
         assert torch.all(params[:, 2] == n_sites)
         assert n_sites in (6, 9, 14)
@@ -73,7 +76,7 @@ def test_labelled_dataloader_yields_steps_per_epoch_batches():
     sampler = OperatorParamSampler(
         REGIONS, [5], (0.2, 0.8), labels=True, label_pool_size=32
     )
-    loader = operator_dataloader(sampler, batch_size=8, steps_per_epoch=3)
+    loader = stream(sampler, batch_size=8, steps_per_epoch=3)
     batches = list(loader)
     assert len(batches) == 3
     params, sigma, uv = batches[0]
@@ -88,10 +91,18 @@ def test_labelled_rows_come_from_the_pool_and_match_their_labels():
     sampler = OperatorParamSampler(
         REGIONS, [6, 8], (0.2, 0.8), labels=True, label_pool_size=50
     )
-    params, sigma, uv = sampler.draw(20)
+    params, sigma, uv = sampler.sample(20)
     n_sites = split_params(params)[2]
     pool_params = sampler._pools[n_sites][0]
     assert all(torch.any(torch.all(pool_params == row, dim=1)) for row in params)
     sigma_check, uv_check = exact_singular_pair(params)
     assert torch.allclose(sigma, sigma_check)
     assert torch.allclose(uv.abs(), uv_check.abs(), atol=1e-5)
+
+
+def test_demo_runs():
+    """The module's __main__ demo runs and passes its own assertions."""
+    with warnings.catch_warnings():
+        # The package __init__ has already imported the module; harmless here.
+        warnings.filterwarnings("ignore", "'.*' found in sys.modules", RuntimeWarning)
+        runpy.run_module("kitaev.operators.sampling", run_name="__main__")

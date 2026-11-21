@@ -1,18 +1,8 @@
-# tests/data/test_sampling_region.py
+"""Tests for trainkit.sampling.model."""
 
 import pytest
 
-from kitaev.data.sampling_region import SamplingRegion
-
-
-@pytest.fixture
-def valid_regions():
-    return [
-        SamplingRegion(low=-3.0, high=3.0, weight=0.25),
-        SamplingRegion(low=-2.2, high=-1.8, weight=0.25),
-        SamplingRegion(low=1.8, high=2.2, weight=0.25),
-        SamplingRegion(low=2.0, high=3.0, weight=0.25),
-    ]
+from trainkit.sampling import SamplingRegion
 
 
 def test_init_sampling_region():

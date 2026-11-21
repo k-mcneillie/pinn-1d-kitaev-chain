@@ -29,9 +29,7 @@ from sesh import Session
 from torch.utils.data import DataLoader
 
 from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
-from kitaev.data import SupervisedKitaevDataset, UnsupervisedMuGenerator
-from kitaev.data.mu_sampler import MuSampler
-from kitaev.data.sampling_region import SamplingRegion
+from kitaev.data import SupervisedKitaevDataset
 from kitaev.models import (
     ChiralToBdGAdapter,
     RayleighEnergyAdapter,
@@ -47,7 +45,6 @@ from kitaev.training.loss import (
     PinnedFSMLoss,
     SemiSupervisedFSMLoss,
 )
-from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.training.utils import TrainingHistory
 from kitaev.visualisation import (
     fsm_convergence_floor,
@@ -56,6 +53,7 @@ from kitaev.visualisation import (
     predicted_pair_density,
     save_run_figures,
 )
+from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 
 # --------------------------------------------------------------------------
 # Shared physical parameters
@@ -168,7 +166,6 @@ class LoaderBundle:
     """
 
     train: DataLoader
-    sampling_callbacks: list
     val: DataLoader
     lbfgs_train: DataLoader
     unlabeled: DataLoader | None = None
@@ -180,23 +177,12 @@ def unsupervised_loaders(two_sided: bool, smoke: bool) -> LoaderBundle:
     regions = FULL_REGIONS if two_sided else HALF_REGIONS
     batch = FULL_BATCH if two_sided else HALF_BATCH
     steps = steps_per_epoch(smoke)
-    train_loader, sampling_callbacks = build_sampling(
-        SamplingConfig(mode="infinite", batch_size=batch, steps_per_epoch=steps),
-        regions,
-    )
-    val_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=batch, total_samples=batch),
-        regions,
-    )
-    lbfgs_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=2 * batch, total_samples=2 * batch),
-        regions,
-    )
     return LoaderBundle(
-        train=train_loader,
-        sampling_callbacks=list(sampling_callbacks),
-        val=val_loader,
-        lbfgs_train=lbfgs_loader,
+        train=stream(MuSampler(regions), batch_size=batch, steps_per_epoch=steps),
+        val=frozen(MuSampler(regions), total_samples=batch, batch_size=batch),
+        lbfgs_train=frozen(
+            MuSampler(regions), total_samples=2 * batch, batch_size=2 * batch
+        ),
     )
 
 
@@ -227,15 +213,14 @@ def semisupervised_loaders(
         total_samples=n_val,
         hamiltonian=hamiltonian,
     )
-    unlabeled = UnsupervisedMuGenerator(sampler=MuSampler(FULL_REGIONS)).dataloader(
-        total_samples=FULL_BATCH * steps, batch_size=FULL_BATCH
+    unlabeled = frozen(
+        MuSampler(FULL_REGIONS), total_samples=FULL_BATCH * steps, batch_size=FULL_BATCH
     )
-    lbfgs_unlabeled = UnsupervisedMuGenerator(
-        sampler=MuSampler(FULL_REGIONS)
-    ).dataloader(total_samples=2 * FULL_BATCH, batch_size=2 * FULL_BATCH)
+    lbfgs_unlabeled = frozen(
+        MuSampler(FULL_REGIONS), total_samples=2 * FULL_BATCH, batch_size=2 * FULL_BATCH
+    )
     return LoaderBundle(
         train=train_dataset.dataloader(batch_size=label_batch, shuffle=True),
-        sampling_callbacks=[],
         val=val_dataset.dataloader(batch_size=n_val, shuffle=False),
         lbfgs_train=train_dataset.dataloader(batch_size=n_train, shuffle=False),
         unlabeled=unlabeled,
@@ -471,7 +456,7 @@ def train(
             Xi=Xi,
             two_phase=two_phase,
             base_config=base_config,
-            callbacks=[*loaders.sampling_callbacks, probe],
+            callbacks=[probe],
             val_loader=loaders.val,
             unlabeled_loader=loaders.unlabeled,
             lbfgs_train_loader=loaders.lbfgs_train,

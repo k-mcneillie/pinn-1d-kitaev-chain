@@ -11,7 +11,6 @@ from accelerate import Accelerator
 from sesh import Session
 
 from kitaev.analytical import bdg_operator_split, chiral_block_batched
-from kitaev.data.sampling_region import SamplingRegion
 from kitaev.models import SirenPINNChiral
 from kitaev.operators import (
     ChiralDeepONet,
@@ -24,13 +23,13 @@ from kitaev.operators import (
     OperatorScorer,
     exact_singular_pair,
     make_params,
-    operator_dataloader,
     split_params,
     summarise_by_band,
 )
 from kitaev.training import TrainerConfig, UnifiedTrainer
 from kitaev.training.loss import ChiralFSMLoss
 from kitaev.training.utils import TrainingHistory
+from trainkit.sampling import SamplingRegion, stream
 
 
 class _ExactOperator(torch.nn.Module):
@@ -190,7 +189,7 @@ def test_operator_trains_through_unified_trainer(tmp_path: Path, supervised: boo
         labels=supervised,
         label_pool_size=64,
     )
-    loader = operator_dataloader(sampler, batch_size=16, steps_per_epoch=2)
+    loader = stream(sampler, batch_size=16, steps_per_epoch=2)
     model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
     loss_fn = ChiralOperatorSupervisedLoss() if supervised else ChiralOperatorFSMLoss()
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3)

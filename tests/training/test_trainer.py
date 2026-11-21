@@ -10,14 +10,14 @@ import torch
 
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
-from kitaev.data.generators.unsupervised import UnsupervisedMuGenerator
-from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 from kitaev.models import SirenPINN
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss.losses import PinnedFSMLoss, SemiSupervisedFSMLoss
 from kitaev.training.trainer import UnifiedTrainer
+from trainkit.sampling import MuSampler, SamplingRegion, frozen
 
 _UNSET = object()
+KITAEV_REGIONS = (SamplingRegion(low=-4.0, high=4.0, weight=1.0),)
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def labeled_loader_factory(n_sites):
     hamiltonian = KitaevChainHamiltonian(n_sites=n_sites, hopping=1.0, pairing=0.5)
 
     def _make(total_samples: int = 4, batch_size: int = 4):
-        sampler = MuSampler(DEFAULT_KITAEV_REGIONS)
+        sampler = MuSampler(KITAEV_REGIONS)
         dataset = SupervisedKitaevDataset(sampler, total_samples, hamiltonian)
         return dataset.dataloader(batch_size=batch_size, shuffle=False)
 
@@ -102,9 +102,11 @@ def unlabeled_loader_factory():
     """Factory for real, label-free mu-only dataloaders."""
 
     def _make(total_samples: int = 8, batch_size: int = 4):
-        sampler = MuSampler(DEFAULT_KITAEV_REGIONS)
-        generator = UnsupervisedMuGenerator(sampler=sampler)
-        return generator.dataloader(total_samples=total_samples, batch_size=batch_size)
+        return frozen(
+            MuSampler(KITAEV_REGIONS),
+            total_samples=total_samples,
+            batch_size=batch_size,
+        )
 
     return _make
 

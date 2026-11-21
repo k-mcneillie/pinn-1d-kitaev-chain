@@ -1,9 +1,8 @@
-# tests/data/test_mu_sampler.py
+"""Tests for trainkit.sampling.fixed."""
 
 import pytest
 
-from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
-from kitaev.data.sampling_region import SamplingRegion
+from trainkit.sampling import MuSampler, Sampler, SamplingRegion
 
 
 @pytest.fixture
@@ -16,6 +15,10 @@ def valid_regions():
 @pytest.fixture
 def mu_sampler(valid_regions):
     return MuSampler(regions=valid_regions)
+
+
+def test_is_a_sampler(mu_sampler):
+    assert isinstance(mu_sampler, Sampler)
 
 
 def test_invalid_regions():
@@ -59,7 +62,7 @@ def test_allocate_counts(mu_sampler):
 
 
 def test_sample_region(mu_sampler):
-    region = DEFAULT_KITAEV_REGIONS[0]
+    region = SamplingRegion(low=-4.0, high=4.0, weight=1.0)
     count = 100
     samples = mu_sampler._sample_region(region, count)
     assert samples.shape == (count, 1)
@@ -73,3 +76,16 @@ def test_sample(mu_sampler):
     assert samples.shape == (batch_size, 1)
     assert (samples >= -3.0).all()
     assert (samples < 3.0).all()
+
+
+def test_sample_stays_within_overlapping_regions():
+    sampler = MuSampler(
+        [
+            SamplingRegion(low=0.05, high=4.0, weight=1.0),
+            SamplingRegion(low=1.8, high=2.2, weight=1.0),
+        ]
+    )
+    batch = sampler.sample(2000)
+    assert batch.shape == (2000, 1)
+    assert batch.min() >= 0.05
+    assert batch.max() < 4.0

@@ -6,8 +6,7 @@ import torch
 
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
-from kitaev.data.mu_sampler import MuSampler
-from kitaev.data.sampling_region import SamplingRegion
+from trainkit.sampling import MuSampler, SamplingRegion
 
 
 @pytest.fixture

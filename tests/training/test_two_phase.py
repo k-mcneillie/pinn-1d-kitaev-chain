@@ -8,19 +8,20 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from kitaev.analytical import KitaevChainHamiltonian, bdg_operator_split
 from kitaev.data.generators.supervised import SupervisedKitaevDataset
-from kitaev.data.mu_sampler import DEFAULT_KITAEV_REGIONS, MuSampler
 from kitaev.models import SirenPINN, SirenPINNChiral
 from kitaev.training.callbacks import TrainingCallback
 from kitaev.training.config import TrainerConfig, TwoPhaseConfig
 from kitaev.training.loss import ChiralFSMLoss, SemiSupervisedFSMLoss
-from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.training.trainer import (
     _concat_histories,
     run_two_phase,
 )
 from kitaev.training.utils import TrainingHistory
+from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 
 N_SITES = 6
+KITAEV_REGIONS = (SamplingRegion(low=-4.0, high=4.0, weight=1.0),)
+HALF_REGIONS = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
 
 
 class _SpyDataset(TensorDataset):
@@ -41,7 +42,7 @@ class _SemiSupervisedLoaders:
     def __init__(self, n_labeled: int = 8, n_unlabeled: int = 12) -> None:
         hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
         labelled = SupervisedKitaevDataset(
-            sampler=MuSampler(DEFAULT_KITAEV_REGIONS),
+            sampler=MuSampler(KITAEV_REGIONS),
             total_samples=n_labeled,
             hamiltonian=hamiltonian,
         )
@@ -63,13 +64,7 @@ def operators():
 
 @pytest.fixture
 def streaming_loader():
-    from kitaev.data.sampling_region import SamplingRegion
-
-    regions = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
-    loader, _ = build_sampling(
-        SamplingConfig(mode="infinite", batch_size=64, steps_per_epoch=2), regions
-    )
-    return loader
+    return stream(MuSampler(HALF_REGIONS), batch_size=64, steps_per_epoch=2)
 
 
 def _model():
@@ -136,20 +131,11 @@ def test_run_two_phase_can_skip_lbfgs(
     assert len(history["train_loss"]) == 3
 
 
-def test_run_two_phase_uses_dedicated_lbfgs_loader_without_sampling_callbacks(
-    accelerator, make_session, operators
+def test_run_two_phase_uses_dedicated_lbfgs_loader_and_drops_callbacks(
+    accelerator, make_session, operators, streaming_loader
 ) -> None:
-    """A frozen L-BFGS loader is honoured and its streaming callback dropped."""
-    from kitaev.data.sampling_region import SamplingRegion
-
-    regions = (SamplingRegion(low=0.05, high=4.0, weight=1.0),)
-    adam_loader, adam_cbs = build_sampling(
-        SamplingConfig(mode="infinite", batch_size=64, steps_per_epoch=2), regions
-    )
-    lbfgs_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=128, total_samples=128), regions
-    )
-    assert len(adam_cbs) == 1  # the streaming resampling callback
+    """A frozen L-BFGS loader is honoured and the AdamW callbacks dropped."""
+    lbfgs_loader = frozen(MuSampler(HALF_REGIONS), total_samples=128, batch_size=128)
 
     spy = _SpyEpochCounter()
     H_base, H_mu_diag, Xi = operators
@@ -159,7 +145,7 @@ def test_run_two_phase_uses_dedicated_lbfgs_loader_without_sampling_callbacks(
         accelerator=accelerator,
         model=_model(),
         loss_fn=ChiralFSMLoss(n_sites=N_SITES),
-        train_loader=adam_loader,
+        train_loader=streaming_loader,
         H_base=H_base,
         H_mu_diag=H_mu_diag,
         Xi=Xi,
@@ -167,7 +153,7 @@ def test_run_two_phase_uses_dedicated_lbfgs_loader_without_sampling_callbacks(
             adam_epochs=3, lbfgs_epochs=2, lbfgs_max_iter=4, lbfgs_history_size=8
         ),
         base_config=TrainerConfig(epochs=1, print_freq=100, patience=None),
-        callbacks=[spy, *adam_cbs],
+        callbacks=[spy],
         lbfgs_train_loader=lbfgs_loader,
     )
 
@@ -180,12 +166,7 @@ def test_run_two_phase_keeps_explicit_lbfgs_callbacks(
     accelerator, make_session, operators, streaming_loader
 ) -> None:
     """lbfgs_callbacks overrides the drop, so a probe spans both phases."""
-    from kitaev.data.sampling_region import SamplingRegion
-
-    lbfgs_loader, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=128, total_samples=128),
-        (SamplingRegion(low=0.05, high=4.0, weight=1.0),),
-    )
+    lbfgs_loader = frozen(MuSampler(HALF_REGIONS), total_samples=128, batch_size=128)
     adam_spy = _SpyEpochCounter()
     both_spy = _SpyEpochCounter()
     H_base, H_mu_diag, Xi = operators

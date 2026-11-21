@@ -4,8 +4,8 @@
 A callback is a small, optional object the trainer invokes once at the
 start and once at the end of every epoch. Both hook methods default to
 no-ops, so a subclass overrides only the one it needs. Two families use
-it: the sampling strategies in :mod:`kitaev.training.sampling`, each of
-which updates what the next epoch samples, and the exact-diagonalisation
+it: the stateful samplers in :mod:`trainkit.sampling`, each of which
+updates what the next epoch samples, and the exact-diagonalisation
 probe in :mod:`kitaev.training.probes`. Both stay out of the trainer's own
 epoch loop.
 """

@@ -28,12 +28,7 @@ from .refinement import (
     refine_operator_output,
     rqi_refine,
 )
-from .sampling import (
-    OperatorParamDataset,
-    OperatorParamSampler,
-    exact_singular_pair,
-    operator_dataloader,
-)
+from .sampling import OperatorParamSampler, exact_singular_pair
 
 __all__ = [
     "ChannelMLP",
@@ -48,7 +43,6 @@ __all__ = [
     "OperatorCase",
     "OperatorCaseScore",
     "OperatorEvaluationProbe",
-    "OperatorParamDataset",
     "OperatorParamSampler",
     "OperatorScorer",
     "OperatorToBdGAdapter",
@@ -60,7 +54,6 @@ __all__ = [
     "exact_singular_pair",
     "folded_energy",
     "make_params",
-    "operator_dataloader",
     "refine_operator_output",
     "rqi_refine",
     "split_params",

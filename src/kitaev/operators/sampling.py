@@ -1,8 +1,8 @@
-"""Streaming parameter batches ``(mu, delta, N)`` for neural-operator training.
+"""Parameter batches ``(mu, delta, N)`` for neural-operator training.
 
-The operator counterpart of the ``mode="infinite"`` sampler in
-:mod:`kitaev.training.sampling`: every optimiser step sees a freshly drawn
-batch, so the residual is never evaluated twice on the same points. One
+A :class:`trainkit.sampling.Sampler`, streamed with
+:func:`trainkit.sampling.stream` so that every optimiser step sees a freshly
+drawn batch and the residual is never evaluated twice on the same points. One
 chain length ``N`` is drawn per batch (the output length depends on it);
 ``mu`` comes from the project's usual region mixture and ``delta`` uniformly
 from an interval.
@@ -19,15 +19,13 @@ label-free losses need no labels and keep streaming fresh points.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 
 import torch
 from torch import Tensor
-from torch.utils.data import DataLoader, IterableDataset
 
 from kitaev.analytical import chiral_block_batched
-from kitaev.data.mu_sampler import MuSampler
-from kitaev.data.sampling_region import SamplingRegion
+from trainkit.sampling import MuSampler, Sampler, SamplingRegion
 
 from .params import make_params, split_params
 
@@ -62,7 +60,7 @@ def exact_singular_pair(
     return sigma.to(params.dtype), uv.to(params.dtype)
 
 
-class OperatorParamSampler:
+class OperatorParamSampler(Sampler):
     """Draws parameter batches ``(mu, delta, N)``, optionally with labels.
 
     Attributes:
@@ -70,7 +68,7 @@ class OperatorParamSampler:
         n_values: Chain lengths to draw from, one per batch, uniformly.
         delta_range: ``(low, high)`` interval ``delta`` is drawn from.
         hopping: Hopping ``t`` used for the exact labels.
-        labels: Whether :meth:`draw` attaches the exact singular triple.
+        labels: Whether :meth:`sample` attaches the exact singular triple.
         label_pool_size: Labelled rows held per ``N`` when ``labels`` is set.
     """
 
@@ -88,7 +86,7 @@ class OperatorParamSampler:
 
         Args:
             mu_regions: Weighted ``mu`` intervals, as for
-                :class:`~kitaev.data.mu_sampler.MuSampler`.
+                :class:`~trainkit.sampling.MuSampler`.
             n_values: Chain lengths to draw from.
             delta_range: ``(low, high)`` for the uniform ``delta`` draw.
             hopping: Hopping ``t`` for the exact labels.
@@ -127,11 +125,11 @@ class OperatorParamSampler:
         delta = torch.rand(batch_size, 1) * (high - low) + low
         return make_params(mu, delta, n_sites)
 
-    def draw(self, batch_size: int) -> tuple[Tensor, ...]:
+    def sample(self, n: int) -> tuple[Tensor, ...]:
         """Draw one batch at a single, randomly chosen ``N``.
 
         Args:
-            batch_size: Number of parameter rows.
+            n: Number of parameter rows.
 
         Returns:
             ``(params,)`` of fresh rows, or ``(params, sigma, uv)`` drawn
@@ -142,64 +140,25 @@ class OperatorParamSampler:
         index = int(torch.randint(len(self.n_values), (1,)).item())
         n_sites = self.n_values[index]
         if not self.labels:
-            return (self._fresh_params(batch_size, n_sites),)
+            return (self._fresh_params(n, n_sites),)
         params, sigma, uv = self._pools[n_sites]
-        rows = torch.randint(self.label_pool_size, (batch_size,))
+        rows = torch.randint(self.label_pool_size, (n,))
         return (params[rows], sigma[rows], uv[rows])
 
 
-class OperatorParamDataset(IterableDataset):
-    """Yields ``steps_per_epoch`` fresh parameter batches per epoch.
+if __name__ == "__main__":
+    from trainkit.sampling import stream
 
-    Attributes:
-        sampler: The parameter sampler queried for every batch.
-        batch_size: Rows per batch.
-        steps_per_epoch: Batches per epoch.
-    """
-
-    def __init__(
-        self,
-        sampler: OperatorParamSampler,
-        *,
-        batch_size: int,
-        steps_per_epoch: int,
-    ) -> None:
-        """Initialise the dataset.
-
-        Args:
-            sampler: The :class:`OperatorParamSampler` to draw from.
-            batch_size: Rows per batch.
-            steps_per_epoch: Batches per epoch.
-        """
-        super().__init__()
-        self.sampler = sampler
-        self.batch_size = batch_size
-        self.steps_per_epoch = steps_per_epoch
-
-    def __iter__(self) -> Iterator[tuple[Tensor, ...]]:
-        """Yield ``steps_per_epoch`` freshly drawn batches."""
-        for _ in range(self.steps_per_epoch):
-            yield self.sampler.draw(self.batch_size)
-
-
-def operator_dataloader(
-    sampler: OperatorParamSampler,
-    *,
-    batch_size: int,
-    steps_per_epoch: int,
-) -> DataLoader:
-    """Build a ``DataLoader`` over an :class:`OperatorParamDataset`.
-
-    Args:
-        sampler: The parameter sampler to stream from.
-        batch_size: Rows per batch.
-        steps_per_epoch: Batches (optimiser steps) per epoch.
-
-    Returns:
-        A ``DataLoader`` with ``batch_size=None``, since the dataset batches
-        internally.
-    """
-    dataset = OperatorParamDataset(
-        sampler, batch_size=batch_size, steps_per_epoch=steps_per_epoch
+    torch.manual_seed(0)
+    sampler = OperatorParamSampler(
+        [SamplingRegion(0.05, 4.0, 1.0)],
+        [8, 12],
+        (0.2, 0.8),
+        labels=True,
+        label_pool_size=64,
     )
-    return DataLoader(dataset, batch_size=None)
+    params, sigma, uv = next(iter(stream(sampler, batch_size=16, steps_per_epoch=1)))
+    n_sites = split_params(params)[2]
+    print(f"N = {n_sites}: params {tuple(params.shape)}, uv {tuple(uv.shape)}")
+    assert params.shape == (16, 3) and sigma.shape == (16, 1)
+    assert n_sites in (8, 12) and uv.shape == (16, 2 * n_sites)

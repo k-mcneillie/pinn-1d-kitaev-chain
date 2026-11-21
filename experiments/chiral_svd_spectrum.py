@@ -52,7 +52,6 @@ from kitaev.analytical import (
     chiral_block,
     resolve_svd_sign,
 )
-from kitaev.data.sampling_region import SamplingRegion
 from kitaev.models import ChiralFullToBdGAdapter, SirenPINNChiralFull
 from kitaev.training import (
     BdGEvaluationProbe,
@@ -62,8 +61,8 @@ from kitaev.training import (
 )
 from kitaev.training.config import TrainerConfig
 from kitaev.training.loss import ChiralSVDLoss
-from kitaev.training.sampling import SamplingConfig, build_sampling
 from kitaev.visualisation import mark_transition, save_run_figures, use_house_style
+from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
 
 N_SITES = 20
 T = 1.0
@@ -108,21 +107,14 @@ def _spectrum_of(model: torch.nn.Module, mu_tensor: torch.Tensor) -> torch.Tenso
 
 
 def _loaders() -> tuple[Any, Any, Any]:
-    train, _ = build_sampling(
-        SamplingConfig(
-            mode="infinite", batch_size=HALF_BATCH, steps_per_epoch=STEPS_PER_EPOCH
-        ),
-        HALF_REGIONS,
+    train = stream(
+        MuSampler(HALF_REGIONS), batch_size=HALF_BATCH, steps_per_epoch=STEPS_PER_EPOCH
     )
-    val, _ = build_sampling(
-        SamplingConfig(mode="frozen", batch_size=HALF_BATCH, total_samples=HALF_BATCH),
-        HALF_REGIONS,
+    val = frozen(
+        MuSampler(HALF_REGIONS), total_samples=HALF_BATCH, batch_size=HALF_BATCH
     )
-    lbfgs, _ = build_sampling(
-        SamplingConfig(
-            mode="frozen", batch_size=2 * HALF_BATCH, total_samples=2 * HALF_BATCH
-        ),
-        HALF_REGIONS,
+    lbfgs = frozen(
+        MuSampler(HALF_REGIONS), total_samples=2 * HALF_BATCH, batch_size=2 * HALF_BATCH
     )
     return train, val, lbfgs
 

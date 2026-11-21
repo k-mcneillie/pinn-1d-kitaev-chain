@@ -129,7 +129,6 @@ from accelerate import Accelerator
 from sesh import Session
 
 from kitaev.analytical import KitaevChainHamiltonian
-from kitaev.data.sampling_region import SamplingRegion
 from kitaev.training import TwoPhaseConfig
 from kitaev.visualisation import (
     build_model_error_band,
@@ -147,6 +146,7 @@ from kitaev.visualisation import (
     sweep_spectrum,
     sweep_wavefunctions,
 )
+from trainkit.sampling import SamplingRegion
 
 # A seed "passes" if it clears both bars at once: energy MAE over the full
 # domain, and worst-mu subspace infidelity. The pass-rate over seeds is the
@@ -220,7 +220,7 @@ def sampling_metadata(
             }
         )
     return {
-        "sampler_class": "MuSampler (via build_sampling)",
+        "sampler_class": "MuSampler (via trainkit.sampling.stream / frozen)",
         "mode": "infinite (streaming: a fresh batch is drawn every optimiser step)",
         "allocation_rule": (
             "floor(batch_size * weight / total_weight) per region, remainder "
