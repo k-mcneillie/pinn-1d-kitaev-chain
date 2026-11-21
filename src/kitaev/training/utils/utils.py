@@ -1,4 +1,5 @@
 import copy
+from collections.abc import Mapping
 
 import torch
 
@@ -6,23 +7,24 @@ import torch
 class EpochAccumulator:
     """Accumulates per-batch metric dictionaries and averages them at epoch end.
 
-    Replaces the manual ``epoch_metrics.get(k, 0.0) + v`` pattern with a
-    small, independently testable object, so the epoch loop itself only
-    has to call :meth:`update` once per batch.
+    Tensor metrics are summed where they live, on the device, and read back
+    once, in :meth:`averages`, so a batch costs no host synchronisation.
     """
 
     def __init__(self) -> None:
-        self._sums: dict[str, float] = {}
+        self._sums: dict[str, torch.Tensor | float] = {}
         self._count = 0
 
-    def update(self, metrics: dict[str, float]) -> None:
+    def update(self, metrics: Mapping[str, torch.Tensor | float]) -> None:
         """Adds one batch's metrics into the running totals.
 
         Args:
-            metrics: Mapping of metric name to scalar value for a single
-                batch.
+            metrics: Mapping of metric name to a scalar for a single batch: a
+                0-dim tensor (detached here) or a Python number.
         """
         for key, value in metrics.items():
+            if isinstance(value, torch.Tensor):
+                value = value.detach()
             self._sums[key] = self._sums.get(key, 0.0) + value
         self._count += 1
 
@@ -30,12 +32,21 @@ class EpochAccumulator:
         """Returns the mean of every accumulated metric over all updates.
 
         Returns:
-            Mapping of metric name to its average value. Empty if
-            :meth:`update` was never called.
+            Mapping of metric name to its average value, as Python floats.
+            Empty if :meth:`update` was never called.
         """
         if self._count == 0:
             return {}
-        return {key: total / self._count for key, total in self._sums.items()}
+        tensor_keys = [k for k, v in self._sums.items() if isinstance(v, torch.Tensor)]
+        totals: dict[str, float] = {
+            k: float(v)
+            for k, v in self._sums.items()
+            if not isinstance(v, torch.Tensor)
+        }
+        if tensor_keys:
+            stacked = torch.stack([torch.as_tensor(self._sums[k]) for k in tensor_keys])
+            totals.update(zip(tensor_keys, stacked.tolist(), strict=True))
+        return {key: totals[key] / self._count for key in self._sums}
 
 
 class TrainingHistory:

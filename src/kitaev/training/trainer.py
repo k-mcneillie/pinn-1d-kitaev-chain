@@ -17,6 +17,9 @@ from .config import TrainerConfig, TwoPhaseConfig
 from .loss import Loss
 from .utils import EarlyStopping, EpochAccumulator, TrainingHistory
 
+#: The named loss components a loss returns: detached 0-dim tensors or floats.
+Metrics = dict[str, torch.Tensor | float]
+
 
 class UnifiedTrainer:
     """Trains a PINN model against a physics loss with one optimiser.
@@ -214,15 +217,14 @@ class UnifiedTrainer:
                 if train:
                     loss_value, metrics = self._train_step(evaluate)
                 else:
-                    loss, metrics = evaluate()
-                    loss_value = loss.item()
+                    loss_value, metrics = evaluate()
                 accumulator.update({**metrics, "loss": loss_value})
 
         return accumulator.averages()
 
     def _train_step(
-        self, evaluate: Callable[[], tuple[torch.Tensor, dict[str, float]]]
-    ) -> tuple[float, dict[str, float]]:
+        self, evaluate: Callable[[], tuple[torch.Tensor, Metrics]]
+    ) -> tuple[torch.Tensor, Metrics]:
         """Takes one optimiser step on the loss ``evaluate`` computes.
 
         L-BFGS may run the zero-grad/loss/backward closure several times
@@ -232,17 +234,18 @@ class UnifiedTrainer:
         ``AcceleratedOptimizer.step`` discards its return value.
 
         Returns:
-            ``(loss_value, metrics)`` for this batch.
+            ``(loss_value, metrics)`` for this batch, the loss detached and
+            left on the device.
         """
-        loss_value = float("nan")
-        metrics: dict[str, float] = {}
+        loss_value = torch.tensor(float("nan"))
+        metrics: Metrics = {}
 
         def closure() -> torch.Tensor:
             nonlocal loss_value, metrics
             self.optimiser.zero_grad()
             loss, metrics = evaluate()
             self.accelerator.backward(loss)
-            loss_value = loss.item()
+            loss_value = loss.detach()
             return loss
 
         if self._is_lbfgs:

@@ -68,6 +68,17 @@ When the trainer is given an `unlabeled_loader`, it appends that loader's
 inputs to the first tensor of every batch, so the labelled rows come first
 and the labels describe them.
 
+The metrics are detached 0-dim tensors, left on the device (or Python
+floats, for schedule weights). `EpochAccumulator` sums them where they are
+and reads them back once per epoch with a single `tolist`, so a training
+step costs no host synchronisation. Before phase 3 every loss called
+`.item()` on each metric, about twelve synchronisations per batch; on the
+MPS profile of a short chiral run (`docs/markdown/plans/profile-chiral.py`,
+200 AdamW and 5 L-BFGS epochs) removing them cut the wall time from 8.1 s to
+7.4 s. The per-epoch averages of the training metrics now accumulate in
+float32 and differ from the former float64 sums by about $10^{-7}$
+relative; the training itself is unchanged.
+
 `epoch` is 1-based and continues across the two phases of
 `run_two_phase`, so an epoch-keyed schedule (the anneals of
 `PinnedFSMLoss` and `SemiSupervisedFSMLoss`, the curriculum of

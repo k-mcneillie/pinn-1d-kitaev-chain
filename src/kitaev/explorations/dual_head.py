@@ -366,7 +366,7 @@ class SemiSupervisedLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the semi-supervised loss and its component metrics for a batch.
 
         Args:
@@ -418,9 +418,9 @@ class SemiSupervisedLoss(Loss):
         total_loss = loss_e + loss_psi + physics_weight * (loss_res + loss_ph)
 
         return total_loss, {
-            "e": loss_e.item(),
-            "psi": loss_psi.item(),
-            "res": loss_res.item(),
-            "ph": loss_ph.item(),
+            "e": loss_e.detach(),
+            "psi": loss_psi.detach(),
+            "res": loss_res.detach(),
+            "ph": loss_ph.detach(),
             "physics_wt": physics_weight,
         }

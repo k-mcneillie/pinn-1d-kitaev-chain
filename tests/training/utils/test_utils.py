@@ -23,6 +23,24 @@ class TestEpochAccumulator:
         accumulator.update({"loss": 3.0})
         assert accumulator.averages() == {"loss": 2.0}
 
+    def test_tensor_metrics_are_summed_as_tensors_and_read_back_once(self) -> None:
+        accumulator = EpochAccumulator()
+        loss = torch.tensor(2.0, requires_grad=True) * 1.0
+        accumulator.update({"loss": loss, "weight": 0.5})
+        accumulator.update({"loss": torch.tensor(4.0), "weight": 0.5})
+
+        assert isinstance(accumulator._sums["loss"], torch.Tensor)
+        assert not accumulator._sums["loss"].requires_grad
+        averages = accumulator.averages()
+        assert averages == {"loss": 3.0, "weight": 0.5}
+        assert all(type(value) is float for value in averages.values())
+
+    def test_float_and_tensor_values_of_one_key_mix(self) -> None:
+        accumulator = EpochAccumulator()
+        accumulator.update({"ref": 0.0})
+        accumulator.update({"ref": torch.tensor(1.0)})
+        assert accumulator.averages() == {"ref": 0.5}
+
 
 class TestTrainingHistory:
     def test_record_creates_series_and_appends(self) -> None:

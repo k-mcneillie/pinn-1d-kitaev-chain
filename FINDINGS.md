@@ -957,7 +957,14 @@ what was affected.
     weights, the three pointwise residuals and the conditioning and
     residual-field sweeps. The smoke runs of item 10 again give identical CSV
     entries, apart from wall time, and identical checkpoints, and the pinned
-    operator losses are unchanged. The full runs were not repeated.
+    operator losses are unchanged. A second change in the same phase sums
+    the logged loss components on the device and reads them back once per
+    epoch, in place of one host synchronisation per component and batch
+    (a 9% shorter wall time on a short MPS run). The per-epoch averages of
+    the training metrics then accumulate in float32 and differ from the
+    float64 sums by at most `6 × 10⁻⁸` relative in the runs above; the
+    weights, the validation losses and the probe metrics are unchanged. The
+    full runs were not repeated.
 
 ---
 

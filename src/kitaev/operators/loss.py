@@ -84,7 +84,7 @@ class ChiralOperatorFSMLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the loss for a parameter batch.
 
         Args:
@@ -104,9 +104,9 @@ class ChiralOperatorFSMLoss(Loss):
         loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
         total = loss_fsm + loss_var
         return total, {
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "lam_mean": lam.abs().mean().item(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "lam_mean": lam.abs().mean().detach(),
         }
 
 
@@ -185,7 +185,7 @@ class ChiralOperatorRefinementLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the loss for a parameter batch.
 
         Args:
@@ -205,10 +205,10 @@ class ChiralOperatorRefinementLoss(Loss):
         loss_fsm = _per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)
         loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
         total = loss_fsm + loss_var
-        metrics = {
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "lam_mean": lam.abs().mean().item(),
+        metrics: dict[str, torch.Tensor | float] = {
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "lam_mean": lam.abs().mean().detach(),
             "ref": 0.0,
             "ref_accepted": 0.0,
         }
@@ -225,8 +225,8 @@ class ChiralOperatorRefinementLoss(Loss):
         v_ref = v_ref.to(device=u.device, dtype=u.dtype)
         per_row = _sign_free_sq(u, u_ref) + _sign_free_sq(v, v_ref)
         loss_ref = (accept * per_row).mean()
-        metrics["ref"] = loss_ref.item()
-        metrics["ref_accepted"] = accept.mean().item()
+        metrics["ref"] = loss_ref.detach()
+        metrics["ref_accepted"] = accept.mean().detach()
         return total + self.weight * loss_ref, metrics
 
 
@@ -266,7 +266,7 @@ class ChiralOperatorSupervisedLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the loss for a labelled parameter batch.
 
         Args:
@@ -291,13 +291,13 @@ class ChiralOperatorSupervisedLoss(Loss):
         n_sites = u.shape[1]
         u_star, v_star = psi[:, :n_sites], psi[:, n_sites:]
         loss = _sign_free_sq(u, u_star).mean() + _sign_free_sq(v, v_star).mean()
-        metrics = {
-            "data": loss.item(),
-            "fsm": (_per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)).item(),
+        metrics: dict[str, torch.Tensor | float] = {
+            "data": loss.detach(),
+            "fsm": (_per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)).detach(),
             "var": (
                 _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
-            ).item(),
-            "lam_mean": lam.abs().mean().item(),
+            ).detach(),
+            "lam_mean": lam.abs().mean().detach(),
         }
-        metrics["sigma_mae"] = (lam.abs() - energy).abs().mean().item()
+        metrics["sigma_mae"] = (lam.abs() - energy).abs().mean().detach()
         return loss, metrics

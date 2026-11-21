@@ -21,7 +21,7 @@ class Loss(ABC):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the loss and its logged components for one batch.
 
         Args:
@@ -34,5 +34,7 @@ class Loss(ABC):
 
         Returns:
             ``(loss, metrics)``: the scalar loss to minimise and the named
-            scalar components to log.
+            scalar components to log, as detached 0-dim tensors (left on the
+            device, so the trainer reads them back once per epoch) or Python
+            floats.
         """

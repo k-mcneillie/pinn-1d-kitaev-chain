@@ -445,7 +445,10 @@ def test_train_step_with_a_standard_optimiser(trainer_factory, mu_batch) -> None
 
     loss_value, metrics = trainer._train_step(_evaluate(trainer, mu_batch))
 
-    assert isinstance(loss_value, float)
+    # Detached and left on the device: read back once per epoch, not per step.
+    assert isinstance(loss_value, torch.Tensor)
+    assert loss_value.dim() == 0 and not loss_value.requires_grad
+    assert loss_value.device == mu_batch.device
     assert math.isfinite(loss_value)
     assert isinstance(metrics, dict)
 
@@ -460,7 +463,7 @@ def test_train_step_reads_the_lbfgs_loss_back_from_its_closure(
 
     loss_value, metrics = trainer._train_step(_evaluate(trainer, mu_batch))
 
-    assert isinstance(loss_value, float)
+    assert isinstance(loss_value, torch.Tensor)
     assert math.isfinite(loss_value)
     assert "pin_wt" in metrics
 

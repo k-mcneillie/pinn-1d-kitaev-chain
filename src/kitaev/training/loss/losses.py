@@ -104,7 +104,7 @@ class PinnedFSMLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the pinned-FSM loss and its component metrics for a batch.
 
         Args:
@@ -144,10 +144,10 @@ class PinnedFSMLoss(Loss):
         total_loss = loss_fsm + loss_var + 0.1 * loss_ph + pin_weight * loss_pin
 
         return total_loss, {
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "pin": loss_pin.item(),
-            "ph": loss_ph.item(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "pin": loss_pin.detach(),
+            "ph": loss_ph.detach(),
             "pin_wt": pin_weight,
         }
 
@@ -209,7 +209,7 @@ class NambuFSMLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the folded-spectrum loss and its components for a batch.
 
         Args:
@@ -241,9 +241,9 @@ class NambuFSMLoss(Loss):
         total_loss = loss_fsm + loss_var
 
         return total_loss, {
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "lam_mean": E_rayleigh.abs().mean().item(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "lam_mean": E_rayleigh.abs().mean().detach(),
         }
 
 
@@ -343,7 +343,7 @@ class SemiSupervisedFSMLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the label-anchored folded-spectrum loss for a batch.
 
         Args:
@@ -393,11 +393,11 @@ class SemiSupervisedFSMLoss(Loss):
         total_loss = loss_e + loss_psi + physics_weight * (loss_fsm + loss_var)
 
         return total_loss, {
-            "e": loss_e.item(),
-            "psi": loss_psi.item(),
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "lam_mean": E_rayleigh.abs().mean().item(),
+            "e": loss_e.detach(),
+            "psi": loss_psi.detach(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "lam_mean": E_rayleigh.abs().mean().detach(),
             "physics_wt": physics_weight,
         }
 
@@ -459,7 +459,7 @@ class ChiralFSMLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the chiral folded-spectrum loss for a batch.
 
         Args:
@@ -495,9 +495,9 @@ class ChiralFSMLoss(Loss):
         total_loss = loss_fsm + loss_var
 
         return total_loss, {
-            "fsm": loss_fsm.item(),
-            "var": loss_var.item(),
-            "lam_mean": lam_rayleigh.abs().mean().item(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
+            "lam_mean": lam_rayleigh.abs().mean().detach(),
         }
 
 
@@ -652,7 +652,7 @@ class ChiralSVDLoss(Loss):
         model: torch.nn.Module,
         batch: tuple[torch.Tensor, ...],
         epoch: int,
-    ) -> tuple[torch.Tensor, dict[str, float]]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
         """Compute the full-SVD Frobenius residual for a batch.
 
         Args:
@@ -714,12 +714,12 @@ class ChiralSVDLoss(Loss):
         total_loss = loss_svd + self.gauge_weight * loss_gauge
 
         return total_loss, {
-            "svd": loss_resid.item(),
-            "svd_weighted": loss_svd.item(),
-            "sigma_min_mean": sigma.min(dim=1).values.mean().item(),
-            "sigma_max_mean": sigma.max(dim=1).values.mean().item(),
-            "ortho_u": ortho_u.item(),
-            "gauge": loss_gauge.item(),
+            "svd": loss_resid.detach(),
+            "svd_weighted": loss_svd.detach(),
+            "sigma_min_mean": sigma.min(dim=1).values.mean().detach(),
+            "sigma_max_mean": sigma.max(dim=1).values.mean().detach(),
+            "ortho_u": ortho_u.detach(),
+            "gauge": loss_gauge.detach(),
             "gauge_wt": self.gauge_weight,
             "reweight_eps": self.reweight_eps if self.reweight_eps is not None else 0.0,
             "curriculum_wt": curriculum_frac,
