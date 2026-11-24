@@ -78,6 +78,14 @@ if __name__ == "__main__":
         """The exact smallest singular pair ``(u, v)`` of ``h(mu)``."""
 
         def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return ``(u, v)``, each of shape ``(batch_size, n_sites)``.
+
+            Args:
+                x: Chemical-potential values, shape ``(batch_size, 1)``.
+
+            Returns:
+                The left and right singular vectors of ``sigma_1``.
+            """
             h = chiral_block_batched(
                 x, problem.n_sites, problem.hopping, problem.pairing
             )
@@ -88,6 +96,14 @@ if __name__ == "__main__":
         """An exact BdG eigenvector of smallest ``|E|``."""
 
         def forward(self, x: torch.Tensor) -> torch.Tensor:
+            """Return the eigenvector of ``+sigma_1``, shape ``(batch_size, 2N)``.
+
+            Args:
+                x: Chemical-potential values, shape ``(batch_size, 1)``.
+
+            Returns:
+                The unit-norm Nambu eigenvectors.
+            """
             h = bdg_block_batched(x, problem.n_sites, problem.hopping, problem.pairing)
             _, vectors = torch.linalg.eigh(h)
             psi: torch.Tensor = vectors[..., problem.n_sites]

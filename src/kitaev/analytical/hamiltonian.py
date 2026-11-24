@@ -1,8 +1,5 @@
-"""kitaev/analytical/hamiltonian.py"""
+"""The BdG Hamiltonian of the open Kitaev chain, in NumPy and batched Torch."""
 
-# ==========================
-# Import Packages
-# ==========================
 from __future__ import annotations
 
 import numpy as np
@@ -10,110 +7,9 @@ import torch
 
 
 class KitaevChainHamiltonian:
-    """Build the Bogoliubov-de Gennes (BdG) Hamiltonian for a 1D Kitaev chain.
+    """Build the Bogoliubov-de Gennes (BdG) Hamiltonian of an open Kitaev chain.
 
-    The Kitaev chain is a toy model of a one-dimensional p-wave
-    superconductor made of N spinless fermions. Physically, it is the
-    simplest system that hosts a topological phase transition and, in its
-    non-trivial phase, a pair of Majorana bound states (MBS) localised at
-    the two ends of the chain. It plays the same structural role for this
-    project as the 2D magnetic-impurity/superconductor lattice from the
-    dissertation work, but at a scale small enough that exact
-    diagonalisation is trivial, making it a convenient testbed for the
-    PINN surrogate.
-
-    The second-quantised Hamiltonian is
-
-        H = -mu * sum_n c_n^dagger c_n
-            + sum_n [
-                -t * c_{n+1}^dagger c_n
-                + delta * c_n c_{n+1}
-                + h.c.
-            ]
-
-    where c_n and c_n^dagger annihilate and create a spinless fermion on
-    site n, respectively. The parameters are the chemical potential mu,
-    nearest-neighbour hopping amplitude t, and p-wave pairing amplitude
-    delta.
-
-    The pairing term, delta * c_n c_{n+1}, is what makes this a
-    superconducting rather than a purely tight-binding problem. It creates
-    and annihilates pairs of particles rather than conserving particle
-    number, so the Hamiltonian cannot be diagonalised in the ordinary
-    particle-number basis.
-
-    Why a doubled (Nambu/BdG) basis is needed
-    ------------------------------------------
-    Because the pairing term mixes creation and annihilation operators,
-    the natural basis for diagonalisation is the Nambu spinor basis, which
-    treats particle and hole degrees of freedom on an equal footing:
-
-        Psi = (
-            c_1, ..., c_N,
-            c_1^dagger, ..., c_N^dagger
-        )^T
-
-    Writing H in this doubled basis produces a 2N x 2N matrix with a
-    built-in redundancy. For every eigenvalue +E there is a partner
-    eigenvalue -E due to particle-hole symmetry, and the corresponding
-    eigenvectors are related by swapping the particle and hole blocks.
-
-    This redundancy is a mathematical consequence of doubling the basis,
-    rather than additional physical degrees of freedom. However, it is
-    precisely this structure that allows zero-energy (E = 0) solutions to
-    be interpreted as Majorana modes: a state pinned to E = 0 is, in this
-    basis, its own particle-hole partner.
-
-    Matrix structure
-    ----------------
-    In the particle-block/hole-block layout used below, the 2N x 2N
-    matrix is built from four N x N blocks:
-
-        H = [[ A,   B ],
-             [ B^T, -A ]]
-
-    The blocks have the following physical interpretation:
-
-        A:
-            The particle-sector block. Its diagonal encodes the on-site
-            chemical potential (-mu per site), while its off-diagonal
-            elements encode ordinary nearest-neighbour hopping (-t).
-
-        -A:
-            The hole-sector block. It is the particle-hole-symmetric
-            counterpart of the particle block, with the corresponding
-            signs reversed.
-
-        B:
-            The off-diagonal particle-hole coupling block. It encodes the
-            p-wave pairing amplitude delta and couples particle and hole
-            degrees of freedom on neighbouring sites.
-
-    The pairing structure contains opposite signs for the two orientations
-    of each nearest-neighbour bond. This antisymmetry is required by the
-    fermionic relation
-
-        c_n c_{n+1} = -c_{n+1} c_n.
-
-    The pairing term is therefore what couples the particle and hole
-    sectors together and is ultimately responsible for the topological
-    phase transition and the emergence of Majorana edge modes as mu is
-    tuned through the phase boundary.
-
-    The topological phase transition occurs at
-
-        |mu| = 2 * |t|.
-
-    For |mu| < 2 * |t|, the chain is in the topologically non-trivial phase
-    and, for open boundary conditions, hosts a pair of near-zero-energy
-    Majorana edge modes. For |mu| > 2 * |t|, the chain is topologically
-    trivial.
-
-    This provides a simple one-dimensional setting in which the
-    topological superconductivity relevant to the dissertation work can
-    be studied. The resulting Hamiltonian is small enough for exact
-    diagonalisation, making it suitable as a ground-truth operator for
-    the PINN surrogate.
+    See README.md, Design notes: The Kitaev chain.
 
     Attributes:
         n_sites: Number of physical lattice sites in the chain.
@@ -142,35 +38,12 @@ class KitaevChainHamiltonian:
         self.dim = 2 * n_sites
 
     def build(self, mu: float) -> np.ndarray:
-        """Assemble the 2N x 2N BdG Hamiltonian at chemical potential mu.
+        """Assemble the ``2N x 2N`` BdG Hamiltonian at chemical potential ``mu``.
 
-        For each site n, the on-site chemical potential contributes -mu to
-        the particle sector and +mu to the hole sector. The opposite signs
-        reflect the particle-hole structure of the BdG representation.
-
-        For each nearest-neighbour bond (n, n + 1):
-
-        - The particle sector receives a hopping matrix element -t.
-        - The hole sector receives the corresponding +t term.
-        - The pairing amplitude delta couples a particle on one site to a
-          hole on the neighbouring site.
-        - The opposite pairing signs on the two orientations of the bond
-          enforce the antisymmetry required by fermionic pairing.
-
-        The resulting matrix is real and symmetric for the parameterisation
-        used here and can therefore be diagonalised directly using
-        ``numpy.linalg.eigh``.
-
-        The lowest non-negative eigenvalue and its corresponding
-        eigenvector provide exact ground-truth quantities for the PINN
-        surrogate. In particular, the dependence of these quantities on
-        ``mu`` provides the spectral structure that the surrogate is
-        required to learn.
+        See README.md, Design notes: Assembling H(mu).
 
         Args:
             mu: Chemical potential at which to evaluate the Hamiltonian.
-                This is the control parameter for the topological phase
-                transition and the input variable for the PINN surrogate.
 
         Returns:
             A real symmetric NumPy array of shape
@@ -223,10 +96,7 @@ class KitaevChainHamiltonian:
         return hamiltonian
 
     def __call__(self, mu: float) -> np.ndarray:
-        """Build the Hamiltonian at the specified chemical potential.
-
-        This provides shorthand access to :meth:`build`, allowing a
-        ``KitaevChainHamiltonian`` instance to be called directly.
+        """Build the Hamiltonian at ``mu``; shorthand for :meth:`build`.
 
         Args:
             mu: Chemical potential at which to evaluate the Hamiltonian.
@@ -245,18 +115,9 @@ def bdg_block_batched(
 ) -> torch.Tensor:
     """Assemble the ``2N x 2N`` BdG Hamiltonian ``H(mu)`` for a batch of ``mu``.
 
-    The Torch, batch-vectorised counterpart of
-    :meth:`KitaevChainHamiltonian.build`, and the Nambu-basis analogue of
-    :func:`kitaev.analytical.chiral_block_batched`. Only the diagonal
-    depends on ``mu`` (``-mu`` in the particle sector, ``+mu`` in the
-    hole sector); the hopping and pairing blocks are constant. The result
-    matches ``KitaevChainHamiltonian(n_sites, hopping, pairing).build(mu)``
-    to machine precision.
-
-    Used to attach a Rayleigh-quotient energy to a bare-eigenvector model
-    via :class:`siren_lowest.RayleighEnergyAdapter`; training instead uses
-    the fixed ``(H_base, H_mu_diag, Xi)`` triple from
-    :func:`bdg_operator_split`.
+    The batched Torch counterpart of :meth:`KitaevChainHamiltonian.build`,
+    equal to it to machine precision. See README.md, Design notes: The
+    batched builders.
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -302,13 +163,11 @@ def bdg_operator_split(
     *,
     dtype: torch.dtype = torch.float32,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
+    """Return the constant operators ``(H_base, H_mu_diag, Xi)`` used in training.
 
-    ``H(mu) = H_base + mu * H_mu_diag`` is affine in ``mu``, so
-    the Nambu-basis losses form the batched Hamiltonian from these two
-    fixed matrices. ``Xi`` is the particle-hole operator, which swaps the
-    particle and hole blocks. Built on the CPU; callers move them to their
-    device.
+    ``H(mu) = H_base + mu * H_mu_diag``, and ``Xi`` swaps the particle and
+    hole blocks. Built on the CPU. See README.md, Design notes: The batched
+    builders.
 
     Args:
         n_sites: Number of physical lattice sites, N.
@@ -347,14 +206,22 @@ def bdg_operator_split(
 
 
 def edge_sites(n_sites: int, n_edge_sites: int) -> np.ndarray:
-    """Indices of the outermost ``n_edge_sites`` sites at each end of the chain."""
+    """Return the indices of the outermost ``n_edge_sites`` sites at each end.
+
+    Args:
+        n_sites: Number of physical lattice sites, ``N``.
+        n_edge_sites: Sites counted at each end of the chain.
+
+    Returns:
+        The site indices, shape ``(2 * n_edge_sites,)``, left end first.
+    """
     return np.concatenate(
         [np.arange(n_edge_sites), np.arange(n_sites - n_edge_sites, n_sites)]
     )
 
 
 def edge_weight(psi: np.ndarray, n_edge_sites: int = 2) -> np.ndarray:
-    """Probability on the chain's end sites, particle plus hole sector.
+    """Return the probability on the chain's end sites, particle plus hole sector.
 
     Args:
         psi: Nambu-basis vectors laid out ``[particle | hole]``, shape
@@ -371,3 +238,17 @@ def edge_weight(psi: np.ndarray, n_edge_sites: int = 2) -> np.ndarray:
     hole = density[..., n_sites:][..., sites].sum(axis=-1)
     weight: np.ndarray = particle + hole
     return weight
+
+
+if __name__ == "__main__":
+    hamiltonian = KitaevChainHamiltonian(n_sites=6)
+    h = hamiltonian(0.5)
+    energies = np.linalg.eigvalsh(h)
+    mu = torch.tensor([[0.5], [3.0]], dtype=torch.float64)
+    batched = bdg_block_batched(mu, n_sites=6)
+    h_base, h_mu_diag, _ = bdg_operator_split(6, 1.0, 0.5, dtype=torch.float64)
+    print(f"H(0.5) has shape {h.shape}; smallest |E| = {np.abs(energies).min():.3e}")
+    assert np.allclose(h, h.T)
+    assert np.allclose(np.sort(energies), np.sort(-energies))  # the +-E pairing
+    assert np.allclose(batched[0].numpy(), h)
+    assert torch.allclose(h_base + 3.0 * h_mu_diag, batched[1])

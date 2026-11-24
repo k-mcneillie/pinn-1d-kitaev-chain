@@ -1,3 +1,11 @@
+"""The exact physics of the open Kitaev chain. See README.md."""
+
+from .chiral import (
+    chiral_block,
+    chiral_block_batched,
+    chiral_block_det_sign,
+    chiral_block_matvec,
+)
 from .hamiltonian import (
     KitaevChainHamiltonian,
     bdg_block_batched,
@@ -6,10 +14,6 @@ from .hamiltonian import (
     edge_weight,
 )
 from .majorana import (
-    chiral_block,
-    chiral_block_batched,
-    chiral_block_det_sign,
-    chiral_block_matvec,
     fill_skew,
     majorana_basis_change,
     majorana_decay_rate,

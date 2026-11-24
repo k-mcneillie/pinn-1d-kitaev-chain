@@ -1,3 +1,7 @@
+"""A labelled ``(mu, E, psi)`` dataset from exact diagonalisation."""
+
+from __future__ import annotations
+
 from typing import Protocol
 
 import numpy as np
@@ -10,35 +14,29 @@ from kitaev.analytical import KitaevChainHamiltonian
 
 
 class MuSource(Protocol):
-    """Anything that draws ``mu`` values, such as ``trainkit.sampling.MuSampler``."""
+    """Anything that draws ``mu`` values, such as ``trainkit.sampling.MuSampler``.
+
+    See README.md, Design notes: MuSource.
+    """
 
     def sample(self, n: int, /) -> Tensor:
-        """Draw ``n`` values, shape ``(n, 1)``."""
+        """Draw ``n`` values.
+
+        Args:
+            n: Number of values to draw.
+
+        Returns:
+            The values, shape ``(n, 1)``.
+        """
         ...
 
 
 class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
     """A labelled (mu, E, psi) dataset built by exact diagonalisation.
 
-    Unlike the label-free loaders, this class carries real numerical
-    responsibility: for every sampled mu it must diagonalise the BdG
-    Hamiltonian and apply sign-continuity gauge fixing across
-    neighbouring mu values. Gauge fixing is required because the
-    eigensolver returns an eigenvector defined only up to an overall
-    sign; without fixing that sign consistently, psi would flip
-    unpredictably between adjacent mu samples, which would corrupt any
-    downstream loss (e.g. a psi-continuity penalty) that assumes psi
-    varies smoothly with mu.
-
-    Gauge fixing requires the eigenvectors to be labelled in mu-sorted
-    order — sign continuity is only meaningful relative to the
-    *previous mu*, not relative to an arbitrary batch order. Samples are
-    therefore sorted before labelling and restored to their original
-    order afterwards, which is precisely the subtlety that a
-    single-shared-method design (branching on a `supervised` flag) makes
-    easy to break: it is not obvious from a shared method's signature
-    that its unsupervised branch has no such ordering constraint while
-    its supervised branch does.
+    Labels are the lowest non-negative eigenpair of each ``mu``, with the
+    eigenvector's sign kept continuous in ``mu``. See README.md, Design notes:
+    SupervisedKitaevDataset.
 
     Attributes:
         hamiltonian: The :class:`KitaevChainHamiltonian` used to
@@ -57,7 +55,7 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
         total_samples: int,
         hamiltonian: KitaevChainHamiltonian,
     ) -> None:
-        """Samples mu and computes gauge-fixed exact labels for each value.
+        """Sample ``mu`` and compute gauge-fixed exact labels for each value.
 
         Args:
             sampler: The source of the mu values to be labelled, typically a
@@ -81,7 +79,7 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
     def _compute_gauge_fixed_labels(
         self, mu: npt.NDArray[np.float64]
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-        """Diagonalises the Hamiltonian at each mu with sign-continuity gauge fixing.
+        """Diagonalise ``H(mu)`` at each ``mu``, with sign-continuity gauge fixing.
 
         Args:
             mu: 1D array of chemical-potential values, in arbitrary
@@ -119,11 +117,11 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
         return energy_sorted[unsort_idx], psi_sorted[unsort_idx]
 
     def __len__(self) -> int:
-        """Returns the number of (mu, E, psi) triples in the dataset."""
+        """Return the number of ``(mu, E, psi)`` triples in the dataset."""
         return self.total_samples
 
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor, Tensor]:
-        """Returns the (mu, E, psi) triple at the given index.
+        """Return the ``(mu, E, psi)`` triple at ``index``.
 
         Args:
             index: Index of the sample to retrieve.
@@ -134,7 +132,7 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
         return self.mu[index], self.energy[index], self.psi[index]
 
     def dataloader(self, batch_size: int, shuffle: bool = True) -> DataLoader:
-        """Wraps this dataset in a ``DataLoader``.
+        """Wrap this dataset in a ``DataLoader``.
 
         Args:
             batch_size: Batch size used by the returned ``DataLoader``.
@@ -144,3 +142,29 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
             A ``DataLoader`` yielding ``(mu, energy, psi)`` batches.
         """
         return DataLoader(self, batch_size=batch_size, shuffle=shuffle)
+
+
+if __name__ == "__main__":
+
+    class Grid:
+        """Evenly spaced ``mu`` over ``[-4, 4]``, drawn in a shuffled order."""
+
+        def sample(self, n: int, /) -> Tensor:
+            """Draw ``n`` values.
+
+            Args:
+                n: Number of values to draw.
+
+            Returns:
+                The values, shape ``(n, 1)``.
+            """
+            return torch.linspace(-4.0, 4.0, n)[torch.randperm(n)].unsqueeze(-1)
+
+    torch.manual_seed(0)
+    dataset = SupervisedKitaevDataset(Grid(), 64, KitaevChainHamiltonian(n_sites=8))
+    mu, energy, psi = next(iter(dataset.dataloader(batch_size=64, shuffle=False)))
+    order = mu.squeeze(-1).argsort()
+    overlap = (psi[order][1:] * psi[order][:-1]).sum(dim=1)
+    print(f"{len(dataset)} labels; smallest neighbour overlap {overlap.min():.3f}")
+    assert mu.shape == (64, 1) and energy.shape == (64, 1) and psi.shape == (64, 16)
+    assert bool((energy >= 0).all()) and bool((overlap > -1e-6).all())  # one sign

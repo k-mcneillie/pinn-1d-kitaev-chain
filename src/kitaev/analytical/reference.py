@@ -51,3 +51,12 @@ def exact_reference(
         weight[i] = edge_weight(eigenvectors[:, n_sites], n_edge_sites)
         near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
     return ExactReference(energy, weight, near_zero)
+
+
+if __name__ == "__main__":
+    mu_grid = np.array([0.5, 3.0])  # one point in each phase
+    reference = exact_reference(KitaevChainHamiltonian(n_sites=20), mu_grid)
+    print("lowest E:", reference.energy, "edge weight:", reference.edge_weight)
+    assert reference.energy[0] < 1e-3 < reference.energy[1]  # a zero mode for |mu| < 2t
+    assert reference.edge_weight[0] > reference.edge_weight[1]  # on the chain's ends
+    assert reference.near_zero.shape == (2, 40, 2)
