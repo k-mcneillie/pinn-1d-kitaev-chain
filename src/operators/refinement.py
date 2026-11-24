@@ -1,32 +1,6 @@
 """Rayleigh-quotient refinement of a predicted singular pair.
 
-A predicted pair ``(u, v)`` of the chiral block ``h`` is refined by
-Rayleigh-quotient iteration (RQI) on the symmetric augmented matrix
-
-    A = [[0, h], [h^T, 0]],
-
-whose eigenvalues are ``+-sigma_k`` with eigenvectors ``(u_k, +-v_k) / sqrt(2)``.
-One step from ``x = (u, v) / sqrt(2)`` solves ``(A - lambda I) y = x`` with
-the Rayleigh quotient ``lambda = x^T A x = u^T h v`` and normalises ``y``.
-RQI converges locally and cubically to the eigenpair nearest ``lambda``, and
-its fixed points are exactly the singular pairs.
-
-In the topological phase ``+sigma_1`` and ``-sigma_1`` are exponentially
-close, so the iterate settles in the plane of ``(u_1, v_1)`` and
-``(u_1, -v_1)`` rather than on one of them. Normalising ``u`` and ``v``
-separately removes that mixing: any vector in the plane splits into
-multiples of ``u_1`` and ``v_1``.
-
-The refinement serves two purposes:
-- :class:`operators.ChiralOperatorRefinementLoss` regresses the
-  operator onto its own refined output, a label-free Newton-type target;
-- :class:`operators.OperatorScorer` reports whether a few steps from
-  the prediction reach the smallest pair, the operator's value as a warm
-  start.
-
-The solves are dense and run in float64 on the CPU: on Apple-silicon GPUs a
-batched dense solve is about a hundred times slower than on the CPU at these
-sizes.
+See README.md, Design notes: Rayleigh-quotient refinement.
 """
 
 from __future__ import annotations
@@ -39,7 +13,7 @@ from .params import split_params
 
 
 def augmented_block(h_batch: torch.Tensor) -> torch.Tensor:
-    """The symmetric ``(B, 2N, 2N)`` matrices ``[[0, h], [h^T, 0]]``.
+    """Build the symmetric ``(B, 2N, 2N)`` matrices ``[[0, h], [h^T, 0]]``.
 
     Args:
         h_batch: Chiral blocks, shape ``(B, N, N)``.
@@ -152,3 +126,20 @@ def refine_operator_output(
         )
         energy_ref = folded_energy(u_ref, v_ref, h_batch)
     return u_ref, v_ref, energy_ref
+
+
+if __name__ == "__main__":
+    from kitaev.analytical import chiral_block_batched
+
+    torch.manual_seed(0)
+    h = chiral_block_batched(torch.tensor([[3.0]], dtype=torch.float64), 12, 1.0, 0.5)
+    left, sigma, right_t = torch.linalg.svd(h)
+    u, v = left[..., -1], right_t[..., -1, :]
+    u0 = u + 0.05 * torch.randn_like(u)
+    v0 = v + 0.05 * torch.randn_like(v)
+    u0, v0 = u0 / u0.norm(dim=1, keepdim=True), v0 / v0.norm(dim=1, keepdim=True)
+    u1, v1 = rqi_refine(u0, v0, h, steps=2)
+    before, after = folded_energy(u0, v0, h), folded_energy(u1, v1, h)
+    floor = float(2 * sigma[0, -1] ** 2)
+    print(f"folded energy {float(before):.4f} -> {float(after):.4f}, floor {floor:.4f}")
+    assert torch.allclose(after.reshape(-1), 2 * sigma[:, -1] ** 2)  # reached sigma_1

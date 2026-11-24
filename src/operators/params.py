@@ -1,17 +1,6 @@
 """The parameter-batch convention shared by the Kitaev-chain neural operators.
 
-A neural operator in this package maps the chain parameters to the chain's
-lowest singular pair, so its input is a batch of parameter rows rather than
-a batch of ``mu`` values. Each row is ``(mu, pairing, N)``: the chemical
-potential, the p-wave pairing and the number of sites, all in units of the
-hopping ``t``. The output length depends on ``N``, so every row of one batch
-carries the same ``N``; the samplers in :mod:`operators.sampling`
-draw one ``N`` per batch, the way multi-resolution operator training groups
-samples by grid size.
-
-The batch travels through :class:`trainkit.UnifiedTrainer` as the
-first tensor of each loss batch, which the trainer forwards without
-inspecting it, so the operators train through the study's one training loop.
+See README.md, Design notes: Parameter rows.
 """
 
 from __future__ import annotations
@@ -60,3 +49,13 @@ def split_params(params: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, int]
     pairing = params[:, 1:2]
     n_sites = int(round(params[0, 2].item()))
     return mu, pairing, n_sites
+
+
+if __name__ == "__main__":
+    mu = torch.linspace(0.05, 4.0, 4).unsqueeze(-1)
+    params = make_params(mu, 0.5, n_sites=12)
+    mu_back, pairing, n_sites = split_params(params)
+    print("parameter rows (mu, pairing, N):", params.tolist())
+    assert params.shape == (4, 3) and n_sites == 12
+    assert torch.equal(mu_back.reshape(-1), mu.reshape(-1))
+    assert bool((pairing == 0.5).all())

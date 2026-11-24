@@ -1,4 +1,4 @@
-"""Neural operators for the Kitaev chain: ``(mu, pairing, N) -> (u, v)``."""
+"""Neural operators for the Kitaev chain: (mu, pairing, N) to (u, v). See README.md."""
 
 from .evaluation import (
     OperatorCase,
@@ -7,8 +7,8 @@ from .evaluation import (
     OperatorScorer,
     summarise_by_band,
 )
-from .layers import ChannelMLP, FNOBlock1d, FNOStack1d, SoftGating, SpectralConv1d
-from .loss import (
+from .layers import ChannelMLP, FNOBlock1d, FNOStack1d, SoftGating
+from .losses import (
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
     ChiralOperatorSupervisedLoss,
@@ -29,6 +29,7 @@ from .refinement import (
     rqi_refine,
 )
 from .sampling import OperatorParamSampler, exact_singular_pair
+from .spectral import SpectralConv1d
 
 __all__ = [
     "ChannelMLP",

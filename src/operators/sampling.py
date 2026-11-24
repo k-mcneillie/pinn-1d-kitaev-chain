@@ -1,20 +1,6 @@
 """Parameter batches ``(mu, pairing, N)`` for neural-operator training.
 
-A :class:`trainkit.sampling.Sampler`, streamed with
-:func:`trainkit.sampling.stream` so that every optimiser step sees a freshly
-drawn batch and the residual is never evaluated twice on the same points. One
-chain length ``N`` is drawn per batch (the output length depends on it);
-``mu`` comes from the project's usual region mixture and ``pairing`` uniformly
-from an interval.
-
-With ``labels=True`` each batch also carries the exact smallest singular
-triple of ``h(mu; pairing, N)``, which the supervised baseline
-:class:`operators.ChiralOperatorSupervisedLoss` trains against. The
-labelled rows are drawn from a fixed pool of ``label_pool_size`` rows per
-``N``, diagonalised once at construction: a finite labelled training set,
-as in standard operator learning, and the only affordable way to label
-every step (a batched SVD costs far more than an operator step). The
-label-free losses need no labels and keep streaming fresh points.
+See README.md, Design notes: Sampling the chain family.
 """
 
 from __future__ import annotations
