@@ -1,4 +1,3 @@
-# siren_lowest/models/siren_chiral.py
 """SIREN-based PINN in the Majorana (chiral) basis for the Kitaev chain."""
 
 from __future__ import annotations
@@ -15,94 +14,13 @@ from trainkit.nn import init_siren_head_, siren_backbone
 class SirenPINNChiral(nn.Module):
     """SIREN surrogate for the smallest singular triple of the chiral block.
 
-    This model works in the Majorana basis, where the chiral (BDI) symmetry
-    of the real Kitaev chain block-diagonalises the ``2N``-dimensional
-    Bogoliubov-de Gennes (BdG) problem into a single real ``N x N``
-    bidiagonal operator ``h(mu)`` (see
-    :func:`kitaev.analytical.chiral_block`). The BdG single-particle
-    spectrum is exactly ``{+-lambda_k}``, the singular values of ``h(mu)``,
-    so the ``+-E`` pairing, the particle-hole partner relation, and unit
-    normalisation are all structural rather than penalised.
-
-    The network maps the chemical potential to the left/right singular
-    vectors of the *smallest* singular value of ``h(mu)``:
-
-        mu -> SIREN backbone -> shared features -> psi head -> (u(mu), v(mu))
-
-    with ``u, v`` in ``R^N``. The associated energy is not an output: it is
-    the Rayleigh quotient ``lambda_R(mu) = u(mu)^T h(mu) v(mu)``, evaluated
-    by the loss, exactly as :class:`siren_lowest.losses.PinnedFSMLoss`
-    computes a Rayleigh quotient in place of an energy head.
-
-    Structural guarantees
-    ---------------------
-    - ``||u|| = ||v|| = 1`` (explicit L2 normalisation of each head half), so
-      the reconstructed BdG eigenvector ``psi = ((u + v) / 2, (u - v) / 2)``
-      is automatically unit-norm and its ``-E`` partner is the particle/hole
-      block swap ``Xi psi``.
-    - The energy is a singular value, the Rayleigh quotient
-      ``lambda_R = u^T h(mu) v``, not a network output -- so no softplus and
-      no pinning penalty are needed. The training loss is invariant under
-      ``(u, v) -> (u, -v)``, which negates ``lambda_R`` and swaps ``psi``
-      with its ``-E`` partner, so the raw model may sit on either branch;
-      :func:`kitaev.analytical.resolve_singular_branch` (applied by
-      :class:`ChiralToBdGAdapter`) selects the ``E >= 0`` branch at
-      reconstruction time.
-
-    Chemical-potential reflection
-    -----------------------------
-    The chiral block obeys ``h(-mu) = -D h(mu) D`` with
-    ``D = diag((-1)^n)``, so the spectrum is even in ``mu`` and the singular
-    vectors transform as ``u(-mu) = -D u(mu)``, ``v(-mu) = D v(mu)``. The
-    forward pass exploits this: only ``|mu|`` is fed to the backbone and the
-    fixed transform is applied for ``mu < 0``. Training therefore only needs
-    to cover ``mu >= 0``.
-
-    One caveat: the ``-D`` factor on ``u`` makes ``u`` sign-discontinuous at
-    ``mu = 0`` unless ``u(0)`` is supported on odd sites. This is a
-    measure-zero global-gauge artefact that does not affect ``E(mu)`` or
-    ``|psi(mu)|^2``. It compounds a physical fact: at ``mu = 0`` the
-    smallest singular value ``sigma_1 -> 0``, so the folded-spectrum loss
-    ``||h v||^2 + ||h^T u||^2`` and its Rayleigh tie-breaker both vanish and
-    provide no gradient. The model is therefore effectively unconstrained in
-    a small ``|mu| <~ 0.01 t`` band, and a slight residual bump there is
-    expected -- it is a domain-edge degeneracy, not a training failure.
-    Sampling ``mu`` in ``[0.01 t, 4 t]`` keeps that band as narrow as the
-    exact fold allows; a genuinely smooth ``u`` through ``mu = 0`` would
-    need a symmetrised backbone ``f_sym(mu) = 0.5 (f(mu) + T[f(-mu)])``,
-    which is out of scope for this model.
-
-    SIREN backbone
-    --------------
-    Sinusoidal representation layers ``y = sin(omega_0 (W x + b))`` provide
-    smooth derivatives of the network output, which matters because the
-    physics residual differentiates the solution with respect to ``mu``. The
-    first layer uses ``omega_0 = 30`` (standard SIREN); hidden layers use
-    ``hidden_omega_0``.
-
-    Input scaling
-    -------------
-    The SIREN initialisation is calibrated for roughly unit-scale inputs.
-    The absolute chemical potential ``|mu|`` is divided by ``input_scale``
-    (default ``4.0``, matching the ``mu`` in ``[0, 4 t]`` training domain)
-    before it reaches the first SIREN layer.
+    See README.md, Design notes: SirenPINNChiral.
 
     Attributes:
         net: Shared SIREN feature-extraction network.
         psi_head: Linear projection producing the concatenated
             ``(u, v)`` prediction of width ``2 * n_sites``.
         D: Buffer holding ``(-1)^n``, used for the ``mu -> -mu`` fold.
-
-    Args:
-        n_sites: Number of physical lattice sites, ``N``. Note this is ``N``,
-            not ``2N``: unlike :class:`siren_lowest.models.SirenPINN`, whose
-            ``n_sites`` is the full BdG dimension, here the heads produce two
-            ``N``-vectors.
-        in_features: Number of input features, normally one (``mu``).
-        hidden_features: Width of the shared SIREN representation.
-        hidden_layers: Number of hidden SIREN layers after the first.
-        hidden_omega_0: Frequency parameter for every hidden SIREN layer.
-        input_scale: Divides ``|mu|`` before the first SIREN layer.
     """
 
     D: torch.Tensor
@@ -126,13 +44,9 @@ class SirenPINNChiral(nn.Module):
             hidden_layers: Number of hidden SIREN layers following the
                 first layer.
             hidden_omega_0: Frequency parameter used by every hidden SIREN
-                layer (the first layer always uses ``30.0``). Exposed as a
-                constructor argument so it can be swept in an ablation
-                study.
+                layer (the first layer always uses ``30.0``).
             input_scale: Divides ``|mu|`` before it reaches the first SIREN
-                layer, bringing the input to the roughly unit scale the
-                SIREN initialisation expects. The default of ``4.0`` matches
-                the ``mu`` in ``[0, 4 t]`` training domain.
+                layer; the default ``4.0`` matches the ``[0, 4 t]`` domain.
         """
         super().__init__()
 
@@ -165,8 +79,9 @@ class SirenPINNChiral(nn.Module):
 
         Only ``|mu|`` is passed through the SIREN backbone; the exact
         ``mu -> -mu`` transform ``u -> -D u``, ``v -> D v`` is applied
-        row-wise wherever ``mu < 0`` (see the class docstring). Each head
-        half is L2-normalised, so ``||u|| = ||v|| = 1`` by construction.
+        row-wise wherever ``mu < 0``. Each head half is L2-normalised, so
+        ``||u|| = ||v|| = 1`` by construction. See README.md, Design notes:
+        SirenPINNChiral.
 
         Args:
             x: Input tensor of chemical-potential values, shape
@@ -196,23 +111,7 @@ class SirenPINNChiral(nn.Module):
 class ChiralToBdGAdapter(EigenpairModel):
     """Presents a :class:`SirenPINNChiral` as an ``(E, psi)`` model.
 
-    :class:`SirenPINNChiral` returns a singular pair ``(u, v)`` of the
-    ``N x N`` chiral block ``h(mu)``. The project's evaluation and plotting
-    utilities (:mod:`analysis.visualisation`) instead expect a model that
-    returns ``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` BdG
-    eigenvector in the Nambu basis. This wrapper bridges the two so the
-    existing sweeps work unchanged:
-
-    - ``E_pred`` is the Rayleigh-quotient singular value
-      ``lambda_R = u^T h(mu) v``, canonicalised onto the ``+lambda`` branch
-      by :func:`kitaev.analytical.resolve_singular_branch` so that it is
-      non-negative wherever the branch is well defined. This also fixes the
-      particle/hole assignment of ``psi_pred``, which is otherwise free to
-      flip with ``mu`` because the training loss is invariant under
-      ``(u, v) -> (u, -v)``.
-    - ``psi_pred = ((u + v) / 2, (u - v) / 2)`` (particle block, hole
-      block), which is unit-norm by construction (see
-      :func:`kitaev.analytical.reconstruct_bdg_eigenvector`).
+    See README.md, Design notes: ChiralToBdGAdapter.
 
     Attributes:
         model: The wrapped :class:`SirenPINNChiral`.
@@ -251,3 +150,21 @@ class ChiralToBdGAdapter(EigenpairModel):
         u, v, _h_v, energy_pred = resolve_singular_branch(u, v, h_batch)
         psi_pred = torch.cat([(u + v) / 2.0, (u - v) / 2.0], dim=1)
         return energy_pred, psi_pred
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    problem = Problem(n_sites=6)
+    model = SirenPINNChiral(n_sites=problem.n_sites)
+    mu = torch.linspace(0.05, 4.0, 5).unsqueeze(-1)
+    sign = torch.tensor([(-1.0) ** n for n in range(problem.n_sites)])
+    with torch.no_grad():
+        u, v = model(mu)
+        u_reflected, v_reflected = model(-mu)
+        energy, psi = ChiralToBdGAdapter(model, problem)(mu)
+    print("untrained energies on the +lambda branch:", energy.squeeze(-1).tolist())
+    assert u.shape == v.shape == (5, 6) and psi.shape == (5, 12)
+    assert torch.allclose(psi.norm(dim=1), torch.ones(5), atol=1e-6)
+    assert torch.allclose(u_reflected, -sign * u) and torch.allclose(
+        v_reflected, sign * v
+    )

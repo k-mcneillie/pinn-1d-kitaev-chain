@@ -13,14 +13,15 @@ the superseded dual-head exploration.
 | `SirenPINNNambuFolded` | `SirenPINN` with the `mu`-parity folded into the architecture (model 3) | `models/siren_folded.py` |
 | `SirenPINNChiral` | SIREN returning the smallest singular pair `(u, v)` of the chiral block (model 4) | `models/siren_chiral.py` |
 | `ChiralToBdGAdapter` | Presents a `SirenPINNChiral` as an `EigenpairModel` | `models/siren_chiral.py` |
-| `SemiSupervisedFSMLoss` | Label-anchored folded-spectrum loss (model 1) | `losses/losses.py` |
-| `PinnedFSMLoss` | Folded-spectrum loss with a pinned-eigenstate term (model 2) | `losses/losses.py` |
-| `NambuFSMLoss` | Minimal Nambu-basis folded-spectrum loss (model 3) | `losses/losses.py` |
-| `ChiralFSMLoss` | Folded-spectrum loss on the chiral block `h(mu)` (model 4) | `losses/losses.py` |
+| `SemiSupervisedFSMLoss` | Label-anchored folded-spectrum loss (model 1) | `losses/semi_supervised.py` |
+| `PinnedFSMLoss` | Folded-spectrum loss with a pinned-eigenstate term (model 2) | `losses/pinned.py` |
+| `NambuFSMLoss` | Minimal Nambu-basis folded-spectrum loss (model 3) | `losses/nambu.py` |
+| `ChiralFSMLoss` | Folded-spectrum loss on the chiral block `h(mu)` (model 4) | `losses/chiral.py` |
 | `BdGEvaluationProbe` | Callback scoring the lowest eigenpair against `eigh` | `probes.py` |
 
 `siren_lowest.models` and `siren_lowest.losses` export the same models and
-losses. `siren_lowest.explorations` exports `SirenPINNDualHead` and
+losses; their design notes are in [models/README.md](models/README.md) and
+[losses/README.md](losses/README.md). `siren_lowest.explorations` exports `SirenPINNDualHead` and
 `SemiSupervisedLoss`, which the study does not use; they are kept so that its
 negative result stays reproducible.
 
@@ -42,22 +43,42 @@ trainkit (Loss, Callback, nn) ────────────────�
 ## Run
 
 ```bash
+python -m siren_lowest.probes          # an exact model scores zero error
+python -m siren_lowest.models.siren_chiral   # and the other model and loss demos,
+python -m siren_lowest.losses.chiral         # see models/README.md and losses/README.md
 python experiments/siren_lowest/four_model_comparison.py --smoke
 pytest tests/siren_lowest
 ```
 
 ## Design notes
 
-### The Nambu losses' operators
+### BdGEvaluationProbe
 
-`PinnedFSMLoss`, `NambuFSMLoss`, `SemiSupervisedFSMLoss` and
-`SemiSupervisedLoss` form $H(\mu) = H_\mathrm{base} + \mu\,H_{\mu}$ from the
-constant matrices of `bdg_operator_split`. `bdg_operators(problem, like)`
-builds them once per problem, device and dtype and returns the cached
-tensors afterwards, so a GPU run copies them to the device once and a
-float64 run builds them in float64 directly, without the float32 rounding of
-`hopping` and `pairing` that a cast would keep. The values are those the
-trainer used to receive, so training histories are unchanged.
+The label-free training losses in this project (for example
+`ChiralFSMLoss`) are, after a few hundred epochs, numerically dominated by a
+folded-spectrum floor $\langle \lambda_1(\mu)^2 \rangle$. That floor is a
+property of the exact spectrum (it is non-zero because the trivial-phase gap
+is of order $t$), and its flatness is convergence, not stagnation. To make
+that visible, `BdGEvaluationProbe` compares the model against exact
+diagonalisation on a fixed $\mu$ grid every few epochs and records
+interpretable errors into the run's `TrainingHistory`:
+
+| Key | What it measures |
+|---|---|
+| `probe_e_mae` (and `_topological`, `_trivial`) | Mean absolute error of the predicted lowest non-negative eigenvalue |
+| `probe_edge_mae` | Mean absolute error of the combined particle and hole probability weight on the outermost `n_edge_sites` sites at each end |
+| `probe_subspace_infidelity` (mean, and `_max`) | $1 - \lVert P \psi_\mathrm{pred} \rVert$, where $P$ projects onto the span of the two exact eigenvectors of smallest $\lvert E \rvert$. This is the well-defined eigenvector-accuracy measure even where the $\pm\lambda_1$ pair is degenerate (the topological phase). |
+| `probe_psi_norm` | Mean Euclidean norm of $\psi_\mathrm{pred}$ (should be about 1), a sanity check when comparing architectures |
+| `probe_epoch` | The cumulative evaluation index |
+
+The cumulative index lets the series be plotted against the loss curves.
+The counter is kept on the instance, so a single probe passed to both stages
+of `run_two_phase` produces a continuous `probe_epoch` axis across the AdamW
+and L-BFGS phases. The first epoch is always evaluated, so there is a
+baseline point.
+
+The exact references are computed once, at construction, in a single
+diagonalisation sweep; each probe call is then only a forward pass.
 
 ### Probes
 

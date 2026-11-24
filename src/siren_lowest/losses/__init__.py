@@ -1,11 +1,9 @@
 """The lowest-eigenpair SIREN models' training losses. See siren_lowest/README.md."""
 
-from .losses import (
-    ChiralFSMLoss,
-    NambuFSMLoss,
-    PinnedFSMLoss,
-    SemiSupervisedFSMLoss,
-)
+from .chiral import ChiralFSMLoss
+from .nambu import NambuFSMLoss
+from .pinned import PinnedFSMLoss
+from .semi_supervised import SemiSupervisedFSMLoss
 
 __all__ = [
     "ChiralFSMLoss",

@@ -1,4 +1,4 @@
-"""Tests for siren_lowest.losses.losses."""
+"""Tests for siren_lowest.losses.pinned and the shared operators in bdg."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import torch
 from kitaev import Problem
 from kitaev.analytical import bdg_operator_split
 from siren_lowest import PinnedFSMLoss, SirenPINN
-from siren_lowest.losses.losses import bdg_operators
+from siren_lowest.losses.bdg import bdg_operators
 
 N_SITES = 2
 HIDDEN_FEATURES = 4

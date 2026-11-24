@@ -1,5 +1,4 @@
-# siren_lowest/models/siren_single.py
-"""SIREN-based PINN architecture for the Kitaev-chain surrogate."""
+"""The Nambu-basis SIREN (models 1 and 2) and its Rayleigh-quotient adapter."""
 
 from __future__ import annotations
 
@@ -15,126 +14,12 @@ from trainkit.nn import init_siren_head_, siren_backbone
 class SirenPINN(nn.Module):
     """SIREN-based neural network with an eigenvector prediction head.
 
-    This model represents a continuous surrogate for the eigenvector
-    structure of the Kitaev-chain Bogoliubov-de Gennes (BdG) Hamiltonian.
-    Rather than diagonalising the Hamiltonian explicitly for every value
-    of the chemical potential, the network learns a mapping from the
-    scalar control parameter ``mu`` to the corresponding BdG eigenvector.
-
-    The architecture consists of a shared SIREN feature extractor followed
-    by a single prediction head:
-
-        mu -> SIREN backbone -> shared features -> eigenvector head -> Psi(mu)
-
-    The SIREN backbone learns a continuous latent representation of the
-    underlying spectral problem, while the eigenvector head maps this
-    representation directly into the BdG vector space.
-
-    SIREN backbone
-    --------------
-    The backbone uses sinusoidal representation layers rather than the
-    conventional ReLU or tanh activations. A SIREN layer has the form
-
-        y = sin(omega_0 * (W x + b)),
-
-    where ``omega_0`` controls the frequency of the sinusoidal activation.
-
-    Periodic activations are particularly useful for physics-informed
-    problems because they provide smooth derivatives of the network output.
-    This is important for PINNs because derivatives of the neural-network
-    solution can appear explicitly in the physics residual.
-
-    The first layer uses ``omega_0 = 30``. This follows the standard SIREN
-    construction, where a relatively large first-layer frequency allows the
-    network to represent high-frequency structure in the input-to-feature
-    mapping.
-
-    The subsequent hidden layers use ``omega_0 = hidden_omega_0``, a
-    constructor argument defaulting to ``1.0``. This is deliberately
-    different from the first layer's fixed ``30.0`` and, being an
-    ordinary argument rather than a hardcoded constant, can be swept in
-    an ablation study.
-
-    Input scaling
-    -------------
-    The standard SIREN initialisation (see :class:`SineLayer`) is
-    calibrated for roughly unit-scale inputs: the first layer's weights
-    are drawn from ``[-1/in_features, 1/in_features]``, which combined
-    with ``omega_0=30`` assumes the pre-activation ``Wx`` stays of
-    order 1. This project's ``mu`` domain is ``[-4t, 4t]`` rather than
-    ``[-1, 1]``, so ``x`` is divided by ``input_scale`` (default
-    ``4.0``) before it reaches the first SIREN layer, bringing it back
-    into the scale the initialisation expects.
-
-    Eigenvector prediction head
-    ----------------------------
-    After the shared SIREN backbone produces a feature vector of dimension
-    ``hidden_features``, a single linear projection maps this representation
-    into the BdG eigenvector space.
-
-    The eigenvector head maps
-
-        R^hidden_features -> R^n_sites,
-
-    producing the predicted BdG eigenvector ``Psi_pred``.
-
-    The value of ``n_sites`` determines the output dimensionality supplied
-    to the model. For the default Kitaev-chain configuration of N = 20
-    sites, the BdG Hamiltonian has dimension 2N = 40, so the model should
-    be instantiated with ``n_sites=40`` when predicting the full BdG
-    eigenvector.
-
-    Eigenvector normalisation
-    -------------------------
-    Eigenvectors have an arbitrary overall scale, so a predicted
-    eigenvector must be constrained before it can be compared with the
-    normalised eigenvectors obtained from exact diagonalisation.
-
-    The model therefore applies an explicit L2 normalisation:
-
-        Psi_pred -> Psi_pred / ||Psi_pred||_2.
-
-    This constrains the predicted eigenvector to unit Euclidean norm and
-    removes the arbitrary amplitude degree of freedom. It does not,
-    however, remove the sign ambiguity of an eigenvector: both ``Psi`` and
-    ``-Psi`` represent the same physical eigenstate.
-
-    The normalisation is therefore a constraint on the representation of
-    the eigenvector rather than an additional physical assumption.
-
-    Initialisation
-    --------------
-    The SIREN backbone is assumed to perform its own layer-specific
-    initialisation following the SIREN prescription.
-
-    The output head is an ordinary linear layer. Its weights are
-    initialised using
-
-        bound = sqrt(6 / hidden_features) / hidden_omega_0,
-
-    i.e. the same frequency used by the hidden SIREN layers. This
-    preserves the SIREN-style scaling associated with the hidden-layer
-    frequency, while the head itself remains a linear prediction layer.
+    See README.md, Design notes: SirenPINN.
 
     Attributes:
         net: Shared SIREN feature-extraction network.
         psi_head: Linear projection producing the BdG eigenvector
             prediction.
-
-    Args:
-        n_sites: Output dimensionality of the eigenvector prediction.
-            For a Kitaev chain with ``N`` physical sites and a full BdG
-            representation, this is normally ``2N``.
-        in_features: Number of input features. For the Kitaev-chain
-            surrogate this is normally one, corresponding to the chemical
-            potential ``mu``.
-        hidden_features: Number of features produced by each SIREN layer.
-        hidden_layers: Number of hidden SIREN layers following the first
-            SIREN layer.
-        hidden_omega_0: Frequency parameter used by every hidden SIREN
-            layer.
-        input_scale: Divides the raw input before the first SIREN
-            layer; see "Input scaling" above.
     """
 
     def __init__(
@@ -150,28 +35,16 @@ class SirenPINN(nn.Module):
         """Initialise the single-head SIREN PINN.
 
         Args:
-            n_sites: Output dimensionality of the eigenvector prediction.
+            n_sites: Output width, the full BdG dimension ``2N``.
             in_features: Number of input features.
             hidden_features: Width of the shared SIREN representation.
             hidden_layers: Number of hidden SIREN layers following the
                 first layer.
             hidden_omega_0: Frequency parameter used by every hidden
-                SIREN layer (the first layer always uses ``30.0``,
-                following the standard SIREN construction). Exposed as
-                a constructor argument, rather than hardcoded, so it
-                can be swept in an ablation study.
+                SIREN layer (the first layer always uses ``30.0``).
             input_scale: Divides the raw input before it reaches the
-                first SIREN layer. The standard SIREN initialisation
-                (see :class:`SineLayer`) is calibrated for roughly
-                unit-scale inputs; without this rescaling, an input
-                domain of e.g. ``mu`` in ``[-4, 4]`` combined with the
-                first layer's ``omega_0=30`` drives the first sine
-                activation through dozens of oscillation cycles at
-                initialisation, well outside the regime the SIREN
-                scheme was designed for. The default of ``4.0`` matches
-                this project's standard ``mu`` sampling domain,
-                ``[-4t, 4t]``; override it if a different physical domain
-                is used.
+                first SIREN layer; the default ``4.0`` matches the ``mu``
+                domain ``[-4t, 4t]``. See README.md, Design notes: SirenPINN.
         """
         super().__init__()
 
@@ -196,26 +69,7 @@ class SirenPINN(nn.Module):
     ) -> torch.Tensor:
         """Compute the predicted and normalised eigenvector.
 
-        The input is first transformed by the shared SIREN backbone. The
-        resulting feature representation is then passed to the eigenvector
-        prediction head.
-
-        The eigenvector head produces an ``n_sites``-dimensional prediction
-        corresponding to the target BdG eigenvector.
-
-        The eigenvector prediction is subsequently normalised to unit L2
-        norm:
-
-            Psi_pred = Psi_pred / ||Psi_pred||_2.
-
-        This ensures that the predicted eigenvector has the same norm
-        convention as a conventionally normalised eigenvector obtained
-        from exact diagonalisation.
-
-        Before reaching the SIREN backbone, ``x`` is divided by
-        ``self.input_scale`` to bring it to the roughly unit scale the
-        SIREN initialisation is calibrated for (see ``input_scale`` in
-        :meth:`__init__`).
+        See README.md, Design notes: SirenPINN.forward.
 
         Args:
             x: Input tensor containing the chemical potential values.
@@ -240,27 +94,7 @@ class SirenPINN(nn.Module):
 class RayleighEnergyAdapter(EigenpairModel):
     """Attach a Rayleigh-quotient energy to a model that returns only ``psi``.
 
-    :class:`SirenPINN` returns a single ``2N``-component Nambu-basis
-    eigenvector; the project's evaluation and plotting utilities
-    (:mod:`analysis.visualisation`) and :class:`trainkit.BdGEvaluationProbe`
-    expect a model that returns ``(E_pred, psi_pred)``. This wrapper
-    bridges the two, the Nambu-basis analogue of
-    :class:`siren_lowest.models.ChiralToBdGAdapter`:
-
-    - ``psi_pred`` is ``model(mu)`` unchanged -- already unit norm.
-    - ``E_pred`` is the Rayleigh quotient
-      ``E_R = psi^T H(mu) psi`` with ``H(mu)`` from
-      :func:`kitaev.analytical.bdg_block_batched`, the same energy estimate
-      :class:`siren_lowest.losses.PinnedFSMLoss` forms internally.
-
-    Unlike :class:`ChiralToBdGAdapter`, ``E_R`` is returned **signed** and
-    no branch canonicalisation is applied: :class:`SirenPINN` +
-    :class:`~siren_lowest.losses.PinnedFSMLoss` has only the soft
-    ``loss_pin`` term selecting ``E_R >= 0``, not an architectural
-    guarantee, so a sign flip or a particle/hole swap in the trivial phase
-    is a genuine property of the baseline model rather than a gauge to be
-    removed here. Consumers that want a non-negative energy (the probe, the
-    energy sweep) take the absolute value themselves.
+    See README.md, Design notes: RayleighEnergyAdapter.
 
     Attributes:
         model: The wrapped model.
@@ -302,3 +136,15 @@ class RayleighEnergyAdapter(EigenpairModel):
         )
         e_pred = torch.einsum("bi,bij,bj->b", psi_pred, h_batch, psi_pred)
         return e_pred.unsqueeze(-1), psi_pred
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    problem = Problem(n_sites=6)
+    model = SirenPINN(n_sites=2 * problem.n_sites)
+    mu = torch.linspace(-4.0, 4.0, 5).unsqueeze(-1)
+    with torch.no_grad():
+        energy, psi = RayleighEnergyAdapter(model, problem)(mu)
+    print("untrained Rayleigh energies:", [f"{e:.3f}" for e in energy.squeeze(-1)])
+    assert psi.shape == (5, 12) and energy.shape == (5, 1)
+    assert torch.allclose(psi.norm(dim=1), torch.ones(5))  # unit norm by construction

@@ -1,34 +1,6 @@
-"""Physical-error probe for BdG spectral PINNs, hooked into the epoch loop.
+"""The lowest-eigenpair probe: scores a model against ``eigh`` during training.
 
-The label-free training losses in this project (e.g.
-:class:`siren_lowest.losses.ChiralFSMLoss`) are, after a few hundred
-epochs, numerically dominated by a folded-spectrum floor
-``<lambda_1(mu)^2>``. That floor is a property of the exact spectrum -- it
-is nonzero because the trivial-phase gap is of order ``t`` -- and its
-flatness is convergence, not stagnation. To make that visible,
-:class:`BdGEvaluationProbe` compares the model against exact
-diagonalisation on a fixed ``mu`` grid every few epochs and records
-interpretable errors into the run's :class:`TrainingHistory`:
-
-- ``probe_e_mae`` (and its topological / trivial split): mean absolute
-  error of the predicted lowest non-negative eigenvalue;
-- ``probe_edge_mae``: mean absolute error of the combined particle + hole
-  probability weight on the outermost ``n_edge_sites`` sites at each end;
-- ``probe_subspace_infidelity`` (mean and max): ``1 - ||P psi_pred||``,
-  where ``P`` projects onto the span of the two exact eigenvectors of
-  smallest ``|E|``. This is the well-defined eigenvector-accuracy measure
-  even where the ``+-lambda_1`` pair is degenerate (the topological phase);
-- ``probe_psi_norm``: mean Euclidean norm of ``psi_pred`` (should be ~1),
-  a sanity check when comparing architectures.
-
-The probe is model-agnostic: it scores a :class:`kitaev.EigenpairModel`,
-which returns ``(E_pred, psi_pred)`` with ``psi_pred`` a ``2N`` Nambu-basis
-vector. A model that returns something else (e.g. the chiral ``(u, v)``
-pair) is bridged with the ``adapt`` argument. Every architecture in the
-project can therefore be scored on the same grid with the same metrics.
-
-The exact references are computed once, at construction, in a single
-diagonalisation sweep; each probe call is then only a forward pass.
+See README.md, Design notes: BdGEvaluationProbe.
 """
 
 from __future__ import annotations
@@ -52,37 +24,16 @@ ModelAdapter = Callable[[torch.nn.Module], EigenpairModel]
 
 
 class BdGEvaluationProbe(Callback):
-    """Records energy / edge-weight / eigenvector errors against ``eigh``.
+    """Record energy, edge-weight and eigenvector errors against ``eigh``.
 
-    A :class:`~trainkit.Callback` that evaluates the
-    model on a fixed ``mu`` grid every ``every`` epochs and appends the
-    resulting scalar errors to the run history under the ``probe_*`` keys
-    (see the module docstring). The cumulative epoch index of each
-    evaluation is stored as ``probe_epoch`` so the series can be plotted
-    against the loss curves; the counter is kept on the instance, so a
-    single probe passed to both stages of :func:`run_two_phase` produces a
-    continuous ``probe_epoch`` axis across the AdamW and L-BFGS phases.
+    Evaluates the model on a fixed ``mu`` grid on the first epoch and every
+    ``every`` epochs after, and appends the ``probe_*`` metrics to the run's
+    history. See README.md, Design notes: BdGEvaluationProbe.
 
     Attributes:
         problem: The chain the exact references are diagonalised for.
         mu_grid: The chemical-potential grid the probe evaluates on.
         every: Evaluate once every this many epochs (plus the first).
-
-    Args:
-        problem: The chain the model was trained on.
-        mu_grid: Grid to evaluate on. Defaults to 200 points spanning
-            ``[0.05, 4 t]``.
-        every: Epoch interval between evaluations. The first epoch is
-            always evaluated so there is a baseline point.
-        n_edge_sites: Sites counted at each end of the chain for the edge
-            weight.
-        session: Optional :class:`sesh.Session`; when given, each
-            evaluation is also written to the run log.
-        adapt: Optional callable mapping the model under training to an
-            :class:`kitaev.EigenpairModel` sharing its parameters. Pass
-            ``None`` (the default) when the model already returns
-            ``(E_pred, psi_pred)``. For the chiral model pass
-            ``lambda m: ChiralToBdGAdapter(m, problem)``.
     """
 
     def __init__(
@@ -95,7 +46,24 @@ class BdGEvaluationProbe(Callback):
         session: Session | None = None,
         adapt: ModelAdapter | None = None,
     ) -> None:
-        """Diagonalise the exact references once and cache them."""
+        """Diagonalise the exact references once and cache them.
+
+        Args:
+            problem: The chain the model was trained on.
+            mu_grid: Grid to evaluate on. Defaults to 200 points spanning
+                ``[0.05, 4 t]``.
+            every: Epoch interval between evaluations. The first epoch is
+                always evaluated so there is a baseline point.
+            n_edge_sites: Sites counted at each end of the chain for the edge
+                weight.
+            session: Optional :class:`sesh.Session`; when given, each
+                evaluation is also written to the run log.
+            adapt: Optional callable mapping the model under training to an
+                :class:`kitaev.EigenpairModel` sharing its parameters. Pass
+                ``None`` (the default) when the model already returns
+                ``(E_pred, psi_pred)``. For the chiral model pass
+                ``lambda m: ChiralToBdGAdapter(m, problem)``.
+        """
         self.problem = problem
         self.every = every
         self.n_edge_sites = n_edge_sites
@@ -118,7 +86,13 @@ class BdGEvaluationProbe(Callback):
         model: torch.nn.Module,
         history: TrainingHistory,
     ) -> None:
-        """Evaluate and record on the first epoch and every ``every`` after."""
+        """Evaluate and record on the first epoch and every ``every`` after.
+
+        Args:
+            epoch: The current epoch (unused; the probe counts its own calls).
+            model: The model under training, as the trainer passes it.
+            history: The run's history, which receives the metrics.
+        """
         del epoch
         self._calls += 1
         if self._calls != 1 and self._calls % self.every != 0:
@@ -197,3 +171,38 @@ def _safe_mean(values: npt.NDArray[np.float64], mask: npt.NDArray[np.bool_]) -> 
     if not mask.any():
         return float("nan")
     return float(values[mask].mean())
+
+
+if __name__ == "__main__":
+    from kitaev.analytical import bdg_block_batched
+
+    problem = Problem(n_sites=8)
+
+    class Exact(EigenpairModel):
+        """The exact lowest non-negative eigenpair, by ``eigh`` per batch."""
+
+        def __init__(self) -> None:
+            """Hold one parameter, which the probe reads its device from."""
+            super().__init__()
+            self.anchor = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
+
+        def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return ``(E, psi)`` of shapes ``(B, 1)`` and ``(B, 2N)``.
+
+            Args:
+                x: Chemical-potential values, shape ``(B, 1)``.
+
+            Returns:
+                The exact eigenpair at each ``mu``.
+            """
+            h = bdg_block_batched(x, problem.n_sites, problem.hopping, problem.pairing)
+            energies, vectors = torch.linalg.eigh(h)
+            n = problem.n_sites
+            return energies[:, n : n + 1], vectors[:, :, n]
+
+    history = TrainingHistory()
+    probe = BdGEvaluationProbe(problem, mu_grid=np.linspace(0.05, 4.0, 40))
+    probe.on_epoch_end(1, Exact(), history)
+    print({key: f"{history[key][-1]:.1e}" for key in ("probe_e_mae", "probe_edge_mae")})
+    assert history["probe_e_mae"][-1] < 1e-10  # an exact model scores zero
+    assert history["probe_subspace_infidelity_max"][-1] < 1e-10
