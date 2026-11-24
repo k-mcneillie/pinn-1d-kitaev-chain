@@ -12,57 +12,7 @@ from trainkit import Loss
 class ChiralSVDLoss(Loss):
     """Single Frobenius residual for the full SVD of the chiral block.
 
-    Intended for :class:`siren_spectrum.SirenPINNChiralFull`, which returns
-    the whole decomposition ``(U, sigma, V)`` of the real ``N x N``
-    bidiagonal operator ``h(mu)`` with ``U`` in ``SO(N)``, ``V`` in
-    ``O(N)`` and ``sigma >= 0`` all structural. Nothing then has to be
-    enforced except that the frames actually diagonalise ``h(mu)``:
-
-        loss = mean( || h(mu) V - U diag(sigma) ||_F^2 )
-
-    Column ``k`` of the residual is ``h(mu) v_k - sigma_k u_k``, so driving
-    it to zero fits every singular triple at once. Unlike
-    :class:`ChiralFSMLoss` there is no folded-spectrum shift (the model is
-    not hunting the smallest singular value) and no eigenvector-consistency
-    term (a matched orthonormal frame is structural), so the residual has
-    no ``<lambda_1^2>`` floor -- it goes to zero when the frames are exact.
-
-    An optional gauge term (default off, ``gauge_weight = 0.0``) adds a
-    finite-difference smoothness penalty
-    ``mean(||U(mu + delta) - U(mu)||^2) + mean(||V(mu + delta) - V(mu)||^2)``
-    that makes the frame reproducible across seeds. Every physical
-    observable (energies, densities, spectrum, subspace fidelity,
-    ``sign(det h)``) is gauge-invariant, so ``gauge_weight = 0`` is the
-    right default for a single run; a small positive value
-    (e.g. ``1e-3``) is used only when cross-seed frame agreement is being
-    measured.
-
-    **Conditioning the smallest triple.** The bare residual weights column
-    ``k`` by ``sigma_k`` -- the term for a near-zero singular value
-    contributes ``~ sigma_k^2`` to the Frobenius norm and is swamped by the
-    ``O(t)`` bulk columns, so the exponentially small topological triple is
-    gradient-starved and ``sigma_min(mu)`` plateaus well above its true
-    value. Two default-off options address this and compose:
-
-    - ``reweight_eps``: divide each column's squared residual by
-      ``sigma_k^2 + reweight_eps^2`` (the weight is detached, so it cannot
-      be gamed by inflating ``sigma_k``). This is ``~ sigma_k^-2`` for
-      ``sigma_k >> reweight_eps`` and saturates at ``~ reweight_eps^-2``
-      for ``sigma_k << reweight_eps``, so every triple contributes
-      comparably with the near-zero column's up-weighting bounded. The
-      smooth ``sigma^2 + eps^2`` form (rather than
-      ``max(sigma, eps)^2``) has no kink, so it does not break the
-      L-BFGS phase's quasi-Newton curvature estimate. A mild
-      folded-spectrum flavour, far gentler than the ``ChiralFSMLoss``
-      shift.
-    - ``curriculum_triples``: for the first ``curriculum_hold`` epochs the
-      ``curriculum_triples`` smallest predicted triples carry weight
-      ``curriculum_start`` (``0`` excludes them), so the network fits the
-      well-conditioned bulk frame first; the weight then rises linearly to
-      ``1.0`` over ``curriculum_ramp`` epochs. Keyed off ``epoch`` exactly
-      as the annealing schedules of the other losses.
-
-    ``epoch`` is used only by the optional curriculum.
+    See README.md, Design notes: ChiralSVDLoss.
 
     Attributes:
         problem: The chain ``h(mu)`` is built for.
@@ -140,11 +90,15 @@ class ChiralSVDLoss(Loss):
         self.curriculum_start = curriculum_start
 
     def _curriculum_fraction(self, epoch: int) -> float:
-        """The curriculum weight on the smallest triples at ``epoch``.
+        """Return the curriculum weight on the smallest triples at ``epoch``.
 
-        ``1.0`` when the curriculum is disabled; otherwise
-        ``curriculum_start`` through the hold, then linear to ``1.0`` over
-        ``curriculum_ramp`` epochs, then ``1.0``.
+        Args:
+            epoch: The 1-based epoch.
+
+        Returns:
+            ``1.0`` when the curriculum is disabled; otherwise
+            ``curriculum_start`` through the hold, then linear to ``1.0``
+            over ``curriculum_ramp`` epochs, then ``1.0``.
         """
         if self.curriculum_triples == 0:
             return 1.0
@@ -232,3 +186,32 @@ class ChiralSVDLoss(Loss):
             "reweight_eps": self.reweight_eps if self.reweight_eps is not None else 0.0,
             "curriculum_wt": curriculum_frac,
         }
+
+
+if __name__ == "__main__":
+    problem = Problem(n_sites=6)
+
+    class ExactSVD(torch.nn.Module):
+        """The exact full SVD of ``h(mu)``, by ``torch.linalg.svd``."""
+
+        def forward(
+            self, x: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            """Return the exact ``(U, sigma, V)`` of ``h(mu)``.
+
+            Args:
+                x: Chemical-potential values, shape ``(B, 1)``.
+
+            Returns:
+                The decomposition ``h = U diag(sigma) V^T``, shapes ``(B, N, N)``,
+                ``(B, N)`` and ``(B, N, N)``.
+            """
+            u, s, vh = torch.linalg.svd(chiral_block_batched(x, 6, 1.0, 0.5))
+            return u, s, vh.transpose(1, 2)
+
+    mu = torch.linspace(0.05, 4.0, 16, dtype=torch.float64).unsqueeze(-1)
+    loss, metrics = ChiralSVDLoss(problem)(ExactSVD(), (mu,), epoch=1)
+    print(
+        f"loss at the exact SVD {loss.item():.1e}; svd term {float(metrics['svd']):.1e}"
+    )
+    assert loss.item() < 1e-20  # no folded-spectrum floor: zero at the exact frames

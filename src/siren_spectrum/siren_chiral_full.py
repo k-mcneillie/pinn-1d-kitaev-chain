@@ -1,76 +1,6 @@
-# siren_spectrum/siren_chiral_full.py
 """SIREN PINN emitting the full SVD of the chiral block ``h(mu)``.
 
-:class:`siren_lowest.SirenPINNChiral` learns only the *smallest* singular
-triple of the ``N x N`` bidiagonal chiral block ``h(mu)`` (see
-:func:`kitaev.analytical.chiral_block`). Inside the topological phase the two
-near-zero singular values are split by only ``lambda_1 ~ e^(-N/xi)``, so that
-model pins the near-zero subspace and the balanced energy eigenstate but not
-the individual end-localised Majorana modes, their signed per-mode
-wavefunctions, or the rest of the spectrum.
-
-:class:`SirenPINNChiralFull` instead learns the entire decomposition
-
-    h(mu) = U(mu) Sigma(mu) V(mu)^T
-
-with ``U`` in ``SO(N)`` and ``V`` in ``O(N)`` by construction (matrix
-exponentials of skew generators, plus a determinant-fixing last-column
-reflection on ``V``) and ``Sigma >= 0`` by construction. Paired with
-:class:`siren_spectrum.ChiralSVDLoss` -- a single Frobenius residual
-with no folded-spectrum floor -- it yields the whole ``2N`` BdG spectrum in
-one pass, the individual Majoranas as smooth signed curves, and the ``Z2``
-datum ``sign(det h(mu))`` from the frame.
-
-Singular-value source
----------------------
-``sigma_source="head"`` (the default) takes ``Sigma = softplus(head_s)`` from
-a dedicated linear head. ``sigma_source="rayleigh"`` instead reads it off the
-frames, ``sigma_k = |u_k^T h(mu) v_k|`` -- there is then no head trying to
-regress an exponentially small number (``softplus`` has slope ``~ sigma``
-there, so a near-zero ``sigma_k`` is effectively frozen), only the two
-``O(1)`` orthogonal frames are learned, and the Frobenius residual
-``||h V - U diag(Sigma)||_F`` reduces to ``||offdiag(U^T h V)||_F`` plus a
-soft push for ``u_k^T h v_k >= 0``.
-
-The determinant reflection
--------------------------
-``det h(mu) = det U * prod sigma_k * det V``. With ``U, V`` both in ``SO(N)``
-and ``sigma_k >= 0`` this forces ``det h >= 0``, but the bidiagonal
-determinant follows a Chebyshev recurrence and changes sign roughly ``N / 2``
-times across ``|mu| < 2 sqrt(t^2 - delta^2)`` -- most of the topological
-phase. The model therefore multiplies the last column of ``V`` by the
-analytic ``s(mu) = sign(det h(mu))`` (from
-:func:`kitaev.analytical.chiral_block_det_sign`, ``O(N)`` and detached), so
-``V`` reaches ``O(N)`` and every ``mu`` is representable. The only
-discontinuity is a sign flip of that column where ``sigma_min(mu) = 0``
-(a gap closing), where the corresponding singular vector is a null vector of
-``h`` defined only up to sign -- energies, densities, the spectrum and
-subspace fidelity are untouched. ``N`` is assumed even (physical chains), so
-``s(-mu) = s(mu)`` and the ``mu``-fold bookkeeping is clean.
-
-Device note
------------
-``torch.matrix_exp`` has no MPS kernel, so this model runs on CPU or CUDA
-only; on Apple Silicon either force CPU or set
-``PYTORCH_ENABLE_MPS_FALLBACK=1``.
-
-Not built here (documented for later)
--------------------------------------
-- A truncated ``r``-triple Stiefel / Householder frame for ``N`` in the
-  hundreds; unnecessary at ``N = 20`` where ``matrix_exp`` is free, and it
-  reintroduces a folded-spectrum pull term.
-- A rank curriculum that grows the number of retained triples; add only if
-  the Frobenius residual plateaus above float precision.
-
-Chemical-potential reflection
------------------------------
-``h(-mu) = -D h(mu) D`` with ``D = diag((-1)^n)``, so
-``U(-mu) = -D U(mu)``, ``V(-mu) = D V(mu)`` (both column-wise / row-scaled)
-and ``Sigma(-mu) = Sigma(mu)``. Only ``|mu|`` is fed to the backbone and the
-fixed transform is applied for ``mu < 0``; training only needs ``mu >= 0``.
-As in :class:`SirenPINNChiral`, the ``-D`` factor makes ``U`` row-sign
-discontinuous at ``mu = 0`` (a measure-zero gauge artefact that does not
-affect ``E`` or ``|psi|^2``); sample ``mu`` in ``[0.05 t, 4 t]``.
+See README.md, Design notes: The full-SVD model.
 """
 
 from __future__ import annotations
@@ -94,20 +24,7 @@ from trainkit.nn import SineLayer
 class SirenPINNChiralFull(nn.Module):
     """SIREN surrogate for the full SVD ``h(mu) = U Sigma V^T``.
 
-    The network maps the chemical potential to two orthogonal frames and a
-    non-negative singular spectrum:
-
-        mu -> SIREN backbone -> features -> (skew_u, skew_v[, s_raw])
-            -> U = matrix_exp(fill_skew(skew_u))            in SO(N)
-               V = matrix_exp(fill_skew(skew_v)) . R(mu)    in O(N)
-               Sigma = softplus(s_raw)  or  |diag(U^T h V)| >= 0
-
-    where ``R(mu) = diag(1, ..., 1, sign(det h(mu)))`` is the analytic
-    last-column reflection (see the module docstring). ``Sigma`` is returned
-    unsorted -- sorting would break smoothness in ``mu`` and the column
-    correspondence with ``U``, ``V``, and the Frobenius loss is
-    permutation-agnostic. Consumers that want the smallest triple take
-    ``sigma.argmin(dim=1)`` (:class:`ChiralFullToBdGAdapter` does).
+    See README.md, Design notes: SirenPINNChiralFull.
 
     Attributes:
         net: Shared SIREN feature-extraction network.
@@ -117,18 +34,6 @@ class SirenPINNChiralFull(nn.Module):
         head_s: Linear head for the pre-``softplus`` singular values, or
             ``None`` when ``sigma_source="rayleigh"``.
         D: Buffer holding ``(-1)^n``, used for the ``mu -> -mu`` fold.
-
-    Args:
-        problem: The chain; its ``n_sites`` is assumed even.
-        in_features: Number of input features, normally one (``mu``).
-        hidden_features: Width of the shared SIREN representation.
-        hidden_layers: Number of hidden SIREN layers after the first.
-        hidden_omega_0: Frequency parameter for every hidden SIREN layer.
-        input_scale: Divides ``|mu|`` before the first SIREN layer. The
-            default of ``4.0`` matches the ``mu`` in ``[0, 4 t]`` domain.
-        sigma_source: ``"head"`` (default) for ``softplus(head_s)``, or
-            ``"rayleigh"`` for ``sigma_k = |u_k^T h(mu) v_k|`` with no
-            singular-value head.
     """
 
     D: torch.Tensor
@@ -157,9 +62,12 @@ class SirenPINNChiralFull(nn.Module):
             hidden_layers: Number of hidden SIREN layers following the first.
             hidden_omega_0: Frequency parameter used by every hidden SIREN
                 layer (the first layer always uses ``30.0``).
-            input_scale: Divides ``|mu|`` before the first SIREN layer.
-            sigma_source: ``"head"`` (default) or ``"rayleigh"`` -- see the
-                class docstring.
+            input_scale: Divides ``|mu|`` before the first SIREN layer; the
+                default ``4.0`` matches the ``[0, 4 t]`` domain.
+            sigma_source: ``"head"`` (default) for ``softplus(head_s)``, or
+                ``"rayleigh"`` for ``sigma_k = |u_k^T h(mu) v_k|`` with no
+                singular-value head. See README.md, Design notes: The
+                full-SVD model.
 
         Raises:
             ValueError: If ``sigma_source`` is not ``"head"`` or
@@ -275,23 +183,7 @@ class SirenPINNChiralFull(nn.Module):
 class ChiralFullToBdGAdapter(EigenpairModel):
     """Presents :class:`SirenPINNChiralFull` as a dual-head ``(E, psi)`` model.
 
-    ``forward`` selects the smallest singular triple ``argmin(sigma)`` and
-    reconstructs the same ``(E_pred, psi_pred)`` pair as
-    :class:`siren_lowest.ChiralToBdGAdapter`, so
-    :class:`siren_lowest.BdGEvaluationProbe`, the visualisation sweeps and
-    the four-model comparison metrics all run unchanged. The branch / sign of
-    the selected pair is fixed by
-    :func:`kitaev.analytical.resolve_singular_branch`, identically to the
-    single-triple adapter.
-
-    Two extra methods expose the capability the full frame adds:
-
-    - :meth:`full_spectrum` -- all ``2N`` BdG eigenvalues ``{+-sigma_k}``,
-      sorted, from one forward pass.
-    - :meth:`det_sign` -- ``sign(det h(mu))`` read off the learned frame
-      (``det U`` times ``det V``); equal by construction to the analytic
-      value the model was fed, so it verifies the frame carries the ``Z2``
-      datum consistently rather than discovering it.
+    See README.md, Design notes: ChiralFullToBdGAdapter.
 
     Attributes:
         model: The wrapped :class:`SirenPINNChiralFull`.
@@ -370,3 +262,20 @@ class ChiralFullToBdGAdapter(EigenpairModel):
         sign_v = torch.linalg.slogdet(v_mat).sign
         sign: torch.Tensor = (sign_u * sign_v).detach()
         return sign
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    problem = Problem(n_sites=6)
+    model = SirenPINNChiralFull(problem, hidden_features=16)
+    adapter = ChiralFullToBdGAdapter(model, problem)
+    mu = torch.linspace(0.05, 4.0, 5).unsqueeze(-1)
+    with torch.no_grad():
+        u_mat, sigma, v_mat = model(mu)
+        spectrum, frame_sign = adapter.full_spectrum(mu), adapter.det_sign(mu)
+    identity = torch.eye(6).expand(5, 6, 6)
+    print(f"spectrum {tuple(spectrum.shape)}; sign(det h) from the frame {frame_sign}")
+    assert torch.allclose(u_mat.transpose(1, 2) @ u_mat, identity, atol=1e-5)
+    assert torch.allclose(v_mat.transpose(1, 2) @ v_mat, identity, atol=1e-5)
+    assert bool((sigma >= 0).all()) and spectrum.shape == (5, 12)
+    assert torch.equal(frame_sign, chiral_block_det_sign(mu, 6))  # the Z2 datum

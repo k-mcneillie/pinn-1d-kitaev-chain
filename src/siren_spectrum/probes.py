@@ -23,41 +23,7 @@ SpectrumMap = Callable[[torch.nn.Module, torch.Tensor], torch.Tensor]
 class SpectrumEvaluationProbe(Callback):
     """Records the whole predicted BdG spectrum against ``eigvalsh``.
 
-    :class:`BdGEvaluationProbe` scores only the lowest eigenpair, which is
-    all the four soft-constraint models predict. A model that emits every
-    singular value of the chiral block -- :class:`siren_spectrum.SirenPINNChiralFull`
-    via :meth:`siren_spectrum.ChiralFullToBdGAdapter.full_spectrum` -- can be
-    scored on the full ``2N`` spectrum as well. This
-    :class:`~trainkit.Callback` evaluates the model
-    on a fixed ``mu`` grid every ``every`` epochs and appends, under the
-    ``probe_spectrum_*`` keys:
-
-    - ``probe_spectrum_mae``: mean absolute error over the grid and all
-      ``2N`` levels;
-    - ``probe_spectrum_mae_nearzero``: the same restricted to the innermost
-      ``+-lambda_1`` pair, where the finite-size splitting lives;
-    - ``probe_spectrum_mae_bulk``: the same over the other ``2N - 2``
-      levels;
-    - ``probe_spectrum_max_abs``: the worst single level / ``mu``;
-    - ``probe_spectrum_epoch``: the cumulative evaluation index, kept on the
-      instance so one probe shared across both :func:`run_two_phase` phases
-      gives a continuous axis.
-
-    It runs alongside :class:`BdGEvaluationProbe` in the same ``callbacks``
-    list. The exact spectrum is diagonalised once, at construction.
-
-    Args:
-        spectrum: Callable mapping ``(model, mu_grid_tensor)`` to the
-            predicted spectrum, shape ``(n_mu, 2 * n_sites)``. For the
-            full-SVD model pass ``lambda m, x: ChiralFullToBdGAdapter(
-            m, problem).full_spectrum(x)``.
-        problem: The chain the model was trained on.
-        mu_grid: Grid to evaluate on. Defaults to 200 points spanning
-            ``[0.05, 4 t]``.
-        every: Epoch interval between evaluations. The first epoch is always
-            evaluated.
-        session: Optional :class:`sesh.Session`; each evaluation is also
-            written to the run log when given.
+    See README.md, Design notes: SpectrumEvaluationProbe.
     """
 
     def __init__(
@@ -69,7 +35,21 @@ class SpectrumEvaluationProbe(Callback):
         every: int = 100,
         session: Session | None = None,
     ) -> None:
-        """Diagonalise the exact spectrum once and cache it."""
+        """Diagonalise the exact spectrum once and cache it.
+
+        Args:
+            spectrum: Callable mapping ``(model, mu_grid_tensor)`` to the
+                predicted spectrum, shape ``(n_mu, 2 * n_sites)``. For the
+                full-SVD model pass ``lambda m, x: ChiralFullToBdGAdapter(
+                m, problem).full_spectrum(x)``.
+            problem: The chain the model was trained on.
+            mu_grid: Grid to evaluate on. Defaults to 200 points spanning
+                ``[0.05, 4 t]``.
+            every: Epoch interval between evaluations. The first epoch is always
+                evaluated.
+            session: Optional :class:`sesh.Session`; each evaluation is also
+                written to the run log when given.
+        """
         self.spectrum = spectrum
         self.problem = problem
         self.every = every
@@ -100,7 +80,13 @@ class SpectrumEvaluationProbe(Callback):
         model: torch.nn.Module,
         history: TrainingHistory,
     ) -> None:
-        """Evaluate and record on the first epoch and every ``every`` after."""
+        """Evaluate and record on the first epoch and every ``every`` after.
+
+        Args:
+            epoch: The current epoch (unused; the probe counts its own calls).
+            model: The model under training, as the trainer passes it.
+            history: The run's history, which receives the metrics.
+        """
         del epoch
         self._calls += 1
         if self._calls != 1 and self._calls % self.every != 0:
@@ -147,3 +133,32 @@ class SpectrumEvaluationProbe(Callback):
                 f"bulk {metrics['probe_spectrum_mae_bulk']:.3e}) | "
                 f"max {metrics['probe_spectrum_max_abs']:.3e}"
             )
+
+
+if __name__ == "__main__":
+    problem = Problem(n_sites=6)
+    hamiltonian = problem.hamiltonian()
+
+    def exact_spectrum(model: torch.nn.Module, mu: torch.Tensor) -> torch.Tensor:
+        """Return the exact sorted ``2N`` spectrum per ``mu``, ignoring ``model``.
+
+        Args:
+            model: Unused.
+            mu: Chemical-potential values, shape ``(n_mu, 1)``.
+
+        Returns:
+            The spectra, shape ``(n_mu, 2N)``.
+        """
+        del model
+        rows = [
+            np.linalg.eigvalsh(hamiltonian.build(m)) for m in mu.reshape(-1).tolist()
+        ]
+        return torch.tensor(np.array(rows))
+
+    history = TrainingHistory()
+    probe = SpectrumEvaluationProbe(
+        exact_spectrum, problem, mu_grid=np.linspace(0.1, 4, 20)
+    )
+    probe.on_epoch_end(1, torch.nn.Linear(1, 1, dtype=torch.float64), history)
+    print(f"probe_spectrum_mae = {history['probe_spectrum_mae'][-1]:.1e}")
+    assert history["probe_spectrum_mae"][-1] < 1e-12  # the exact spectrum scores zero
