@@ -7,9 +7,8 @@ from collections.abc import Callable, Sequence
 import torch
 from torch import Tensor
 
-from kitaev.training.callbacks import Callback
-from kitaev.training.utils import TrainingHistory
-
+from ..callbacks import Callback
+from ..history import TrainingHistory
 from .config import AdaptiveConfig
 from .fixed import MuSampler
 from .interface import Sampler

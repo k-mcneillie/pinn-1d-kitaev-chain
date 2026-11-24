@@ -17,7 +17,7 @@ from accelerate import Accelerator
 from accelerate.state import AcceleratorState
 from sesh import Session
 
-from kitaev.operators import (
+from operators import (
     ChiralDeepONet,
     ChiralFNO1d,
     ChiralOperatorFSMLoss,
@@ -26,8 +26,7 @@ from kitaev.operators import (
     OperatorParamSampler,
     TwoScaleFNO1d,
 )
-from kitaev.training import TrainerConfig, UnifiedTrainer
-from kitaev.training.loss import Loss
+from trainkit import Loss, TrainerConfig, UnifiedTrainer
 from trainkit.sampling import SamplingRegion, stream
 
 REGIONS = (

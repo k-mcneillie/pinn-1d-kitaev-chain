@@ -12,8 +12,12 @@ every eigenpair model presents, and the per-`mu` physics residuals.
 | `chiral_pointwise_residual` | Chiral folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
 | `nambu_pointwise_residual` | Nambu-basis folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
 
-The sub-packages (`analytical`, `data`, `models`, `training`, `operators`,
-`explorations`, `visualisation`, `xai`) export their own names.
+The sub-packages export their own names:
+
+| Package | What it is |
+|---|---|
+| `kitaev.analytical` | The BdG Hamiltonian, the Majorana (chiral) reduction and the exact reference |
+| `kitaev.data` | `SupervisedKitaevDataset`: labelled `(mu, energy, psi)` from exact diagonalisation |
 
 ## How it fits
 
@@ -26,16 +30,18 @@ EigenpairModel <── ChiralToBdGAdapter, RayleighEnergyAdapter,
                    ChiralFullToBdGAdapter, OperatorToBdGAdapter, SirenPINNDualHead
 ```
 
-- Imports: `torch`, `numpy` and `kitaev.analytical`.
-- Imported by: every sub-package that is configured by a chain, the
-  experiment scripts and the notebooks. `trainkit.sampling.AdaptiveSampler`
-  receives a residual as a function and does not import this package.
+- Imports: `torch` and `numpy`, and nothing above it in the project. The
+  `.importlinter` contract `core-imports-nothing-above-it` checks this.
+- Imported by: the three threads (`siren_lowest`, `siren_spectrum`,
+  `operators`), `analysis`, the experiment scripts and the notebooks.
+  `trainkit` does not import it: `trainkit.sampling.AdaptiveSampler`
+  receives a residual as a function.
 
 ## Run
 
 ```bash
 python -m kitaev.problem      # the study chain: transition, and |E| in each phase
-python -m kitaev.residuals    # an untrained chiral model's residual over mu
+python -m kitaev.residuals    # exact states: each residual equals its floor
 ```
 
 Running a demo prints a harmless `RuntimeWarning`, since the package
@@ -92,8 +98,8 @@ absolute value. `SirenPINNDualHead` returns its softplus energy head.
 The chiral and Nambu losses reduce a per-`mu` physics residual to a scalar.
 The same quantities, kept per `mu`, drive residual-adaptive sampling
 (`AdaptiveSampler`, which looks for the `mu` where the model currently does
-worst) and the interpretability pipeline (`kitaev.xai.sweep_residual_field`,
-`kitaev.visualisation.build_wavefunction_movie`). Both the SIREN threads and
+worst) and the interpretability pipeline (`analysis.xai.sweep_residual_field`,
+`analysis.visualisation.build_wavefunction_movie`). Both the SIREN threads and
 the analysis code use them, so they live in the core.
 
 For a chiral model returning the singular pair $(u, v)$ of $h(\mu)$, with
@@ -113,7 +119,7 @@ $$
 
 $H(\mu)$ is rebuilt from `mu` by `bdg_block_batched`, so no operator triple
 has to be passed in. An `(energy, psi)` model must be wrapped so that it
-returns `psi` alone (`kitaev.xai.psi_only`).
+returns `psi` alone (`analysis.xai.psi_only`).
 
 Each residual sums over the sites, where the matching loss averages over
 them as well, so the batch mean of the residual is `N` times the chiral loss
@@ -122,4 +128,4 @@ floor remains: $2\sigma_1^2$ for the chiral residual and $\sigma_1^2$ for
 the Nambu one.
 
 The full-SVD residual, `chiral_svd_pointwise_residual`, stays beside
-`ChiralSVDLoss` in `kitaev.training.loss`, since only that model uses it.
+`ChiralSVDLoss` in `siren_spectrum`, since only that model uses it.

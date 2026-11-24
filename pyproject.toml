@@ -35,6 +35,7 @@ dev = [
     "pytest-cov>=5.0.0",
     "ruff>=0.3.0",
     "mypy>=1.9.0",
+    "import-linter>=2",
 ]
 
 [tool.setuptools.packages.find]

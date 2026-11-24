@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from kitaev.analytical import chiral_block
-from kitaev.operators import (
+from operators import (
     ChiralDeepONet,
     ChiralFNO1d,
     ModifiedMLP,

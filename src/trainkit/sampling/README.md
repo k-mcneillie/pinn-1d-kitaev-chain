@@ -24,12 +24,11 @@ SamplingRegion ──> MuSampler ──┬──> frozen(sampler, ...) ──> U
 CurriculumSampler, AdaptiveSampler: Samplers built on MuSampler, also passed in callbacks=[...]
 ```
 
-- Imports: `torch` only, apart from `Callback` and `TrainingHistory`,
-  which `curriculum.py` and `adaptive.py` take from `kitaev.training` until
-  those two classes move into `trainkit` (phase 4 of the re-organisation).
+- Imports: `torch`, and `Callback` and `TrainingHistory` from `trainkit`
+  (for `curriculum.py` and `adaptive.py`).
 - Imported by: the experiment harness and scripts, the SIREN and operator
-  notebooks, `kitaev.operators` (`OperatorParamSampler` subclasses
-  `Sampler`), and the tests. `kitaev.data.SupervisedKitaevDataset` accepts a
+  notebooks, `operators` (`OperatorParamSampler` subclasses `Sampler`), and
+  the tests. `kitaev.data.SupervisedKitaevDataset` accepts a
   `MuSampler` through a structural type, so the physics core does not import
   this package.
 
@@ -89,7 +88,7 @@ by the sum of the weights of every region in the same scheme, so weights need
 not sum to one, and a region can be added without rebalancing the others.
 
 The study's region mixtures live with their callers (`HALF_REGIONS` and
-`FULL_REGIONS` in `experiments/_harness.py`, and the per-notebook mixtures).
+`FULL_REGIONS` in `experiments/siren_lowest/_harness.py`, and the per-notebook mixtures).
 The training domain of the study is $-4t < \mu < 4t$.
 
 ### MuSampler
@@ -110,7 +109,7 @@ and the last region also takes the remainder $n - \sum_i n_i$, so the batch
 always has exactly $n$ rows. Each region is sampled uniformly, and the
 concatenated batch is shuffled so that a consumer sees a mixed batch rather
 than one ordered by region. Tensors are created on the CPU in the default
-dtype (`experiments/_harness.py`'s `default_dtype` relies on that for
+dtype (`experiments/siren_lowest/_harness.py`'s `default_dtype` relies on that for
 float64 runs).
 
 ### frozen and stream

@@ -76,20 +76,21 @@ The repository uses the `just` command runner:
 ```bash
 just              # list recipes
 just test         # pytest with coverage
-just check-all    # lint, format-check, type-check, test
+just check-all    # lint, format-check, type-check, import contracts, test
 ```
 
 ## Usage
 
 ```bash
-python experiments/four_model_comparison.py                            # five-seed, four-model reference run
-python experiments/four_model_comparison.py --figures-only <run-dir>   # regenerate figures from a run
-python experiments/chiral_n_sweep.py                                   # system-size sweep
+python experiments/siren_lowest/four_model_comparison.py                            # five-seed, four-model reference run
+python experiments/siren_lowest/four_model_comparison.py --figures-only <run-dir>   # regenerate figures from a run
+python experiments/siren_lowest/chiral_n_sweep.py                                   # system-size sweep
+python experiments/siren_spectrum/chiral_svd_spectrum.py                            # full-SVD model
 ```
 
-`notebooks/1d-kitaev-analytical.ipynb` presents the exact solution and phase
-diagram. The per-model notebooks under `notebooks/unsupervised/` and
-`notebooks/semi-supervised/` each walk through one model on a shared skeleton.
+`notebooks/kitaev/1d-kitaev-analytical.ipynb` presents the exact solution and
+phase diagram. The per-model notebooks under `notebooks/siren_lowest/` each
+walk through one model on a shared skeleton.
 
 ## Models
 
@@ -101,10 +102,10 @@ on a fixed $\mu$ grid during training.
 
 | Model | Network | Loss | Notebook | Role |
 |---|---|---|---|---|
-| 1 · semi-supervised | `SirenPINN` | `SemiSupervisedFSMLoss` | `semi-supervised/semi-supervised-fsm.ipynb` | A few exact labels alongside the physics residuals. |
-| 2 · Nambu baseline | `SirenPINN` | `PinnedFSMLoss` | `unsupervised/nambu-fsm-baseline.ipynb` | Label-free, four-term soft-penalty loss in the Nambu basis. |
-| 3 · structural Nambu | `SirenPINNNambuFolded` | `NambuFSMLoss` | `unsupervised/structural-nambu.ipynb` | Redundant and pinned terms removed by symmetry argument; the $\mu$-parity folded into the architecture; still the Nambu basis. |
-| 4 · chiral | `SirenPINNChiral` | `ChiralFSMLoss` | `unsupervised/chiral-pinn-experiment.ipynb` | Chiral (BDI) basis; SVD of the $N \times N$ bidiagonal block; two-term unweighted loss. |
+| 1 · semi-supervised | `SirenPINN` | `SemiSupervisedFSMLoss` | `siren_lowest/semi-supervised-fsm.ipynb` | A few exact labels alongside the physics residuals. |
+| 2 · Nambu baseline | `SirenPINN` | `PinnedFSMLoss` | `siren_lowest/nambu-fsm-baseline.ipynb` | Label-free, four-term soft-penalty loss in the Nambu basis. |
+| 3 · structural Nambu | `SirenPINNNambuFolded` | `NambuFSMLoss` | `siren_lowest/structural-nambu.ipynb` | Redundant and pinned terms removed by symmetry argument; the $\mu$-parity folded into the architecture; still the Nambu basis. |
+| 4 · chiral | `SirenPINNChiral` | `ChiralFSMLoss` | `siren_lowest/chiral-pinn-experiment.ipynb` | Chiral (BDI) basis; SVD of the $N \times N$ bidiagonal block; two-term unweighted loss. |
 
 ## Comparison
 
@@ -123,34 +124,42 @@ See `FINDINGS.md` for the full metric set.
 ## Repository layout
 
 ```text
-src/kitaev/
-  analytical/     Exact Hamiltonian and diagonalisation (KitaevChainHamiltonian);
-                  the Majorana/chiral reduction (the unitary Omega, the N x N
-                  bidiagonal block h(mu), eigenvector reconstruction).
-  data/           mu sampling and labelled / label-free dataset generators.
-  models/         SIREN architectures: SirenPINN, SirenPINNNambuFolded,
-                  SirenPINNChiral, and the sine layer.
-  training/       Loss functions (PinnedFSMLoss, NambuFSMLoss,
-                  SemiSupervisedFSMLoss, ChiralFSMLoss),
-                  the two-phase trainer, samplers, probes, callbacks.
-  explorations/   The superseded dual-head model and its loss, kept so the
-                  negative result stays reproducible; unused by the study.
-  visualisation/  Evaluation and plotting against exact diagonalisation.
-  xai/            Post-hoc interpretability on a completed comparison run.
+src/
+  kitaev/          The physics core. Problem (the chain), EigenpairModel (the
+                   interface every model is scored through), the pointwise
+                   residuals; analytical/ (exact Hamiltonian, the Majorana/chiral
+                   reduction, exact reference) and data/ (labelled datasets).
+  trainkit/        Generic training, free of project imports: the two-phase
+                   trainer, configs, Callback, Loss, TrainingHistory; sampling/
+                   (mu samplers and loaders) and nn/ (the SIREN layers).
+  siren_lowest/    The four models of the study: SirenPINN, SirenPINNNambuFolded,
+                   SirenPINNChiral and their adapters, their losses
+                   (SemiSupervisedFSMLoss, PinnedFSMLoss, NambuFSMLoss,
+                   ChiralFSMLoss), BdGEvaluationProbe; explorations/ keeps the
+                   superseded dual-head model so its negative result stays
+                   reproducible.
+  siren_spectrum/  The full-SVD model, ChiralSVDLoss, SpectrumEvaluationProbe.
+  operators/       Neural operators (FNO, DeepONet) over (mu, pairing, N).
+  analysis/        visualisation/ (evaluation and plotting against exact
+                   diagonalisation) and xai/ (post-hoc interpretability on a
+                   completed comparison run); imported by nothing in src/.
 experiments/
-  four_model_comparison.py   Five-seed, four-model reference run.
-  chiral_n_sweep.py          System-size sweep (chiral vs structural Nambu).
-  _harness.py                Shared by both scripts: study parameters, the four
-                             recipes, loaders, training and scoring.
-  _recipe_cards.py           Provenance text for each model's card.
-notebooks/
-  1d-kitaev-analytical.ipynb        Exact solution and phase diagram.
-  unsupervised/, semi-supervised/   One notebook per model on a shared skeleton.
-  xai/                              Interpretability and animations.
-docs/main.pdf     Early draft of the manuscript.
-FINDINGS.md       Canonical, growing record of results: propositions, the
-                  comparison tables, methods notes and open items.
-tests/            Mirrors src/kitaev/ and experiments/; coverage enforced in CI.
+  siren_lowest/    four_model_comparison.py (five-seed reference run),
+                   chiral_n_sweep.py (system-size sweep), _harness.py (study
+                   parameters, the four recipes, loaders, training and
+                   scoring) and _recipe_cards.py (provenance for each card).
+  siren_spectrum/  chiral_svd_spectrum.py (the full-SVD model).
+notebooks/         One directory per package: kitaev/ (exact solution and
+                   phase diagram), siren_lowest/ (one notebook per model on a
+                   shared skeleton), siren_spectrum/, operators/, analysis/
+                   (interpretability and animations).
+docs/main.pdf      Early draft of the manuscript.
+FINDINGS.md        Canonical, growing record of results: propositions, the
+                   comparison tables, methods notes and open items.
+tests/             Mirrors src/ and experiments/; coverage enforced in CI.
+.importlinter      The layering contracts: the core imports nothing above it,
+                   trainkit nothing from the project, the threads not each
+                   other, and nothing imports analysis.
 ```
 
 ## Citation

@@ -1,6 +1,5 @@
-# src/kitaev/data/__init__.py
-from .generators.supervised import SupervisedKitaevDataset
+"""Labelled datasets from exact diagonalisation."""
 
-__all__ = [
-    "SupervisedKitaevDataset",
-]
+from .supervised import SupervisedKitaevDataset
+
+__all__ = ["SupervisedKitaevDataset"]

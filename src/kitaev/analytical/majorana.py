@@ -103,8 +103,8 @@ def chiral_block_batched(
     """Assemble the chiral block ``h(mu)`` for a batch of ``mu`` values.
 
     The Torch, batch-vectorised counterpart of :func:`chiral_block`, used by
-    the physics residual in :class:`kitaev.training.loss.ChiralFSMLoss` and
-    by :class:`kitaev.models.ChiralToBdGAdapter`. Only the ``-mu`` diagonal
+    the physics residual in :class:`siren_lowest.ChiralFSMLoss` and
+    by :class:`siren_lowest.ChiralToBdGAdapter`. Only the ``-mu`` diagonal
     depends on ``mu``; the bidiagonal off-diagonals are constant.
 
     Args:
@@ -115,7 +115,7 @@ def chiral_block_batched(
         pairing: P-wave pairing amplitude, ``delta``: a scalar shared by
             the batch, or a ``(batch_size, 1)`` tensor giving each row its
             own ``delta`` (as the neural operators in
-            :mod:`kitaev.operators` need).
+            :mod:`operators` need).
 
     Returns:
         A tensor of shape ``(batch_size, n_sites, n_sites)``, on the same
@@ -156,7 +156,7 @@ def chiral_block_matvec(
     ``O(batch * N)`` cost and with no ``(batch, N, N)`` allocation or
     ``bmm``. On accelerators where many small batched matmul / scatter
     kernels dominate, that difference is most of the per-step cost of a
-    :class:`kitaev.training.loss.ChiralFSMLoss` step. The dense
+    :class:`siren_lowest.ChiralFSMLoss` step. The dense
     :func:`chiral_block_batched` is kept for probes, analytics and tests.
 
     With diagonal ``-mu``, super-diagonal ``-(hopping + pairing)`` and
@@ -204,7 +204,7 @@ def resolve_singular_branch(
     """Canonicalise a predicted singular pair onto the ``+lambda`` branch.
 
     The chiral folded-spectrum objective
-    (:class:`kitaev.training.loss.ChiralFSMLoss`) is invariant under
+    (:class:`siren_lowest.ChiralFSMLoss`) is invariant under
     ``(u, v) -> (u, -v)``. That flip negates the Rayleigh quotient
     ``lambda_R = u^T h v`` and swaps the reconstructed BdG eigenvector
     ``psi = ((u + v) / 2, (u - v) / 2)`` with its particle-hole partner

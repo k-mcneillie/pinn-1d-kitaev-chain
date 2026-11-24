@@ -12,8 +12,7 @@ from sesh import Session
 
 from kitaev import Problem
 from kitaev.analytical import chiral_block_batched
-from kitaev.models import SirenPINNChiral
-from kitaev.operators import (
+from operators import (
     ChiralDeepONet,
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
@@ -27,9 +26,8 @@ from kitaev.operators import (
     split_params,
     summarise_by_band,
 )
-from kitaev.training import TrainerConfig, UnifiedTrainer
-from kitaev.training.loss import ChiralFSMLoss
-from kitaev.training.utils import TrainingHistory
+from siren_lowest import ChiralFSMLoss, SirenPINNChiral
+from trainkit import TrainerConfig, TrainingHistory, UnifiedTrainer
 from trainkit.sampling import SamplingRegion, stream
 
 

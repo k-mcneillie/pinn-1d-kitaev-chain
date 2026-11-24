@@ -254,7 +254,7 @@ def bdg_block_batched(
     to machine precision.
 
     Used to attach a Rayleigh-quotient energy to a bare-eigenvector model
-    via :class:`kitaev.models.RayleighEnergyAdapter`; training instead uses
+    via :class:`siren_lowest.RayleighEnergyAdapter`; training instead uses
     the fixed ``(H_base, H_mu_diag, Xi)`` triple from
     :func:`bdg_operator_split`.
 

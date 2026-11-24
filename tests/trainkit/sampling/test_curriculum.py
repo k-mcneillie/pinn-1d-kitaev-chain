@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from kitaev.training.callbacks import Callback
+from trainkit import Callback
 from trainkit.sampling import CurriculumSampler, Sampler, SamplingRegion
 
 REGIONS = (

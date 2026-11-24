@@ -7,8 +7,8 @@ from functools import partial
 import torch
 
 from kitaev import Problem, chiral_pointwise_residual
-from kitaev.models import SirenPINNChiral
-from kitaev.training.callbacks import Callback
+from siren_lowest import SirenPINNChiral
+from trainkit import Callback
 from trainkit.sampling import AdaptiveConfig, AdaptiveSampler, Sampler, SamplingRegion
 
 REGIONS = (

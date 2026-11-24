@@ -544,7 +544,7 @@ find it stated as a general recipe for PINN eigensolvers.
 
 ## 10. System-size behaviour of the chiral model (provisional)
 
-Experiment `experiments/chiral_n_sweep.py`, session
+Experiment `experiments/siren_lowest/chiral_n_sweep.py`, session
 `results/logs/20260829_144145_chiral-n-sweep/`: `N ∈ {5, 10, 25, 50, 75,
 100}`, three seeds, `chiral` (9000 + 300 epochs) and `structural_nambu`
 (6000 + 300, trained for provenance; the analysis concerns the chiral model).
@@ -888,7 +888,7 @@ what was affected.
 5. **The `structural_nambu` model card carried an outdated trivial-phase
    claim** (Section 6, reading 5). Corrected in `e380407`. Cards written by
    earlier runs retain the old text.
-6. **`notebooks/xai/n-sweep-analysis.ipynb` could not be run**, because it
+6. **`notebooks/analysis/n-sweep-analysis.ipynb` could not be run**, because it
    imported names that `chiral_n_sweep.py` no longer provided. The imports
    work again. Its stored outputs are those of session `20260829_144145` and
    inherit item 1.
@@ -965,6 +965,16 @@ what was affected.
     float64 sums by at most `6 × 10⁻⁸` relative in the runs above; the
     weights, the validation losses and the probe metrics are unchanged. The
     full runs were not repeated.
+12. **Splitting the source into packages leaves the results unchanged.**
+    Phase 4 of the re-organisation moved the code into six top-level
+    packages (`kitaev`, `trainkit`, `siren_lowest`, `siren_spectrum`,
+    `operators`, `analysis`), with the experiment scripts under
+    `experiments/siren_lowest/` and `experiments/siren_spectrum/`, and
+    changed no code path. The smoke runs of item 10, run from the new
+    script locations, give CSV entries identical to those of item 11 (460
+    and 24 cells, apart from wall time) and identical checkpoints (21), and
+    the pinned operator losses are unchanged. The full runs were not
+    repeated.
 
 ---
 
@@ -1010,7 +1020,7 @@ what was affected.
   - a refinement-target loss;
   - an `N ≤ 64` in-distribution control.
 
-  Implemented in `src/kitaev/operators/` and
+  Implemented in `src/operators/` and
   `notebooks/operators/chiral-neural-operator-v3.ipynb`. Run of record
   pending.
 

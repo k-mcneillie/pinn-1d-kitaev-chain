@@ -2,8 +2,8 @@
 default:
     @just --list
 
-# Run all quality gates (lint, format, types, tests)
-check-all: lint format-check type-check test
+# Run all quality gates (lint, format, types, import contracts, tests)
+check-all: lint format-check type-check lint-imports test
 
 # Run the pytest suite with coverage
 test:
@@ -24,6 +24,10 @@ format:
 # Type-check the package with mypy
 type-check:
     mypy src/
+
+# Check the package layering contracts in .importlinter
+lint-imports:
+    lint-imports
 
 # Remove caches, build artefacts and coverage reports, repo-wide
 clean:

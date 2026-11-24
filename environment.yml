@@ -12,7 +12,7 @@ dependencies:
   - matplotlib
 
   # Notebook-only: the Jupyter kernel, interactive matplotlib, pandas for the
-  # tables in notebooks/xai/, and seaborn for 1d-kitaev-analytical.ipynb.
+  # tables in notebooks/analysis/, and seaborn for 1d-kitaev-analytical.ipynb.
   # Not needed to import or test the package.
   - ipykernel
   - ipython
@@ -21,7 +21,8 @@ dependencies:
   - pandas
   - seaborn
 
-  # The package itself, editable, with the dev toolchain (pytest, ruff, mypy).
+  # The package itself, editable, with the dev toolchain (pytest, ruff, mypy,
+  # import-linter).
   - pip
   - pip:
     - -e .[dev]

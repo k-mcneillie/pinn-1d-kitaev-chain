@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from kitaev.analytical import chiral_block_batched
-from kitaev.operators import (
+from operators import (
     augmented_block,
     exact_singular_pair,
     folded_energy,

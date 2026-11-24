@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from kitaev.analytical import chiral_block
-from kitaev.operators import (
+from operators import (
     OperatorParamSampler,
     exact_singular_pair,
     make_params,
@@ -105,4 +105,4 @@ def test_demo_runs():
     with warnings.catch_warnings():
         # The package __init__ has already imported the module; harmless here.
         warnings.filterwarnings("ignore", "'.*' found in sys.modules", RuntimeWarning)
-        runpy.run_module("kitaev.operators.sampling", run_name="__main__")
+        runpy.run_module("operators.sampling", run_name="__main__")
