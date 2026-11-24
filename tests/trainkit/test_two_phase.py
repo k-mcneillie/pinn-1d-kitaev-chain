@@ -22,7 +22,7 @@ from trainkit import (
     run_two_phase,
 )
 from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
-from trainkit.trainer import _concat_histories
+from trainkit.two_phase import _concat_histories
 
 N_SITES = 6
 PROBLEM = Problem(n_sites=N_SITES)

@@ -1,15 +1,13 @@
+"""The trainer's and the two-phase schedule's settings."""
+
 from dataclasses import dataclass
 
 
 @dataclass
 class TrainerConfig:
-    """Plain configuration for :class:`UnifiedTrainer`.
+    """Settings for :class:`~trainkit.UnifiedTrainer`.
 
-    Bundling these as a dataclass rather than loose constructor
-    arguments keeps ``UnifiedTrainer.__init__`` focused on wiring
-    together its collaborators (model, optimiser, accelerator), with the
-    numeric training knobs kept separately and easy to snapshot,
-    log, or sweep over independently of the trainer's other state.
+    See README.md, Design notes: TrainerConfig.
 
     Attributes:
         epochs: Maximum number of training epochs to run.
@@ -39,15 +37,9 @@ class TrainerConfig:
 
 @dataclass
 class TwoPhaseConfig:
-    """Config for the Adam(W)-then-L-BFGS two-phase optimiser schedule.
+    """Settings for the AdamW-then-L-BFGS schedule of ``run_two_phase``.
 
-    The established PINN recipe: a first-order method (AdamW here) to get
-    the parameters into a good basin quickly and robustly, then a
-    quasi-Newton method (L-BFGS with a strong-Wolfe line search) to drive
-    the residual down the last few orders of magnitude, which L-BFGS does
-    far more efficiently than Adam once the loss surface is locally
-    well-behaved. Consumed by
-    :func:`trainkit.trainer.run_two_phase`.
+    See README.md, Design notes: The two-phase schedule.
 
     Attributes:
         adam_epochs: Epochs of the AdamW warm-up phase. A cosine schedule

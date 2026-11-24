@@ -1,8 +1,9 @@
+"""The training loop: one optimiser over one model and one loss."""
+
 from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import replace
 from functools import partial
 
 import torch
@@ -13,8 +14,8 @@ from sesh import Session
 from torch.utils.data import DataLoader
 
 from .callbacks import Callback
-from .config import TrainerConfig, TwoPhaseConfig
-from .history import EarlyStopping, EpochAccumulator, TrainingHistory
+from .config import TrainerConfig
+from .history import EarlyStopping, EpochAccumulator, TrainingHistory, format_epoch_line
 from .loss import Loss
 
 #: The named loss components a loss returns: detached 0-dim tensors or floats.
@@ -22,14 +23,9 @@ Metrics = dict[str, torch.Tensor | float]
 
 
 class UnifiedTrainer:
-    """Trains a PINN model against a physics loss with one optimiser.
+    """Train a model against a loss with one optimiser.
 
-    The one training loop for every loss in the study, so that runs across
-    losses stay comparable: a label-free loss trains from ``train_loader``
-    alone, and a semi-supervised loss from a labelled ``train_loader`` plus
-    a label-free ``unlabeled_loader`` (see :meth:`fit`). Device placement
-    belongs to the caller's ``Accelerator``, which prepares the model,
-    optimiser and scheduler here and the dataloaders in :meth:`fit`.
+    See README.md, Design notes: UnifiedTrainer.
 
     Attributes:
         history: Per-epoch metric history for the run.
@@ -48,7 +44,7 @@ class UnifiedTrainer:
         callbacks: Sequence[Callback] = (),
         start_epoch: int = 1,
     ) -> None:
-        """Prepares the model, optimiser and scheduler through accelerate.
+        """Prepare the model, optimiser and scheduler through accelerate.
 
         Args:
             session: The run's :class:`sesh.Session`, used for logging.
@@ -58,11 +54,9 @@ class UnifiedTrainer:
             optimiser: An optimiser over ``model.parameters()``.
             scheduler: An optional learning-rate scheduler on ``optimiser``.
             config: Training hyperparameters; ``TrainerConfig()`` if omitted.
-            callbacks: :class:`~trainkit.callbacks.Callback` objects
-                run, in order, at the start and end of each epoch.
-            start_epoch: The first epoch number. :func:`run_two_phase` starts
-                the L-BFGS phase at ``adam_epochs + 1``, so an epoch-keyed
-                loss schedule carries on across the hand-over.
+            callbacks: Callbacks run, in order, at each epoch's start and end.
+            start_epoch: The first epoch number: ``adam_epochs + 1`` for the
+                L-BFGS phase of ``run_two_phase``.
         """
         self.session = session
         self.accelerator = accelerator
@@ -94,28 +88,20 @@ class UnifiedTrainer:
         val_loader: DataLoader | None = None,
         unlabeled_loader: DataLoader | None = None,
     ) -> nn.Module:
-        """Runs the training loop and returns the trained model.
+        """Run the training loop and return the trained model.
 
         Args:
-            train_loader: Batches whose first tensor is the model input,
-                optionally followed by labels; each batch reaches
-                ``loss_fn`` as a tuple, unchanged. Prepared here, so pass it
-                unprepared.
-            val_loader: Optional validation loader, batched like
-                ``train_loader``. It enables best-state tracking and, if
-                configured, early stopping.
-            unlabeled_loader: Optional label-free loader for
-                semi-supervised training. Each step appends the first tensor
-                of one of its batches, cycling as needed, to the first tensor
-                of the train batch (and, through a separate cycle, of the
-                validation batch).
+            train_loader: Unprepared loader of tuples, the model input first
+                and any labels after; each batch reaches ``loss_fn`` as is.
+            val_loader: Optional validation loader, batched the same way.
+            unlabeled_loader: Optional label-free loader; each step appends
+                one of its batches' inputs to the train or validation input.
 
         Returns:
             The unwrapped model: the best validation state when
             ``config.restore_best`` is set and validation ran, otherwise
             the final-epoch state.
         """
-
         self.session.info(
             f"--- Starting training ({self.loss_fn.__class__.__name__}) ---"
         )
@@ -189,7 +175,7 @@ class UnifiedTrainer:
         epoch: int,
         unlabeled_cycle: Iterator[tuple[torch.Tensor, ...]] | None = None,
     ) -> dict[str, float]:
-        """Runs one pass over ``data_loader``, training or evaluating.
+        """Run one pass over ``data_loader``, training or evaluating.
 
         Args:
             data_loader: Prepared dataloader, batched as in :meth:`fit`.
@@ -225,13 +211,12 @@ class UnifiedTrainer:
     def _train_step(
         self, evaluate: Callable[[], tuple[torch.Tensor, Metrics]]
     ) -> tuple[torch.Tensor, Metrics]:
-        """Takes one optimiser step on the loss ``evaluate`` computes.
+        """Take one optimiser step on the loss ``evaluate`` computes.
 
-        L-BFGS may run the zero-grad/loss/backward closure several times
-        per step, on the one batch ``evaluate`` is bound to; any other
-        optimiser runs it once, then clips and steps. The loss and metrics
-        come back through the closure, because accelerate's
-        ``AcceleratedOptimizer.step`` discards its return value.
+        See README.md, Design notes: UnifiedTrainer.
+
+        Args:
+            evaluate: Computes ``(loss, metrics)`` for the current batch.
 
         Returns:
             ``(loss_value, metrics)`` for this batch, the loss detached and
@@ -263,16 +248,12 @@ class UnifiedTrainer:
     def _cycle(
         loader: DataLoader,
     ) -> Iterator[tuple[torch.Tensor, ...]]:
-        """Yields ``loader``'s batches forever, re-iterating it each pass.
-
-        Unlike ``itertools.cycle`` it caches nothing, so a shuffling loader
-        reshuffles every pass.
-        """
+        """Yield ``loader``'s batches forever, reshuffling each pass if it shuffles."""
         while True:
             yield from loader
 
     def _run_callbacks(self, hook: str, epoch: int) -> None:
-        """Calls ``hook`` (``"on_epoch_start"``/``"on_epoch_end"``) on each callback."""
+        """Call ``hook`` (``on_epoch_start`` or ``on_epoch_end``) on each callback."""
         if not self.callbacks:
             return
         unwrapped_model = self.accelerator.unwrap_model(self.model)
@@ -280,7 +261,7 @@ class UnifiedTrainer:
             getattr(callback, hook)(epoch, unwrapped_model, self.history)
 
     def _record(self, split: str, metrics: dict[str, float]) -> None:
-        """Appends a split's epoch metrics to the history as ``{split}_{key}``."""
+        """Append a split's epoch metrics to the history as ``{split}_{key}``."""
         for key, value in metrics.items():
             self.history.record(f"{split}_{key}", value)
 
@@ -290,41 +271,17 @@ class UnifiedTrainer:
         train_metrics: dict[str, float],
         val_metrics: dict[str, float] | None,
     ) -> None:
-        """Logs one progress line for ``epoch``.
-
-        Keys ending in ``_wt`` (``pin_wt``, ``physics_wt``) are schedule
-        weights, not loss components, so they go last, at three decimals.
-        """
-
-        def is_weight_key(key: str) -> bool:
-            return key.endswith("_wt")
-
-        train_parts = [
-            f"{k}: {v:.6f}" for k, v in train_metrics.items() if not is_weight_key(k)
-        ]
-        message = f"Epoch {epoch:04d} | " + " | ".join(train_parts)
-
-        if val_metrics is not None:
-            val_parts = [
-                f"val_{k}: {v:.6f}"
-                for k, v in val_metrics.items()
-                if not is_weight_key(k)
-            ]
-            message += " || " + " | ".join(val_parts)
-
-        weight_parts = [
-            f"{k}: {v:.3f}" for k, v in train_metrics.items() if is_weight_key(k)
-        ]
-        if weight_parts:
-            message += " | " + " | ".join(weight_parts)
-
-        self.session.info(message)
+        """Log one progress line for ``epoch``; see :func:`format_epoch_line`."""
+        self.session.info(format_epoch_line(epoch, train_metrics, val_metrics))
 
     def _finalise_model(self) -> nn.Module:
-        """Restores the best validation state, if one was kept, and unwraps.
+        """Restore the best validation state, if one was kept, and unwrap.
 
         With ``restore_best=False`` the best validation epoch is only
         logged, for provenance.
+
+        Returns:
+            The unwrapped model.
         """
         unwrapped_model: nn.Module = self.accelerator.unwrap_model(self.model)
         if self._early_stopping.best_state is not None:
@@ -341,179 +298,3 @@ class UnifiedTrainer:
                 f"at epoch {self._early_stopping.best_epoch}."
             )
         return unwrapped_model
-
-
-def _concat_histories(*histories: TrainingHistory) -> TrainingHistory:
-    """Concatenates several run histories end to end into one.
-
-    Args:
-        *histories: Populated :class:`TrainingHistory` objects, in the
-            order they ran.
-
-    Returns:
-        A new :class:`TrainingHistory` whose every series is the
-        corresponding series from each input appended in turn.
-    """
-    merged = TrainingHistory()
-    for history in histories:
-        for key, series in history.as_dict().items():
-            for value in series:
-                merged.record(key, value)
-    return merged
-
-
-def run_two_phase(
-    session: Session,
-    accelerator: Accelerator,
-    model: nn.Module,
-    loss_fn: Loss,
-    train_loader: DataLoader,
-    *,
-    two_phase: TwoPhaseConfig | None = None,
-    base_config: TrainerConfig | None = None,
-    callbacks: Sequence[Callback] = (),
-    val_loader: DataLoader | None = None,
-    unlabeled_loader: DataLoader | None = None,
-    lbfgs_train_loader: DataLoader | None = None,
-    lbfgs_unlabeled_loader: DataLoader | None = None,
-    lbfgs_callbacks: Sequence[Callback] | None = None,
-) -> tuple[nn.Module, TrainingHistory]:
-    """Runs an AdamW warm-up then an L-BFGS fine-tuning phase on one model.
-
-    Builds and runs two :class:`UnifiedTrainer` instances back to back over
-    the *same* model: first AdamW (with a cosine schedule) for
-    ``two_phase.adam_epochs``, then L-BFGS for ``two_phase.lbfgs_epochs``
-    starting from the AdamW result. This is the standard PINN optimiser
-    recipe — see :class:`~trainkit.config.TwoPhaseConfig`.
-
-    The two phases share one continuous epoch axis: the L-BFGS phase counts
-    from ``adam_epochs + 1`` (via ``UnifiedTrainer(start_epoch=...)``), not
-    from ``1``, so an epoch-keyed loss schedule such as
-    ``SemiSupervisedFSMLoss``'s ``physics_weight`` anneal keeps the value it
-    had reached at the AdamW hand-over instead of resetting.
-
-    Args:
-        session: The run's :class:`sesh.Session`.
-        accelerator: The shared :class:`accelerate.Accelerator`.
-        model: The model to train. Must not have been passed to
-            ``accelerator.prepare`` yet.
-        loss_fn: The loss, holding its own physics.
-        train_loader: The training loader (frozen, streaming or labelled).
-        two_phase: The two-phase schedule. Defaults to
-            :class:`TwoPhaseConfig`.
-        base_config: Template :class:`TrainerConfig` for both phases; each
-            phase overrides ``epochs`` (and the L-BFGS phase disables
-            gradient clipping). Defaults to :class:`TrainerConfig`.
-        callbacks: Trainer callbacks forwarded to the AdamW phase (e.g. a
-            curriculum or adaptive sampler). They are forwarded to the L-BFGS
-            phase too *unless* ``lbfgs_train_loader`` is given (a fixed
-            objective is the whole point of passing a dedicated loader) or
-            ``lbfgs_callbacks`` is set, either of which replaces them for that
-            phase.
-        val_loader: Optional validation loader, used in both phases.
-        unlabeled_loader: Optional label-free loader concatenated onto the
-            train batch, for semi-supervised losses.
-        lbfgs_train_loader: Optional loader for the L-BFGS phase only.
-            L-BFGS builds its inverse-Hessian estimate from gradient
-            differences across steps and is destabilised when each step sees
-            a freshly drawn batch (as :func:`trainkit.sampling.stream`
-            produces). Pass a fixed, large-batch
-            :func:`trainkit.sampling.frozen` loader here so the second phase
-            optimises a stationary objective. Defaults to ``train_loader``. For a
-            semi-supervised run this is the labelled loader; pass it as a
-            single full-size batch (``batch_size=len(dataset)``,
-            ``shuffle=False``) so the labelled contribution is fixed too.
-        lbfgs_unlabeled_loader: Optional label-free loader for the L-BFGS
-            phase only, the ``unlabeled_loader`` counterpart of
-            ``lbfgs_train_loader``. When a semi-supervised run streams
-            label-free collocation points through ``unlabeled_loader``,
-            each L-BFGS step would otherwise see a different label-free
-            batch and break the stationarity the quasi-Newton update
-            relies on. Pass a single fixed
-            :func:`~trainkit.sampling.frozen` batch here. Defaults to
-            ``unlabeled_loader``.
-        lbfgs_callbacks: Explicit callback list for the L-BFGS phase. Use it
-            to keep a diagnostic callback (e.g. an evaluation probe) running
-            in the second phase while dropping the streaming sampler that
-            came with ``callbacks``. When ``None`` (the default) the L-BFGS phase
-            uses ``callbacks``, or ``()`` if ``lbfgs_train_loader`` is set.
-
-    Returns:
-        ``(model, history)`` — the fine-tuned model and the two phases'
-        histories concatenated end to end.
-    """
-    two_phase = two_phase or TwoPhaseConfig()
-    base_config = base_config or TrainerConfig()
-
-    adam = optim.AdamW(
-        model.parameters(),
-        lr=two_phase.adam_lr,
-        weight_decay=two_phase.adam_weight_decay,
-    )
-    adam_scheduler = optim.lr_scheduler.CosineAnnealingLR(
-        adam, T_max=max(1, two_phase.adam_epochs)
-    )
-    adam_config = replace(base_config, epochs=two_phase.adam_epochs)
-    phase_one = UnifiedTrainer(
-        session=session,
-        accelerator=accelerator,
-        model=model,
-        loss_fn=loss_fn,
-        optimiser=adam,
-        scheduler=adam_scheduler,
-        config=adam_config,
-        callbacks=callbacks,
-    )
-    session.info("--- Two-phase: AdamW warm-up ---")
-    model = phase_one.fit(
-        train_loader,
-        val_loader=val_loader,
-        unlabeled_loader=unlabeled_loader,
-    )
-
-    if two_phase.lbfgs_epochs <= 0:
-        return model, phase_one.history
-
-    lbfgs = optim.LBFGS(
-        model.parameters(),
-        lr=two_phase.lbfgs_lr,
-        max_iter=two_phase.lbfgs_max_iter,
-        history_size=two_phase.lbfgs_history_size,
-        line_search_fn=two_phase.lbfgs_line_search_fn,
-    )
-    lbfgs_config = replace(
-        base_config, epochs=two_phase.lbfgs_epochs, grad_clip_norm=None
-    )
-    lbfgs_loader = (
-        lbfgs_train_loader if lbfgs_train_loader is not None else train_loader
-    )
-    lbfgs_unlabeled = (
-        lbfgs_unlabeled_loader
-        if lbfgs_unlabeled_loader is not None
-        else unlabeled_loader
-    )
-    if lbfgs_callbacks is not None:
-        phase_two_callbacks: Sequence[Callback] = lbfgs_callbacks
-    elif lbfgs_train_loader is not None:
-        phase_two_callbacks = ()
-    else:
-        phase_two_callbacks = callbacks
-    phase_two = UnifiedTrainer(
-        session=session,
-        accelerator=accelerator,
-        model=model,
-        loss_fn=loss_fn,
-        optimiser=lbfgs,
-        scheduler=None,
-        config=lbfgs_config,
-        callbacks=phase_two_callbacks,
-        start_epoch=two_phase.adam_epochs + 1,
-    )
-    session.info("--- Two-phase: L-BFGS fine-tuning ---")
-    model = phase_two.fit(
-        lbfgs_loader,
-        val_loader=val_loader,
-        unlabeled_loader=lbfgs_unlabeled,
-    )
-
-    return model, _concat_histories(phase_one.history, phase_two.history)

@@ -8,14 +8,14 @@ the Kitaev-chain physics, so that a second problem could reuse them.
 | Name | What it is | File |
 |---|---|---|
 | `UnifiedTrainer` | One optimiser's training loop over a `Loss` | `trainer.py` |
-| `run_two_phase` | AdamW warm-up, then L-BFGS fine-tuning, on one model | `trainer.py` |
+| `run_two_phase` | AdamW warm-up, then L-BFGS fine-tuning, on one model | `two_phase.py` |
 | `TrainerConfig`, `TwoPhaseConfig` | Trainer and two-phase schedule settings | `config.py` |
 | `Callback` | Abstract base class: optional `on_epoch_start` and `on_epoch_end` hooks | `callbacks.py` |
 | `Loss` | Abstract base class: `loss(model, batch, epoch)` returns `(loss, metrics)` | `loss.py` |
 | `TrainingHistory` | The per-epoch record of every logged scalar | `history.py` |
 
-`history.py` also holds `EpochAccumulator` and `EarlyStopping`, which only
-the trainer uses. The sub-packages export their own names:
+`history.py` also holds `EpochAccumulator`, `format_epoch_line` and
+`EarlyStopping`, which only the trainer uses. The sub-packages export their own names:
 
 | Package | What it is |
 |---|---|
@@ -38,9 +38,16 @@ loader ──> batch tuple ──> UnifiedTrainer ──> loss(model, batch, epo
 ## Run
 
 ```bash
-python -m trainkit.sampling.fixed       # and the other sampler demos, see sampling/README.md
+python -m trainkit.trainer        # fits y = x^2 with one optimiser
+python -m trainkit.two_phase      # the same fit, AdamW then L-BFGS
+python -m trainkit.history        # averaging, the history and early stopping
+python -m trainkit.nn.sine        # see nn/README.md
+python -m trainkit.sampling.fixed # and the other sampler demos, see sampling/README.md
 pytest tests/trainkit
 ```
+
+The trainer demos pass a small object with an `info` method in place of a
+`sesh.Session`, so they write no files.
 
 ## Design notes
 
@@ -49,6 +56,89 @@ pytest tests/trainkit
 Anything a second, unrelated physics problem would reuse unchanged. What
 does not: anything that names a Hamiltonian, a loss term of this study, or a
 figure.
+
+### UnifiedTrainer
+
+The one training loop for every loss in the study, so that runs across
+losses stay comparable: a label-free loss trains from `train_loader` alone,
+and a semi-supervised loss from a labelled `train_loader` plus a label-free
+`unlabeled_loader` (see `fit`). Device placement belongs to the caller's
+`Accelerator`, which prepares the model, optimiser and scheduler at
+construction and the dataloaders in `fit`.
+
+A validation loader enables best-state tracking and, if configured, early
+stopping. A label-free `unlabeled_loader` is cycled as needed: each step
+appends the first tensor of one of its batches to the first tensor of the
+train batch, and a separate cycle does the same for the validation batch, so
+draining one does not advance the other. Unlike `itertools.cycle`, the cycle
+caches nothing, so a shuffling loader reshuffles every pass.
+
+One optimiser step runs the zero-grad, loss and backward closure once, then
+clips and steps; L-BFGS may run the closure several times per step, on the
+one batch it is bound to. The loss and metrics come back through the
+closure, since accelerate's `AcceleratedOptimizer.step` discards its return
+value. Whether the optimiser is L-BFGS is recorded before
+`accelerator.prepare` wraps it, since an `isinstance` check against the
+wrapped object would no longer see the underlying type.
+
+### TrainerConfig
+
+Bundling the numeric training knobs as a dataclass rather than loose
+constructor arguments keeps `UnifiedTrainer.__init__` focused on wiring
+together its collaborators (model, optimiser, accelerator), with the knobs
+kept separately and easy to snapshot, log, or sweep over independently of the
+trainer's other state.
+
+### The two-phase schedule
+
+`TwoPhaseConfig` and `run_two_phase` implement the established PINN recipe:
+a first-order method (AdamW here) to get the parameters into a good basin
+quickly and robustly, then a quasi-Newton method (L-BFGS with a strong-Wolfe
+line search) to drive the residual down the last few orders of magnitude,
+which L-BFGS does far more efficiently than Adam once the loss surface is
+locally well-behaved.
+
+`run_two_phase` builds and runs two `UnifiedTrainer` instances back to back
+over the *same* model: first AdamW (with a cosine schedule) for
+`adam_epochs`, then L-BFGS for `lbfgs_epochs`, starting from the AdamW
+result. The two phases share one continuous epoch axis: the L-BFGS phase
+counts from `adam_epochs + 1` (via `UnifiedTrainer(start_epoch=...)`), not
+from 1, so an epoch-keyed loss schedule such as `SemiSupervisedFSMLoss`'s
+`physics_weight` anneal keeps the value it had reached at the AdamW
+hand-over instead of resetting.
+
+L-BFGS builds its inverse-Hessian estimate from gradient differences across
+steps and is destabilised when each step sees a freshly drawn batch (as
+`trainkit.sampling.stream` produces). `lbfgs_train_loader` therefore takes a
+fixed, large-batch `trainkit.sampling.frozen` loader, so the second phase
+optimises a stationary objective. For a semi-supervised run this is the
+labelled loader, passed as a single full-size batch
+(`batch_size=len(dataset)`, `shuffle=False`) so the labelled contribution is
+fixed too. When such a run streams label-free collocation points through
+`unlabeled_loader`, each L-BFGS step would otherwise see a different
+label-free batch and break the stationarity the quasi-Newton update relies
+on, so `lbfgs_unlabeled_loader` takes a single fixed `frozen` batch as well.
+
+The callbacks are forwarded to the L-BFGS phase too, unless
+`lbfgs_train_loader` is given (a fixed objective is the whole point of
+passing a dedicated loader) or `lbfgs_callbacks` is set. `lbfgs_callbacks`
+keeps a diagnostic callback (for example an evaluation probe) running in the
+second phase while dropping the streaming sampler that came with
+`callbacks`.
+
+### TrainingHistory
+
+A thin wrapper around `dict[str, list[float]]` rather than a bare
+dictionary of lists inline in the trainer, so the "append, creating the list
+on first use" pattern lives in one place.
+
+### EarlyStopping
+
+Separated out from the trainer so the "is this the best epoch so far, and
+should we stop" decision is independently readable and testable, rather than
+interleaved with logging and the epoch loop. With `track_state=False` only
+the best loss and epoch are kept, for logging and provenance, and the
+per-improvement copy of the state dict is skipped.
 
 ### Callback
 
