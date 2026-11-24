@@ -1,9 +1,6 @@
 """Turn a completed comparison run's on-disk artefacts back into objects.
 
-A ``four_model_comparison.py`` run leaves a checkpoint per (model, seed)
-under ``<session>/checkpoints/`` and a CSV of per-run errors. These helpers
-reload those so the rest of :mod:`analysis.xai` can consume them. They take
-plain callables and paths and never import anything from ``experiments/``.
+See README.md, Design notes: Loading a run.
 """
 
 from __future__ import annotations
@@ -85,6 +82,14 @@ class _PsiOnly(torch.nn.Module):
         self.model = model
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the wrapped model's eigenvector.
+
+        Args:
+            x: Model input, shape ``(batch_size, in_features)``.
+
+        Returns:
+            The ``psi`` half of the model's ``(E, psi)`` output.
+        """
         eigenvector: torch.Tensor = self.model(x)[1]
         return eigenvector
 

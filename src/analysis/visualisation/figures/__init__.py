@@ -1,0 +1,39 @@
+"""The project's standard figures, in the shared house style.
+
+See README.md, Design notes: The standard figures.
+"""
+
+from .comparison import plot_model_comparison
+from .seeds import (
+    plot_seed_density_dispersion_maps,
+    plot_seed_density_slices,
+    plot_seed_edge_weight_envelope,
+)
+from .spectrum import (
+    plot_eigenvector_agreement,
+    plot_energy_sweep,
+    plot_mu_reflection,
+    plot_spectral_fan,
+)
+from .training import plot_loss_history, plot_probe_history
+from .wavefunctions import (
+    plot_pair_density_waterfall,
+    plot_wavefunction_grid,
+    plot_wavefunction_waterfall,
+)
+
+__all__ = [
+    "plot_eigenvector_agreement",
+    "plot_energy_sweep",
+    "plot_loss_history",
+    "plot_model_comparison",
+    "plot_mu_reflection",
+    "plot_pair_density_waterfall",
+    "plot_probe_history",
+    "plot_seed_density_dispersion_maps",
+    "plot_seed_density_slices",
+    "plot_seed_edge_weight_envelope",
+    "plot_spectral_fan",
+    "plot_wavefunction_grid",
+    "plot_wavefunction_waterfall",
+]

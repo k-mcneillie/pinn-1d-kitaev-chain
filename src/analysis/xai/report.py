@@ -1,11 +1,6 @@
 """One-call rendering of the interpretability figure set.
 
-:class:`XaiAnalysis` collects everything the pipeline computes for a
-completed model comparison, and :func:`save_xai_report` turns it into the
-figure set on disk. The heavy lifting, loading checkpoints and running
-forward passes, belongs to the caller (see
-``notebooks/analysis/four-model-interpretability.ipynb``); this module only
-renders.
+See README.md, Design notes: The xai report.
 """
 
 from __future__ import annotations
@@ -57,13 +52,15 @@ class XaiAnalysis:
 def shared_dispersion_ylim(
     dispersions: Iterable[SeedDispersion],
 ) -> tuple[float, float] | None:
-    """A common ``(low, high)`` log-axis range across several dispersions.
+    """Return a common ``(low, high)`` log-axis range across several dispersions.
 
-    The cross-seed section compares models by the magnitude of their
-    spread, so every panel needs the same y-axis. This spans the smallest
-    positive and largest value over all four plotted series of every
-    dispersion, padded by half a decade each side. Returns ``None`` if
-    nothing positive is present (a degenerate all-zero case).
+    See README.md, Design notes: shared_dispersion_ylim.
+
+    Args:
+        dispersions: The per-model seed dispersions to span.
+
+    Returns:
+        ``(low, high)``, or ``None`` if no plotted value is positive.
     """
     highs: list[float] = []
     lows: list[float] = []

@@ -1,15 +1,6 @@
 """Shared house style for the project's standard figures.
 
-The four model notebooks (semi-supervised, Nambu FSM baseline,
-structural Nambu, chiral) each open with an identical block of
-``matplotlib`` ``rcParams`` and a small set of axis-decoration helpers
-(phase shading, transition markers, the AdamW -> L-BFGS split line). That
-block lives here now so a script or a notebook gets the same look from one
-import, and :mod:`analysis.visualisation.figures` builds every standard
-figure on top of it.
-
-Nothing here knows about a :class:`~sesh.Session` or a model; the functions
-take a bare :class:`~matplotlib.axes.Axes` and draw onto it.
+See README.md, Design notes: The house style.
 """
 
 from __future__ import annotations
@@ -45,7 +36,14 @@ PALETTE = {"ink": INK, "coral": CORAL, "teal": TEAL, "slate": SLATE, "gold": GOL
 
 
 def seed_colours(n_seeds: int) -> list[Any]:
-    """Distinct per-seed colours from viridis, shared by figures and animations."""
+    """Return distinct per-seed colours from viridis, shared by figures and animations.
+
+    Args:
+        n_seeds: Number of seeds to colour.
+
+    Returns:
+        ``n_seeds`` RGBA colours, evenly spaced along viridis.
+    """
     ramp = colormaps["viridis"]
     if n_seeds == 1:
         return [ramp(0.25)]

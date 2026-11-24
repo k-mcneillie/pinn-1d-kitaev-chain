@@ -1,17 +1,6 @@
 """Accounting for how much known structure each model has internalised.
 
-The project's four models solve the same spectral problem but differ in
-*where* the physics lives. Some properties (unit norm, energy sign, the
-plus-minus pairing, the particle-hole partner relation, evenness in the
-chemical potential) can either be guaranteed by the architecture or merely
-encouraged by a loss term. This module turns that qualitative distinction
-into a small set of counts, so the four-model progression can be plotted as
-a measured trade-off between what the network is asked to learn and how
-accurate it is (see :func:`analysis.xai.figures.plot_transparency_axis`).
-
-Nothing here runs a model. A :class:`InternalisationProfile` is a static
-description assembled by hand from a model and its loss, and
-:data:`KITAEV_PROFILES` holds the four profiles for the current study.
+See README.md, Design notes: Internalisation.
 """
 
 from __future__ import annotations

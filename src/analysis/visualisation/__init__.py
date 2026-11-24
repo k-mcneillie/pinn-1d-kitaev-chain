@@ -1,3 +1,8 @@
+"""Figures, evaluation sweeps and animations for trained models.
+
+See README.md.
+"""
+
 from .animation import (
     MovieModel,
     WavefunctionMovie,

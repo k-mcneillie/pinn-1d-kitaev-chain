@@ -1,10 +1,6 @@
 """One-call rendering of the full standard figure set for a finished run.
 
-:func:`save_run_figures` is what a training script calls once a model is
-trained: give it the ``(E, psi)`` adapter, the run history and the exact
-Hamiltonian, and it builds the sweeps and writes all six standard figures
-(see :mod:`analysis.visualisation.figures`) into a directory, returning the
-path of each.
+See README.md, Design notes: The run report.
 """
 
 from __future__ import annotations
@@ -189,13 +185,7 @@ def rerender_wavefunctions(
 ) -> Path:
     """Re-render only ``wavefunctions.png`` for a finished run, from its checkpoint.
 
-    :func:`save_run_figures` needs the training ``history`` for the loss and
-    probe panels, which is not checkpointed. This renders just the density
-    figure -- the one that consumes
-    :func:`analysis.visualisation.evaluation.sweep_wavefunction_grid` -- so
-    the ``--figures-only`` paths of the experiment scripts can refresh it
-    against runs already on disk when that sweep changes (e.g. the
-    gauge-invariant topological-phase reference).
+    See README.md, Design notes: rerender_wavefunctions.
 
     Args:
         adapter: A model or adapter returning ``(E_pred, psi_pred)``.

@@ -1,22 +1,6 @@
 """A model's own physics residual, resolved per chemical potential.
 
-Averaged into a scalar the residual is just the training loss. Kept per
-``mu`` it is a difficulty map that shows where a trained model still
-violates the physics, which is the interpretable artefact a self-adaptive
-weighting scheme would also produce, obtained here without changing the
-training loop.
-
-Because the particular solution a run lands on is partly set by the seed,
-especially in the topological phase, the map is taken over every available
-seed and reported as a median with the full observed inter-seed range,
-matching how :mod:`analysis.xai.dispersion` treats the same models.
-
-The residual is the folded-spectrum plus eigenvector-consistency quantity
-that :class:`siren_lowest.NambuFSMLoss` and
-:class:`siren_lowest.ChiralFSMLoss` sum, evaluated through
-:func:`kitaev.nambu_pointwise_residual` or
-:func:`kitaev.chiral_pointwise_residual` depending on the
-basis the model works in.
+See README.md, Design notes: The residual field.
 """
 
 from __future__ import annotations

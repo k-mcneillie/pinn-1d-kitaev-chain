@@ -1,27 +1,6 @@
 """Conditioning of the eigen-residual, as a function of the chemical potential.
 
-The label-free losses pin the solution through a residual whose small
-singular values are physical spectral gaps. When such a gap collapses the
-residual stops distinguishing the wanted state from nearby ones, the
-optimiser loses its signal, and the eigenvector becomes under-determined.
-This module measures that directly.
-
-At a fixed ``mu`` the eigen-residual is linear in the state, so its
-Jacobian is the residual operator itself and its spectrum can be read off
-by exact diagonalisation rather than autodiff. No trained model is needed.
-Two bases are compared.
-
-- ``"nambu"`` uses the full ``2N x 2N`` BdG Hamiltonian ``H(mu)``. The
-  residual operator is ``H(mu) - E I`` with ``E`` the target eigenvalue, so
-  its singular values are ``|E_k - E|`` over the whole spectrum.
-- ``"chiral"`` uses the ``N x N`` bidiagonal block ``h(mu)``. The relevant
-  gaps are ``|sigma_k - sigma_1|`` between the singular values, with
-  ``sigma_1`` the smallest.
-
-In the topological phase the Nambu gap includes the exponentially small
-Majorana splitting, whereas the chiral gap to the next singular value stays
-of order ``t``. The condition number ``sigma_max / sigma_min`` makes the
-contrast visible across the transition.
+See README.md, Design notes: Conditioning.
 """
 
 from __future__ import annotations
@@ -60,7 +39,11 @@ class ConditioningSweep:
 
 
 def _nambu_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
-    """Absolute distances ``|E_k - E|`` from every BdG level to the target."""
+    """Absolute distances ``|E_k - E|`` from every BdG level to the target.
+
+    Returns:
+        One distance per BdG level, shape ``(2 * n_sites,)``.
+    """
     eigenvalues = np.linalg.eigvalsh(problem.hamiltonian().build(mu))
     target = eigenvalues[problem.n_sites]  # lowest non-negative eigenvalue
     gaps: npt.NDArray[np.float64] = np.abs(eigenvalues - target)
@@ -68,7 +51,11 @@ def _nambu_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
 
 
 def _chiral_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
-    """Absolute distances ``|sigma_k - sigma_1|`` between the singular values."""
+    """Absolute distances ``|sigma_k - sigma_1|`` between the singular values.
+
+    Returns:
+        One distance per singular value, shape ``(n_sites,)``.
+    """
     block = chiral_block(mu, problem.n_sites, problem.hopping, problem.pairing)
     singular_values = np.linalg.svd(block, compute_uv=False)
     gaps: npt.NDArray[np.float64] = np.abs(singular_values - singular_values.min())

@@ -1,14 +1,4 @@
-"""Animated, time-scrubbed views of the Kitaev-chain models.
-
-These builders return a :class:`~matplotlib.animation.FuncAnimation` over a
-grid of chemical-potential frames. Render one inline in a notebook with
-``HTML(anim.to_jshtml())`` (needs only matplotlib, no ffmpeg) or write a
-gif with :func:`save_animation`.
-
-The numerics reuse the same sweeps and pointwise-residual functions the
-static figures and the interpretability pipeline already use, so an
-animation never says anything a still figure could not.
-"""
+"""The wavefunction movie: build its frames, then animate density and residual."""
 
 from __future__ import annotations
 
@@ -17,27 +7,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import torch
-from matplotlib.animation import FuncAnimation, PillowWriter
-from matplotlib.figure import Figure
+from matplotlib.animation import FuncAnimation
 
 from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
 from kitaev.analytical import KitaevChainHamiltonian
 
-from .evaluation import model_dtype
-from .style import (
-    CORAL,
+from ..evaluation import model_dtype
+from ..style import (
     INK,
-    LEVEL_COLOURS,
     SERIES_COLOURS,
     SLATE,
     mark_transition,
-    seed_colours,
-    use_house_style,
 )
+from .common import _finish, _styled_figure
 
 _VALID_BASES = ("nambu", "chiral")
 
@@ -101,26 +86,14 @@ class WavefunctionMovie:
 def _sector_densities(
     psi: npt.NDArray[np.float64], n_sites: int
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """``(particle, hole)`` site densities of a unit-normalised ``(B, 2N)`` psi."""
+    """``(particle, hole)`` site densities of a unit-normalised ``(B, 2N)`` psi.
+
+    Returns:
+        Two arrays of shape ``(B, N)``.
+    """
     norm = np.linalg.norm(psi, axis=1, keepdims=True)
     unit = psi / np.clip(norm, 1e-12, None)
     return unit[:, :n_sites] ** 2, unit[:, n_sites:] ** 2
-
-
-def _styled_figure(
-    nrows: int, ncols: int, *, figsize: tuple[float, float], dpi: int | None
-) -> tuple[Figure, Any]:
-    """House-styled ``plt.subplots``; a lower ``dpi`` keeps embedded frames small.
-
-    ``to_jshtml`` stores one PNG per frame, so dropping the figure dpi to
-    72 or so roughly halves a long animation's embedded size without
-    hurting a screen-resolution view.
-    """
-    use_house_style()
-    fig, axes = plt.subplots(nrows, ncols, figsize=figsize)
-    if dpi is not None:
-        fig.set_dpi(dpi)
-    return fig, axes
 
 
 def build_wavefunction_movie(
@@ -286,6 +259,11 @@ def animate_wavefunction_residual(
     title = fig.suptitle("", y=0.98, fontsize=13, weight="bold")
 
     def update(frame: int) -> None:
+        """Redraw every artist for one frame.
+
+        Args:
+            frame: Index into the ``mu`` frames.
+        """
         mu = movie.mu_frames[frame]
         for j, (ax, exact_arr, model_map, _t) in enumerate(sectors):
             exact_lines[j].set_ydata(exact_arr[frame])
@@ -304,215 +282,3 @@ def animate_wavefunction_residual(
     )
     _finish(anim, save_path, fps)
     return anim
-
-
-def animate_seed_fan(
-    particle_by_seed: Sequence[npt.NDArray[np.float64]],
-    hole_by_seed: Sequence[npt.NDArray[np.float64]],
-    mu_frames: npt.NDArray[np.float64],
-    *,
-    model_label: str,
-    transition: float,
-    particle_exact: npt.NDArray[np.float64] | None = None,
-    hole_exact: npt.NDArray[np.float64] | None = None,
-    fps: int = 15,
-    dpi: int | None = None,
-    save_path: str | Path | None = None,
-) -> FuncAnimation:
-    """Animate every seed's particle and hole densities for one model.
-
-    Two panels, particle and hole. Where the model is under-determined the
-    seed curves fan apart and jitter between frames; where it is pinned
-    they collapse onto one line. Each seed has its own colour.
-
-    Args:
-        particle_by_seed: One ``(n_frames, n_sites)`` particle-sector
-            density per seed.
-        hole_by_seed: The hole-sector counterpart, same shapes.
-        mu_frames: 1D array of chemical-potential values, one per frame.
-        model_label: Name for the title.
-        transition: The topological transition, ``2 * hopping``.
-        particle_exact: Optional ``(n_frames, n_sites)`` exact
-            particle-sector density drawn as a filled reference.
-        hole_exact: The hole-sector exact reference.
-        fps: Frames per second, used when saving.
-        dpi: Figure dpi; pass ~72 to shrink an inline ``to_jshtml`` embed.
-        save_path: If given, a gif is written here.
-
-    Returns:
-        The :class:`~matplotlib.animation.FuncAnimation`.
-    """
-    fig, axes = _styled_figure(1, 2, figsize=(13, 4.9), dpi=dpi)
-    fig.subplots_adjust(top=0.80, bottom=0.13, wspace=0.22)
-    mu_frames = np.asarray(mu_frames, dtype=float)
-    p_stack = np.stack([np.asarray(d, dtype=float) for d in particle_by_seed])
-    h_stack = np.stack([np.asarray(d, dtype=float) for d in hole_by_seed])
-    n_seeds = p_stack.shape[0]
-    sites = np.arange(p_stack.shape[2])
-    colours = seed_colours(n_seeds)
-
-    sectors = (
-        (axes[0], p_stack, particle_exact, r"particle $|\psi^p_n|^2$"),
-        (axes[1], h_stack, hole_exact, r"hole $|\psi^h_n|^2$"),
-    )
-    exacts: list[npt.NDArray[np.float64] | None] = []
-    fills: list[Any] = []
-    seed_line_sets: list[list[Any]] = []
-    for ax, stack, exact_arr, sector_title in sectors:
-        exact_arr = None if exact_arr is None else np.asarray(exact_arr, dtype=float)
-        exacts.append(exact_arr)
-        fills.append(
-            None
-            if exact_arr is None
-            else ax.fill_between(
-                sites, exact_arr[0], color=INK, alpha=0.14, lw=0, label="exact"
-            )
-        )
-        seed_line_sets.append(
-            [
-                ax.plot(
-                    sites, stack[s, 0], color=colours[s], lw=1.2, label=f"seed {s}"
-                )[0]
-                for s in range(n_seeds)
-            ]
-        )
-        # Robust ceiling: a single pathological gauge spike (e.g. right at
-        # mu = 0) must not flatten the rest of the sweep to the axis floor.
-        ceiling = float(np.percentile(stack, 99.5))
-        if exact_arr is not None:
-            ceiling = max(ceiling, float(exact_arr.max()))
-        ax.set_ylim(0.0, ceiling * 1.3 + 1e-9)
-        ax.set_xlabel("site $n$")
-        ax.set_title(sector_title)
-    axes[0].set_ylabel(r"$|\psi_n(\mu)|^2$")
-    axes[0].legend(loc="upper right", fontsize=7, ncol=2, framealpha=0.9)
-
-    title = fig.suptitle("", y=0.98, fontsize=13, weight="bold")
-
-    def update(frame: int) -> None:
-        mu = mu_frames[frame]
-        for j, (ax, stack, _exact, _t) in enumerate(sectors):
-            for s, line in enumerate(seed_line_sets[j]):
-                line.set_ydata(stack[s, frame])
-            exact_arr = exacts[j]
-            if exact_arr is not None:
-                fills[j].remove()
-                fills[j] = ax.fill_between(
-                    sites, exact_arr[frame], color=INK, alpha=0.14, lw=0
-                )
-        phase = "topological" if abs(mu) < transition else "trivial"
-        title.set_text(
-            rf"{model_label}: {n_seeds} seeds, $\mu = {mu:+.2f}\,t$  ({phase})"
-        )
-
-    anim = FuncAnimation(
-        fig, update, frames=mu_frames.size, interval=1000 / fps, blit=False
-    )
-    _finish(anim, save_path, fps)
-    return anim
-
-
-def animate_spectrum(
-    hamiltonian: KitaevChainHamiltonian,
-    mu_frames: npt.NDArray[np.float64],
-    *,
-    n_levels: int = 4,
-    fps: int = 15,
-    dpi: int | None = None,
-    save_path: str | Path | None = None,
-) -> FuncAnimation:
-    """Draw the lowest distinct exact levels ``sigma_k(mu)`` out as ``mu`` sweeps.
-
-    ``sigma_1`` collapsing towards zero for ``|mu| < 2t`` and the bulk gap
-    closing at ``|mu| = 2t`` become something you watch happen. The
-    ``+-`` pairing of the BdG spectrum is folded out, so each ``sigma_k``
-    is a distinct curve.
-
-    Args:
-        hamiltonian: The exact Hamiltonian to diagonalise at each frame.
-        mu_frames: 1D array of chemical-potential values, one per frame.
-        n_levels: How many of the smallest distinct levels to track.
-        fps: Frames per second, used when saving.
-        dpi: Figure dpi; pass ~72 to shrink an inline ``to_jshtml`` embed.
-        save_path: If given, a gif is written here.
-
-    Returns:
-        The :class:`~matplotlib.animation.FuncAnimation`.
-    """
-    mu_frames = np.asarray(mu_frames, dtype=float)
-    split = hamiltonian.n_sites
-    levels = np.zeros((mu_frames.size, n_levels))
-    for i, mu in enumerate(mu_frames):
-        eigenvalues = np.linalg.eigvalsh(hamiltonian.build(float(mu)))
-        levels[i] = eigenvalues[split : split + n_levels]
-
-    fig, ax = _styled_figure(1, 1, figsize=(9, 4.6), dpi=dpi)
-    transition = 2.0 * hamiltonian.hopping
-    mark_transition(
-        ax,
-        hopping=hamiltonian.hopping,
-        mu_max=float(np.abs(mu_frames).max()),
-        two_sided=True,
-    )
-    trails = [
-        ax.plot(
-            [],
-            [],
-            color=LEVEL_COLOURS[k % len(LEVEL_COLOURS)],
-            lw=1.8 if k == 0 else 1.1,
-            label=rf"$\sigma_{{{k + 1}}}$",
-        )[0]
-        for k in range(n_levels)
-    ]
-    (head,) = ax.plot([], [], "o", color=CORAL, ms=5, zorder=5)
-    ax.legend(loc="lower left", fontsize=8, ncol=2)
-    ax.set_yscale("log")
-    ax.set_xlim(float(mu_frames.min()), float(mu_frames.max()))
-    ax.set_ylim(max(levels.min() * 0.5, 1e-6), levels.max() * 1.5)
-    ax.set_xlabel(r"$\mu / t$")
-    ax.set_ylabel(r"$\sigma_k$")
-    title = ax.set_title("")
-
-    def update(frame: int) -> None:
-        for k, line in enumerate(trails):
-            line.set_data(mu_frames[: frame + 1], levels[: frame + 1, k])
-        head.set_data([mu_frames[frame]] * n_levels, levels[frame])
-        mu = mu_frames[frame]
-        phase = "topological" if abs(mu) < transition else "trivial"
-        title.set_text(rf"lowest $\sigma_k$,  $\mu = {mu:+.2f}\,t$  ({phase})")
-
-    anim = FuncAnimation(
-        fig, update, frames=mu_frames.size, interval=1000 / fps, blit=False
-    )
-    _finish(anim, save_path, fps)
-    return anim
-
-
-def save_animation(
-    anim: FuncAnimation, save_path: str | Path, *, fps: int = 15
-) -> Path:
-    """Write ``anim`` to ``save_path`` as a gif.
-
-    Args:
-        anim: A built animation.
-        save_path: Destination path. Must end ``.gif`` -- mp4 needs ffmpeg,
-            which is not a dependency.
-        fps: Frames per second.
-
-    Returns:
-        The path written.
-
-    Raises:
-        ValueError: If ``save_path`` does not end ``.gif``.
-    """
-    save_path = Path(save_path)
-    if save_path.suffix.lower() != ".gif":
-        raise ValueError(f"save_path must be a .gif, got {save_path.name!r}")
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    anim.save(str(save_path), writer=PillowWriter(fps=fps))
-    return save_path
-
-
-def _finish(anim: FuncAnimation, save_path: str | Path | None, fps: int) -> None:
-    if save_path is not None:
-        save_animation(anim, save_path, fps=fps)

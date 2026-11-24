@@ -1,19 +1,6 @@
 """Figures for the interpretability pipeline, in the shared house style.
 
-Four figures, each taking a computed dataclass from elsewhere in
-:mod:`analysis.xai` and returning a :class:`~matplotlib.figure.Figure`.
-Passing ``save_path`` also writes it. Styling is reused from
-:mod:`analysis.visualisation.style` so these sit alongside the standard
-run figures without a second look-and-feel.
-
-- :func:`plot_transparency_axis` plots accuracy against the number of
-  properties a model guarantees by construction.
-- :func:`plot_conditioning` plots the residual-operator condition number
-  and spectral gap against the chemical potential, per basis.
-- :func:`plot_seed_dispersion` plots how far one model's predictions move
-  across seeds, against the chemical potential.
-- :func:`plot_residual_field` overlays the trained models' per-``mu``
-  physics residuals.
+See README.md, Design notes: The xai figures.
 """
 
 from __future__ import annotations

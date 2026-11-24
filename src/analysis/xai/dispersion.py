@@ -1,25 +1,6 @@
 """Cross-seed dispersion of a model's predictions, as a function of ``mu``.
 
-When the training objective is flat over a subspace of solutions, as the
-folded-spectrum loss is over the two-dimensional near-zero Majorana
-manifold in the topological phase, the particular solution a run lands on
-is set by the random seed rather than by the physics. Repeating a model
-over several seeds and measuring how much its output moves therefore maps
-out exactly where its predictions are under-determined.
-
-No cross-seed alignment is required: the predicted energy is compared
-through its magnitude, invariant to the sign branch, and the eigenvector
-through its per-site probability density, invariant to the overall sign.
-Note that inside the topological phase the per-site density of a single
-representative is *not* invariant to rotation within the degenerate
-``+-lambda_1`` pair -- so the ``density_std`` a Nambu-basis model shows
-there is a genuine measure of under-determination, but one confined to
-that gauge degree of freedom rather than to the physical near-zero
-subspace. The gauge-invariant companion -- the pair density ``rho_n/2``
-stacked over seeds, which collapses for every model that found the right
-subspace -- is
-:func:`analysis.visualisation.evaluation.sweep_seed_densities` and its
-figures.
+See README.md, Design notes: Seed dispersion.
 """
 
 from __future__ import annotations
