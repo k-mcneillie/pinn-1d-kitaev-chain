@@ -47,6 +47,7 @@ from .figures import (
     plot_wavefunction_waterfall,
 )
 from .report import rerender_wavefunctions, save_run_figures
+from .run_figures import FigurePreset, FigureRun, save_figures
 from .style import (
     PALETTE,
     annotate_phases,
@@ -95,6 +96,9 @@ __all__ = [
     "plot_wavefunction_waterfall",
     "rerender_wavefunctions",
     "save_run_figures",
+    "FigurePreset",
+    "FigureRun",
+    "save_figures",
     "PALETTE",
     "annotate_phases",
     "mark_phase_split",

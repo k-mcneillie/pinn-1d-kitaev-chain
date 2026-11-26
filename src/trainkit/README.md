@@ -13,6 +13,9 @@ the Kitaev-chain physics, so that a second problem could reuse them.
 | `Callback` | Abstract base class: optional `on_epoch_start` and `on_epoch_end` hooks | `callbacks.py` |
 | `Loss` | Abstract base class: `loss(model, batch, epoch)` returns `(loss, metrics)` | `loss.py` |
 | `TrainingHistory` | The per-epoch record of every logged scalar | `history.py` |
+| `train` | Seed, build and two-phase train a `Preset`; flat keywords override its configs | `preset/train.py` |
+| `Preset` | Abstract base class: builds one model's matched model, loss, loaders and callbacks | `preset/interface.py` |
+| `LoaderConfig`, `Loaders`, `Run` | Loader sizes, the loaders of one run, and a trained run | `preset/` |
 
 `history.py` also holds `EpochAccumulator`, `format_epoch_line` and
 `EarlyStopping`, which only the trainer uses. The sub-packages export their own names:
@@ -20,11 +23,13 @@ the Kitaev-chain physics, so that a second problem could reuse them.
 | Package | What it is |
 |---|---|
 | `trainkit.sampling` | Samplers of training inputs and the `frozen` and `stream` loaders; see [sampling/README.md](sampling/README.md) |
+| `trainkit.preset` | `Preset`, `train` and their models, plus `default_dtype` and `default_output_root`; see [preset/README.md](preset/README.md) |
 | `trainkit.nn` | The SIREN layers: `SineLayer`, `siren_backbone`, `init_siren_head_` (`nn/sine.py`) |
 
 ## How it fits
 
 ```
+Preset ──> train ──> run_two_phase ──> UnifiedTrainer (AdamW), UnifiedTrainer (L-BFGS) ──> Run
 loader ──> batch tuple ──> UnifiedTrainer ──> loss(model, batch, epoch)
                                   └──> callbacks: probes, CurriculumSampler, AdaptiveSampler
 ```
@@ -40,6 +45,7 @@ loader ──> batch tuple ──> UnifiedTrainer ──> loss(model, batch, epo
 ```bash
 python -m trainkit.trainer        # fits y = x^2 with one optimiser
 python -m trainkit.two_phase      # the same fit, AdamW then L-BFGS
+python -m trainkit.preset.train   # the same fit through a toy Preset and train
 python -m trainkit.history        # averaging, the history and early stopping
 python -m trainkit.nn.sine        # see nn/README.md
 python -m trainkit.sampling.fixed # and the other sampler demos, see sampling/README.md

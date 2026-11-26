@@ -5,12 +5,17 @@ physics core and `trainkit`. Nothing in `src/` imports it.
 
 ## Public API
 
-`analysis` itself exports nothing. Its two sub-packages export their own
-names:
+`analysis` itself exports one name, the entry point after `trainkit.train`:
+
+| Name | What it is | File |
+|---|---|---|
+| `save_figures` | Writes the standard figures of a run returned by `trainkit.train` | `visualisation/run_figures.py` |
+
+Its two sub-packages export their own names:
 
 | Package | What it is |
 |---|---|
-| `analysis.visualisation` | Sweeps of a trained model against exact diagonalisation, the house style, the standard run figures (`save_run_figures`), seed-density figures and the wavefunction animations |
+| `analysis.visualisation` | Sweeps of a trained model against exact diagonalisation, the house style, the standard run figures (`save_figures`, `save_run_figures`), seed-density figures and the wavefunction animations |
 | `analysis.xai` | The interpretability pipeline on a completed comparison run: what each model internalises, conditioning, seed dispersion and the residual field (`save_xai_report`) |
 
 ## How it fits
@@ -22,7 +27,8 @@ trainkit (TrainingHistory) ───────────────┴─�
 ```
 
 - Imports: `torch`, `numpy`, `matplotlib`, `kitaev` and
-  `trainkit.TrainingHistory`. It imports no thread.
+  `trainkit.TrainingHistory`. It imports no thread: `save_figures` reads a
+  run through the protocols `FigureRun` and `FigurePreset`.
 - Imported by: the experiment scripts and the notebooks. The `.importlinter`
   contract `nothing-imports-analysis` keeps it out of every other package.
 

@@ -1,8 +1,8 @@
 # siren_lowest
 
 The lowest-eigenpair SIREN thread: the four models of the comparative study,
-their losses, the probe that scores them against exact diagonalisation, and
-the superseded dual-head exploration.
+their losses, the probe that scores them against exact diagonalisation, a
+preset per model, and the superseded dual-head exploration.
 
 ## Public API
 
@@ -18,19 +18,22 @@ the superseded dual-head exploration.
 | `NambuFSMLoss` | Minimal Nambu-basis folded-spectrum loss (model 3) | `losses/nambu.py` |
 | `ChiralFSMLoss` | Folded-spectrum loss on the chiral block `h(mu)` (model 4) | `losses/chiral.py` |
 | `BdGEvaluationProbe` | Callback scoring the lowest eigenpair against `eigh` | `probes.py` |
+| `SemiSupervised`, `Nambu`, `Structural`, `Chiral` | The four models as presets for `trainkit.train` (models 1 to 4) | `presets/` |
+| `EigenpairPreset` | Abstract base of the four presets | `presets/interface.py` |
 
-`siren_lowest.models` and `siren_lowest.losses` export the same models and
-losses; their design notes are in [models/README.md](models/README.md) and
-[losses/README.md](losses/README.md). `siren_lowest.explorations` exports `SirenPINNDualHead` and
+`siren_lowest.models`, `siren_lowest.losses` and `siren_lowest.presets`
+export the same models, losses and presets; their design notes are in
+[models/README.md](models/README.md), [losses/README.md](losses/README.md)
+and [presets/README.md](presets/README.md). `siren_lowest.explorations` exports `SirenPINNDualHead` and
 `SemiSupervisedLoss`, which the study does not use; they are kept so that its
 negative result stays reproducible.
 
 ## How it fits
 
 ```
-kitaev (Problem, EigenpairModel, analytical) ──┐
-trainkit (Loss, Callback, nn) ─────────────────┴──> models, losses, probe
-                                                      └──> experiments/siren_lowest/, notebooks/siren_lowest/
+kitaev (Problem, EigenpairModel, FigureSpec, analytical) ──┐
+trainkit (Loss, Callback, nn, Preset) ─────────────────────┴──> models, losses, probe ──> presets
+                                                                  └──> experiments/siren_lowest/, notebooks/siren_lowest/
 ```
 
 - Imports: `torch`, `numpy`, `kitaev` and `trainkit`. It imports no other
@@ -42,7 +45,31 @@ trainkit (Loss, Callback, nn) ────────────────�
 
 ## Run
 
+Quickstart, from a notebook or a script:
+
+```python
+from analysis import save_figures
+from kitaev import Problem
+from siren_lowest import Chiral
+from trainkit import train
+
+# study defaults, seed 0
+run = train(Chiral())
+# overrides by keyword
+run = train(Chiral(Problem(n_sites=40)), seed=3, adam_epochs=500)
+# into the run's session
+save_figures(run)
+```
+
+`Chiral` can be any of `SemiSupervised`, `Nambu`, `Structural` and
+`Chiral`; `Chiral().smoke()` is the few-second wiring check. Sessions land
+in the repository's `results/logs/`. See
+[presets/README.md](presets/README.md) and
+[../trainkit/preset/README.md](../trainkit/preset/README.md) for every
+option.
+
 ```bash
+python -m siren_lowest.presets.chiral  # and the other three: the smoke budget on the CPU
 python -m siren_lowest.probes          # an exact model scores zero error
 python -m siren_lowest.models.siren_chiral   # and the other model and loss demos,
 python -m siren_lowest.losses.chiral         # see models/README.md and losses/README.md
