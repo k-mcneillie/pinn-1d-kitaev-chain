@@ -8,6 +8,8 @@ thread's results: a model is a callable returning `(E, psi)`.
 
 | Name | What it is | File |
 |---|---|---|
+| `save_figures` | Writes the six standard figures of a run returned by `trainkit.train` | `run_figures.py` |
+| `FigureRun`, `FigurePreset` | Protocols: what `save_figures` reads from a run and its preset | `run_figures.py` |
 | `save_run_figures` | Writes the six standard figures of a finished run | `report.py` |
 | `rerender_wavefunctions` | Redraws the wavefunction grid from a saved run | `report.py` |
 | `use_house_style`, `PALETTE` | The shared matplotlib style and colours | `style.py` |
@@ -25,7 +27,7 @@ all of their public names.
 ## How it fits
 
 ```
-evaluation (sweeps) ──> figures ──> report (save_run_figures)
+evaluation (sweeps) ──> figures ──> report (save_run_figures) ──> run_figures (save_figures)
         └──────────────> animation
 style ──> figures, animation
 ```
@@ -50,6 +52,30 @@ trained: give it the `(E, psi)` adapter, the run history and the exact
 Hamiltonian, and it builds the sweeps and writes all six standard figures
 (see `analysis.visualisation.figures`) into a directory, returning the
 path of each.
+
+### save_figures
+
+`save_figures(run)` is `save_run_figures` for a run returned by
+`trainkit.train`. Everything the six figures need is on the run: the model
+and history, the hand-over epoch (`run.split_epoch`), and on the preset the
+chain, the `mu` grid, the adapter and the `kitaev.FigureSpec` (legend
+label, loss components, annealing weight, structural fold, floor factor).
+The analytic folded-spectrum floor on the loss figure is
+`fsm_convergence_floor(problem.hamiltonian(), mu_grid,
+factor=figures.fsm_floor_factor)`, omitted when the factor is `None`.
+
+By default the figures go to `figures/<preset name>/seed_<seed>/` in the
+run's session, the layout the comparison script and the interpretability
+notebooks expect; `out_dir` and `model_label` override the directory and the
+legend label (the size sweep labels its rungs `chiral PINN (N=40)`).
+
+`analysis` imports no thread and a thread may not import `analysis`, so the
+run and its preset are typed by two `typing.Protocol` classes defined here,
+`FigureRun` and `FigurePreset`, which `trainkit.Run` and
+`siren_lowest.EigenpairPreset` satisfy structurally. This is convention 4's
+exception, as for `kitaev.data`'s `MuSource`: the implementer cannot inherit
+from the consumer's package. Their members are read-only properties, so a
+frozen preset's fields satisfy them.
 
 ### rerender_wavefunctions
 
