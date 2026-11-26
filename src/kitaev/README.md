@@ -9,6 +9,7 @@ every eigenpair model presents, and the per-`mu` physics residuals.
 |---|---|---|
 | `Problem` | One open chain: `n_sites`, `hopping`, `pairing`, with the study's values as defaults | `problem.py` |
 | `EigenpairModel` | Abstract base class: `forward(x)` returns `(energy, psi)` | `eigenpair.py` |
+| `FigureSpec` | The per-model labels and annotations the standard run figures read | `figure_spec.py` |
 | `chiral_pointwise_residual` | Chiral folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
 | `nambu_pointwise_residual` | Nambu-basis folded-spectrum residual of each `mu`, unreduced | `residuals.py` |
 
@@ -28,6 +29,7 @@ kitaev.analytical  (Hamiltonians and the chiral block, scalar arguments)
 Problem ──> losses, probes, adapters, residuals, xai sweeps
 EigenpairModel <── ChiralToBdGAdapter, RayleighEnergyAdapter,
                    ChiralFullToBdGAdapter, OperatorToBdGAdapter, SirenPINNDualHead
+FigureSpec ──> the threads' presets ──> analysis.save_figures
 ```
 
 - Imports: `torch` and `numpy`, and nothing above it in the project. The
@@ -92,6 +94,28 @@ wherever the branch is defined. `RayleighEnergyAdapter` returns the signed
 Rayleigh quotient, because the Nambu models select the $+E$ branch only
 softly or not at all; consumers that want a non-negative energy take the
 absolute value. `SirenPINNDualHead` returns its softplus energy head.
+
+### FigureSpec
+
+The standard run figures need a few facts about the model that the model
+itself does not carry: its legend label, which loss components and which
+annealing weight to draw, whether it is even in `mu` by construction, and
+the multiplier of the analytic folded-spectrum floor. Before phase 6 of the
+re-organisation these sat in the experiment harness's `Recipe`, mixed with
+the build instructions. `FigureSpec` holds them alone, and each thread's
+preset carries one (`preset.figures`), so `analysis.save_figures(run)`
+reads them from the run.
+
+It lives in the core because both SIREN threads build presets that carry
+one and `analysis` reads it, while the threads may import neither each other
+nor `analysis`. It names nothing about plotting itself: the figures are
+drawn in `analysis`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `fsm_floor_factor` | `1.0` | Multiplier on $\langle E_1(\mu)^2 \rangle$: `1.0` for the Nambu folded-spectrum losses, `2.0` for the chiral loss (it sums two residual terms, $\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$), `None` for a loss with no such floor |
+| `basis` | `"nambu"` | The residual basis the interpretability pipeline scores the model in: `"nambu"` or `"chiral"` |
+| `structural_fold` | `False` | Evenness in `mu` is by construction; changes only the reflection figure's title |
 
 ### Pointwise residuals
 
