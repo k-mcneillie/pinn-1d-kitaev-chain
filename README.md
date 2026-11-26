@@ -81,6 +81,26 @@ just check-all    # lint, format-check, type-check, import contracts, test
 
 ## Usage
 
+Train one model from a notebook or a script, overriding only what differs
+from the study's defaults:
+
+```python
+from analysis import save_figures
+from kitaev import Problem
+from siren_lowest import Chiral  # or SemiSupervised, Nambu, Structural
+from trainkit import train
+
+# study defaults, seed 0
+run = train(Chiral())
+# overrides by keyword
+run = train(Chiral(Problem(n_sites=40)), seed=3, adam_epochs=500)
+# the six standard figures
+save_figures(run)
+```
+
+Each run logs to its own session under `results/logs/`. The experiment
+scripts run the full study:
+
 ```bash
 python experiments/siren_lowest/four_model_comparison.py                            # five-seed, four-model reference run
 python experiments/siren_lowest/four_model_comparison.py --figures-only <run-dir>   # regenerate figures from a run
@@ -126,18 +146,21 @@ See `FINDINGS.md` for the full metric set.
 ```text
 src/
   kitaev/          The physics core. Problem (the chain), EigenpairModel (the
-                   interface every model is scored through), the pointwise
-                   residuals; analytical/ (exact Hamiltonian, the Majorana/chiral
-                   reduction, exact reference) and data/ (labelled datasets).
+                   interface every model is scored through), FigureSpec, the
+                   pointwise residuals; analytical/ (exact Hamiltonian, the
+                   Majorana/chiral reduction, exact reference) and data/
+                   (labelled datasets).
   trainkit/        Generic training, free of project imports: the two-phase
                    trainer, configs, Callback, Loss, TrainingHistory; sampling/
-                   (mu samplers and loaders) and nn/ (the SIREN layers).
+                   (mu samplers and loaders), nn/ (the SIREN layers) and
+                   preset/ (Preset and the one generic train).
   siren_lowest/    The four models of the study: SirenPINN, SirenPINNNambuFolded,
                    SirenPINNChiral and their adapters, their losses
                    (SemiSupervisedFSMLoss, PinnedFSMLoss, NambuFSMLoss,
-                   ChiralFSMLoss), BdGEvaluationProbe; explorations/ keeps the
-                   superseded dual-head model so its negative result stays
-                   reproducible.
+                   ChiralFSMLoss), BdGEvaluationProbe; presets/ (one Preset
+                   per model: SemiSupervised, Nambu, Structural, Chiral);
+                   explorations/ keeps the superseded dual-head model so its
+                   negative result stays reproducible.
   siren_spectrum/  The full-SVD model, ChiralSVDLoss, SpectrumEvaluationProbe.
   operators/       Neural operators (FNO, DeepONet) over (mu, pairing, N).
   analysis/        visualisation/ (evaluation and plotting against exact
