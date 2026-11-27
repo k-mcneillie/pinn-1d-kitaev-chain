@@ -1,7 +1,7 @@
 """Full-SVD chiral PINN: the whole BdG spectrum and the individual Majoranas.
 
-Trains ``SirenPINNChiralFull`` + ``ChiralSVDLoss`` on the 1-D Kitaev chain
-(``N = 20``) and reports, per seed:
+Trains the ``ChiralSVD`` preset (``SirenPINNChiralFull`` + ``ChiralSVDLoss``)
+on the 1-D Kitaev chain (``N = 20``) and reports, per seed:
 
 - the shared lowest-pair columns of ``four_model_comparison.csv``
   (``e_mae_{full,topological,trivial}``, ``subspace_infidelity_{mean,max}``,
@@ -43,81 +43,34 @@ from __future__ import annotations
 import argparse
 import csv
 import statistics
-import time
 from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from accelerate import Accelerator
 from sesh import Session
 
-from analysis.visualisation import mark_transition, save_run_figures, use_house_style
-from kitaev import Problem
-from kitaev.analytical import chiral_block, resolve_svd_sign
+from analysis import save_figures
+from analysis.visualisation import (
+    frame_dispersions,
+    plot_det_sign,
+    plot_frame_reproducibility,
+    plot_full_spectrum,
+    plot_majorana_densities,
+    sweep_majorana_densities,
+    sweep_svd_spectrum,
+)
 from siren_lowest import BdGEvaluationProbe
-from siren_spectrum import (
-    ChiralFullToBdGAdapter,
-    ChiralSVDLoss,
-    SirenPINNChiralFull,
-    SpectrumEvaluationProbe,
-)
-from trainkit import TrainerConfig, TwoPhaseConfig, run_two_phase
-from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
+from siren_spectrum import ChiralFullToBdGAdapter, ChiralSVD
+from trainkit import Run, train
+from trainkit.preset import default_dtype
 
-N_SITES = 20
-T = 1.0
-DELTA = 0.5
-PROBLEM = Problem(N_SITES, T, DELTA)
-TRANSITION = PROBLEM.transition
-MU_GRID = np.linspace(-4.0, 4.0, 240)
-
-# The half-domain collocation mixture from four_model_comparison.py.
-HALF_REGIONS = (
-    SamplingRegion(low=0.05, high=4.0, weight=1.0),
-    SamplingRegion(low=1.7, high=2.6, weight=1.5),
-    SamplingRegion(low=2.0, high=4.0, weight=0.5),
-)
-HALF_BATCH = 1024
-STEPS_PER_EPOCH = 8
+# The preset the figures-only path re-renders with.
+DEFAULT = ChiralSVD()
 
 # mu values (topological phase) for the Majorana-density figure.
 MAJORANA_MUS = (0.3, 0.9, 1.5, 1.9)
-
-
-def build_chiral_svd_model(
-    problem: Problem = PROBLEM, *, sigma_source: str = "head"
-) -> SirenPINNChiralFull:
-    """The single-place model factory, reused by training and reload."""
-    return SirenPINNChiralFull(
-        problem,
-        hidden_features=64,
-        hidden_layers=2,
-        input_scale=4.0,
-        sigma_source=sigma_source,
-    )
-
-
-def _adapter(model: SirenPINNChiralFull) -> ChiralFullToBdGAdapter:
-    return ChiralFullToBdGAdapter(model, PROBLEM)
-
-
-def _spectrum_of(model: torch.nn.Module, mu_tensor: torch.Tensor) -> torch.Tensor:
-    return _adapter(model).full_spectrum(mu_tensor)
-
-
-def _loaders() -> tuple[Any, Any, Any]:
-    train = stream(
-        MuSampler(HALF_REGIONS), batch_size=HALF_BATCH, steps_per_epoch=STEPS_PER_EPOCH
-    )
-    val = frozen(
-        MuSampler(HALF_REGIONS), total_samples=HALF_BATCH, batch_size=HALF_BATCH
-    )
-    lbfgs = frozen(
-        MuSampler(HALF_REGIONS), total_samples=2 * HALF_BATCH, batch_size=2 * HALF_BATCH
-    )
-    return train, val, lbfgs
 
 
 def _reflection_residual(adapter: torch.nn.Module, device: str) -> float:
@@ -145,24 +98,25 @@ def _lowest_pair_metrics(history: Any, adapter: torch.nn.Module, device: str) ->
     }
 
 
-def _spectrum_metrics(history: Any, adapter: ChiralFullToBdGAdapter) -> dict:
+def _spectrum_metrics(run: Run[ChiralSVD]) -> dict:
     """Whole-spectrum columns, from the SpectrumEvaluationProbe history."""
-    x = torch.tensor(MU_GRID[:, None], dtype=torch.get_default_dtype())
-    with torch.no_grad():
-        det_pred = adapter.det_sign(x).cpu().numpy()
-    det_exact = np.array(
-        [np.sign(np.linalg.det(chiral_block(mu, N_SITES, T, DELTA))) for mu in MU_GRID]
+    history, problem = run.history, run.preset.problem
+    sweep = sweep_svd_spectrum(
+        run.model, problem.hamiltonian(), run.preset.mu_grid, device=run.device
     )
+    agreement = np.mean(sweep.det_sign_pred == sweep.det_sign_exact)
     return {
         "spectrum_mae": history["probe_spectrum_mae"][-1],
         "spectrum_mae_bulk": history["probe_spectrum_mae_bulk"][-1],
         "spectrum_mae_nearzero": history["probe_spectrum_mae_nearzero"][-1],
         "spectrum_max_abs": history["probe_spectrum_max_abs"][-1],
-        "det_sign_agreement": float(np.mean(det_pred == det_exact)),
+        "det_sign_agreement": float(agreement),
     }
 
 
-def _physical_criteria(adapter: ChiralFullToBdGAdapter) -> dict:
+def _physical_criteria(
+    adapter: ChiralFullToBdGAdapter, mu_grid: np.ndarray, device: torch.device
+) -> dict:
     """Gauge-robust pass criteria for the near-zero sector (A3).
 
     Below the finite-size splitting the *value* of ``sigma_min`` is not
@@ -170,16 +124,17 @@ def _physical_criteria(adapter: ChiralFullToBdGAdapter) -> dict:
     ``sigma_1 << sigma_2``, and that each individual Majorana localises on
     one end. Reported alongside (not instead of) the raw spectrum MAE.
     """
-    ham = PROBLEM.hamiltonian()
-    mus = MU_GRID[np.abs(MU_GRID) < TRANSITION]
-    x = torch.tensor(mus[:, None], dtype=torch.get_default_dtype())
+    problem = adapter.problem
+    ham = problem.hamiltonian()
+    mus = mu_grid[np.abs(mu_grid) < problem.transition]
+    x = torch.tensor(mus[:, None], dtype=torch.get_default_dtype(), device=device)
     with torch.no_grad():
         _e, psi = adapter(x)
         u_mat, sigma, v_mat = adapter.model(x)
     psi = psi.cpu().numpy()
     psi = psi / np.clip(np.linalg.norm(psi, axis=1), 1e-12, None)[:, None]
     sigma = sigma.cpu().numpy()
-    half = N_SITES // 2
+    half = problem.n_sites // 2
 
     infids, ratios, locs = [], [], []
     for i, mu in enumerate(mus):
@@ -202,318 +157,105 @@ def _physical_criteria(adapter: ChiralFullToBdGAdapter) -> dict:
     }
 
 
-def _plot_full_spectrum(adapter: ChiralFullToBdGAdapter, out_path: Path) -> None:
-    """Predicted +-sigma_k(mu) over exact diagonalisation, with a residual panel."""
-    ham = PROBLEM.hamiltonian()
-    exact = np.array(
-        [np.sort(np.linalg.eigvalsh(ham.build(float(mu)))) for mu in MU_GRID]
+def save_svd_figures(
+    model: torch.nn.Module,
+    out_dir: Path,
+    preset: ChiralSVD = DEFAULT,
+    device: torch.device | str = "cpu",
+) -> list[Path]:
+    """Save one seed's full-spectrum, Majorana-density and sign(det h) figures."""
+    hamiltonian = preset.problem.hamiltonian()
+    sweep = sweep_svd_spectrum(model, hamiltonian, preset.mu_grid, device=device)
+    majoranas = sweep_majorana_densities(
+        model, hamiltonian, MAJORANA_MUS, device=device
     )
-    grid = torch.tensor(MU_GRID[:, None], dtype=torch.get_default_dtype())
-    with torch.no_grad():
-        pred = adapter.full_spectrum(grid).cpu().numpy()
-
-    use_house_style()
-    fig, (ax_top, ax_bot) = plt.subplots(
-        2, 1, figsize=(7, 6), height_ratios=(3, 1), sharex=True
+    paths = [
+        out_dir / "full_spectrum_vs_eigh.png",
+        out_dir / "majorana_left_right_densities.png",
+        out_dir / "det_sign_invariant.png",
+    ]
+    figures = (
+        plot_full_spectrum(sweep, hopping=hamiltonian.hopping, save_path=paths[0]),
+        plot_majorana_densities(majoranas, save_path=paths[1]),
+        plot_det_sign(sweep, hopping=hamiltonian.hopping, save_path=paths[2]),
     )
-    for k in range(2 * N_SITES):
-        ax_top.plot(MU_GRID, exact[:, k], color="0.7", lw=2.0)
-        ax_top.plot(MU_GRID, pred[:, k], color="#e4572e", lw=0.9)
-    ax_top.set_ylabel(r"BdG eigenvalue $E$")
-    ax_top.set_title(
-        "Full spectrum: predicted (coral) over exact diagonalisation (grey)"
-    )
-    mark_transition(ax_top, hopping=T, mu_max=4.0, two_sided=True)
-
-    ax_bot.plot(MU_GRID, np.abs(pred - exact).max(axis=1), color="#1b2a41", lw=1.2)
-    ax_bot.set_yscale("log")
-    ax_bot.set_ylabel("max level error")
-    ax_bot.set_xlabel(r"chemical potential $\mu / t$")
-    mark_transition(ax_bot, hopping=T, mu_max=4.0, two_sided=True)
-
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
-    plt.close(fig)
+    for fig in figures:
+        plt.close(fig)
+    return paths
 
 
-def _majorana_pair(
-    u_col: np.ndarray, v_col: np.ndarray, exact_a: np.ndarray, exact_b: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Order a predicted (|u_1|^2, |v_1|^2) pair against the exact pair.
-
-    Matches the predicted densities to the exact ones by overlap, then
-    orients both so the first entry is the left-localised end mode.
-    """
-    pred_a, pred_b = u_col, v_col
-    if pred_a @ exact_a + pred_b @ exact_b < pred_a @ exact_b + pred_b @ exact_a:
-        pred_a, pred_b = pred_b, pred_a
-    half = exact_a.shape[0] // 2
-    if exact_a[:half].sum() < exact_a[half:].sum():
-        pred_a, pred_b, exact_a, exact_b = pred_b, pred_a, exact_b, exact_a
-    return pred_a, pred_b, exact_a, exact_b
-
-
-def _plot_majorana_densities(adapter: ChiralFullToBdGAdapter, out_path: Path) -> None:
-    """Individual end-mode densities |u_1(n)|^2 and |v_1(n)|^2 across the phase.
-
-    In the chiral SVD the near-zero pair is the *single* smallest triple
-    ``(u_1, v_1)`` (the second singular value is ``O(t)``), and its left and
-    right singular vectors are the two end-localised Majorana modes:
-    ``psi_left`` has density ``|u_1(n)|^2`` and ``psi_right`` density
-    ``|v_1(n)|^2``. Compared against the smallest singular vectors of the
-    exact chiral block.
-    """
-    sites = np.arange(N_SITES)
-    model = adapter.model
-
-    use_house_style()
-    fig, axes = plt.subplots(
-        1, len(MAJORANA_MUS), figsize=(3.2 * len(MAJORANA_MUS), 3.0), sharey=True
-    )
-    for ax, mu in zip(axes, MAJORANA_MUS, strict=True):
-        x = torch.tensor([[mu]], dtype=torch.get_default_dtype())
-        with torch.no_grad():
-            u_mat, sigma, v_mat = model(x)
-        k = int(torch.argmin(sigma[0]))
-        pred_u = (u_mat[0, :, k] ** 2).numpy()
-        pred_v = (v_mat[0, :, k] ** 2).numpy()
-
-        block = chiral_block(mu, N_SITES, T, DELTA)
-        u_ex, s_ex, vt_ex = np.linalg.svd(block)
-        j = int(np.argmin(s_ex))
-        pred_l, pred_r, exact_l, exact_r = _majorana_pair(
-            pred_u, pred_v, u_ex[:, j] ** 2, vt_ex[j, :] ** 2
-        )
-
-        ax.fill_between(sites, exact_l, color="#2a9d8f", alpha=0.25, lw=0)
-        ax.fill_between(sites, exact_r, color="#e9c46a", alpha=0.25, lw=0)
-        ax.plot(sites, pred_l, color="#2a9d8f", lw=1.4, label="left end mode")
-        ax.plot(sites, pred_r, color="#e9c46a", lw=1.4, label="right end mode")
-        ax.set_title(rf"$\mu = {mu:.2f}\,t$")
-        ax.set_xlabel("site $n$")
-    axes[0].set_ylabel("end-mode site density (predicted lines, exact shaded)")
-    axes[0].legend(frameon=False, fontsize=8)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
-    plt.close(fig)
-
-
-def _plot_det_sign(adapter: ChiralFullToBdGAdapter, out_path: Path) -> None:
-    """sign(det h) from the frame vs analytic, plus sigma_min(mu) on a log axis."""
-    x = torch.tensor(MU_GRID[:, None], dtype=torch.get_default_dtype())
-    with torch.no_grad():
-        det_pred = adapter.det_sign(x).cpu().numpy()
-        _u, sigma, _v = adapter.model(x)
-    sigma_min = sigma.min(dim=1).values.cpu().numpy()
-    det_exact = np.array(
-        [np.sign(np.linalg.det(chiral_block(mu, N_SITES, T, DELTA))) for mu in MU_GRID]
-    )
-    ham = PROBLEM.hamiltonian()
-    sigma_exact = np.array(
-        [np.abs(np.linalg.eigvalsh(ham.build(float(mu)))).min() for mu in MU_GRID]
-    )
-
-    use_house_style()
-    fig, (ax_top, ax_bot) = plt.subplots(2, 1, figsize=(7, 5), sharex=True)
-    ax_top.step(MU_GRID, det_exact, color="0.7", lw=2.5, where="mid", label="analytic")
-    ax_top.step(MU_GRID, det_pred, color="#e4572e", lw=1.1, where="mid", label="frame")
-    ax_top.set_ylabel(r"$\mathrm{sign}\,\det h(\mu)$")
-    ax_top.set_yticks((-1, 1))
-    ax_top.legend(frameon=False, fontsize=8)
-    ax_top.set_title(r"$\mathbb{Z}_2$ datum from the learned frame")
-    mark_transition(ax_top, hopping=T, mu_max=4.0, two_sided=True)
-
-    ax_bot.plot(MU_GRID, sigma_exact, color="0.7", lw=2.5, label="exact")
-    ax_bot.plot(MU_GRID, sigma_min, color="#1b2a41", lw=1.1, label="predicted")
-    ax_bot.set_yscale("log")
-    ax_bot.set_ylabel(r"$\sigma_{\min}(\mu)$")
-    ax_bot.set_xlabel(r"chemical potential $\mu / t$")
-    ax_bot.legend(frameon=False, fontsize=8)
-    mark_transition(ax_bot, hopping=T, mu_max=4.0, two_sided=True)
-
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
-    plt.close(fig)
-
-
-def _frame_dispersions(models: list[torch.nn.Module]) -> tuple[float, float]:
-    """(gauge-invariant density dispersion, gauge-dependent frame dispersion).
-
-    ``density`` = std across seeds of every triple's per-site density
-    ``u_k^2 + v_k^2``, then meaned -- gauge-invariant, expected ~0.
-    ``frame`` = after resolve_svd_sign and sigma-nearest column matching,
-    mean over mu of ``||U_a - U_b||_F`` across seed pairs -- gauge-dependent.
-    """
-    x = torch.tensor(MU_GRID[:, None], dtype=torch.get_default_dtype())
-    densities, us = [], []
-    for model in models:
-        with torch.no_grad():
-            u_mat, sigma, v_mat = model(x)
-            u_mat, v_mat = resolve_svd_sign(u_mat, v_mat)
-        order = torch.argsort(sigma, dim=1)
-        u_sorted = torch.gather(u_mat, 2, order.unsqueeze(1).expand(-1, N_SITES, -1))
-        v_sorted = torch.gather(v_mat, 2, order.unsqueeze(1).expand(-1, N_SITES, -1))
-        densities.append((u_sorted**2 + v_sorted**2).cpu().numpy())
-        us.append(u_sorted.cpu().numpy())
-
-    density_std = float(np.mean(np.std(np.stack(densities), axis=0)))
-    frame = []
-    for a in range(len(us)):
-        for b in range(a + 1, len(us)):
-            frame.append(float(np.mean(np.linalg.norm(us[a] - us[b], axis=(1, 2)))))
-    return density_std, float(np.mean(frame)) if frame else 0.0
-
-
-def _plot_frame_reproducibility(
-    models: list[torch.nn.Module], out_png: Path, out_csv: Path
-) -> None:
-    density_std, frame_std = _frame_dispersions(models)
-    with open(out_csv, "w", newline="") as fh:
+def save_frame_reproducibility(
+    models: list[torch.nn.Module],
+    out_dir: Path,
+    mu_grid: np.ndarray = DEFAULT.mu_grid,
+    device: torch.device | str = "cpu",
+) -> Path:
+    """Write the inter-seed frame-reproducibility CSV and figure; return the figure."""
+    density_std, frame_std = frame_dispersions(models, mu_grid, device=device)
+    with open(out_dir / "frame_reproducibility.csv", "w", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(["metric", "value"])
         writer.writerow(["frame_density_dispersion", density_std])
         writer.writerow(["frame_vector_dispersion", frame_std])
         writer.writerow(["gauge_gap", frame_std - density_std])
-
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(4.5, 3.2))
-    ax.bar(
-        ["density\n(gauge-invariant)", "frame\n(gauge-dependent)"],
-        [density_std, frame_std],
-        color=["#2a9d8f", "#e4572e"],
+    out_png = out_dir / "frame_reproducibility.png"
+    fig = plot_frame_reproducibility(
+        density_std, frame_std, n_seeds=len(models), save_path=out_png
     )
-    ax.set_ylabel("inter-seed dispersion")
-    ax.set_title(f"Frame reproducibility ({len(models)} seeds)")
-    fig.tight_layout()
-    fig.savefig(out_png, dpi=200)
     plt.close(fig)
+    return out_png
 
 
 def train_one(
+    preset: ChiralSVD,
     seed: int,
-    epochs: int,
-    gauge_weight: float,
-    smoke: bool,
     session: Session,
     *,
-    sigma_source: str = "head",
-    float64: bool = False,
-    lbfgs_epochs: int = 300,
-    reweight_eps: float | None = None,
-    curriculum_triples: int = 0,
-    curriculum_hold: int = 500,
-    curriculum_ramp: int = 1000,
-) -> dict[str, Any]:
-    """Train one seed of the full-SVD chiral model; return a metric row."""
-    if float64:
-        torch.set_default_dtype(torch.float64)
+    dtype: torch.dtype = torch.float32,
+    **overrides: Any,
+) -> tuple[dict[str, Any], torch.nn.Module]:
+    """Train one seed, save its checkpoint and figures; return its row and model."""
+    if dtype == torch.float64:
         session.info("training in float64")
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    # torch.matrix_exp has no MPS kernel, so fall back to CPU on Apple
-    # Silicon; CUDA is unaffected.
-    force_cpu = torch.backends.mps.is_available() and not torch.cuda.is_available()
-    acc = Accelerator(cpu=force_cpu)
-    if force_cpu:
-        session.info("matrix_exp unsupported on MPS; running on CPU")
-    device = acc.device
-
-    model = build_chiral_svd_model(sigma_source=sigma_source)
-    # Under --smoke the 40-epoch budget cannot exercise the default
-    # hold/ramp, so shrink the curriculum schedule to fit.
-    hold, ramp = (5, 10) if smoke else (curriculum_hold, curriculum_ramp)
-    loss_fn = ChiralSVDLoss(
-        PROBLEM,
-        gauge_weight=gauge_weight,
-        reweight_eps=reweight_eps,
-        curriculum_triples=curriculum_triples,
-        curriculum_hold=hold,
-        curriculum_ramp=ramp,
+    epochs = overrides.get("adam_epochs", preset.two_phase.adam_epochs)
+    session.info(
+        f"--- chiral_svd seed={seed} epochs={epochs} gauge={preset.gauge_weight} ---"
     )
-    train_loader, val_loader, lbfgs_loader = _loaders()
-    two_phase = TwoPhaseConfig(
-        adam_epochs=epochs,
-        adam_lr=8e-4,
-        adam_weight_decay=1e-6,
-        lbfgs_epochs=5 if smoke else lbfgs_epochs,
-        lbfgs_max_iter=25,
-        lbfgs_history_size=20,
-        lbfgs_line_search_fn="strong_wolfe",
-    )
-    base_config = TrainerConfig(
-        epochs=1, print_freq=2000, patience=None, grad_clip_norm=1.0
-    )
-    every = 2 if smoke else 50
     probe = BdGEvaluationProbe(
-        PROBLEM,
-        mu_grid=MU_GRID,
-        every=every,
+        preset.problem,
+        mu_grid=preset.mu_grid,
+        every=preset.probe_every,
         session=session,
-        adapt=_adapter,
+        adapt=preset.adapt,
     )
-    spectrum_probe = SpectrumEvaluationProbe(
-        _spectrum_of,
-        PROBLEM,
-        mu_grid=MU_GRID,
-        every=every,
-        session=session,
+    run = train(
+        preset, seed=seed, session=session, dtype=dtype, callbacks=[probe], **overrides
     )
-
-    session.info(f"--- chiral_svd seed={seed} epochs={epochs} gauge={gauge_weight} ---")
-    t0 = time.perf_counter()
-    trained, history = run_two_phase(
-        session=session,
-        accelerator=acc,
-        model=model,
-        loss_fn=loss_fn,
-        train_loader=train_loader,
-        two_phase=two_phase,
-        base_config=base_config,
-        callbacks=[probe, spectrum_probe],
-        val_loader=val_loader,
-        lbfgs_train_loader=lbfgs_loader,
-        lbfgs_callbacks=[probe, spectrum_probe],
-    )
-    wall = time.perf_counter() - t0
-
-    adapter = _adapter(trained).to(device)
-    hamiltonian = PROBLEM.hamiltonian()
-    ckpt_dir = session.path("checkpoints", "chiral_svd")
+    trained, device = run.model, run.device
+    ckpt_dir = session.path("checkpoints", preset.name)
     torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
 
-    fig_dir = session.path("figures", "chiral_svd", f"seed_{seed}")
-    save_run_figures(
-        adapter=adapter,
-        history=history,
-        hamiltonian=hamiltonian,
-        mu_grid=MU_GRID,
-        out_dir=fig_dir,
-        model_label="chiral full SVD",
-        component_keys=("svd",),
-        weight_key=None,
-        split_epoch=two_phase.adam_epochs,
-        floor_value=0.0,
-        structural_fold=True,
-        device=device,
-    )
-    _plot_full_spectrum(adapter, fig_dir / "full_spectrum_vs_eigh.png")
-    _plot_majorana_densities(adapter, fig_dir / "majorana_left_right_densities.png")
-    _plot_det_sign(adapter, fig_dir / "det_sign_invariant.png")
+    # Score in the training dtype: the helpers build their inputs in the default.
+    with default_dtype(dtype):
+        fig_dir = save_figures(run)["loss_history"].parent
+        save_svd_figures(trained, fig_dir, preset, device)
 
-    row: dict[str, Any] = {
-        "model": "chiral_svd",
-        "seed": seed,
-        "adam_epochs": epochs,
-        "sigma_source": sigma_source,
-        "float64": float64,
-        "gauge_weight": gauge_weight,
-        "reweight_eps": reweight_eps if reweight_eps is not None else 0.0,
-        "curriculum_triples": curriculum_triples,
-    }
-    row.update(_lowest_pair_metrics(history, adapter, str(device)))
-    row.update(_spectrum_metrics(history, adapter))
-    row.update(_physical_criteria(adapter))
-    row["wall_seconds"] = round(wall, 1)
+        adapter = preset.adapt(trained).to(device)
+        reweight_eps = preset.reweight_eps
+        row: dict[str, Any] = {
+            "model": "chiral_svd",
+            "seed": seed,
+            "adam_epochs": run.two_phase.adam_epochs,
+            "sigma_source": preset.sigma_source,
+            "float64": dtype == torch.float64,
+            "gauge_weight": preset.gauge_weight,
+            "reweight_eps": reweight_eps if reweight_eps is not None else 0.0,
+            "curriculum_triples": preset.curriculum_triples,
+        }
+        row.update(_lowest_pair_metrics(run.history, adapter, str(device)))
+        row.update(_spectrum_metrics(run))
+        row.update(_physical_criteria(adapter, preset.mu_grid, device))
+    row["wall_seconds"] = round(run.wall_seconds, 1)
     session.info(
         f"[chiral_svd seed={seed}] E MAE full {row['e_mae_full']:.3e} | "
         f"spectrum MAE {row['spectrum_mae']:.3e} "
@@ -523,18 +265,18 @@ def train_one(
         f"Majorana loc {row['majorana_localisation']:.3f} | "
         f"det-sign agree {row['det_sign_agreement']:.3f}"
     )
-    return row
+    return row, trained
 
 
-def _rebuild_adapter(checkpoint: Path) -> ChiralFullToBdGAdapter:
-    """Reload a checkpoint, inferring ``sigma_source`` and dtype from it."""
+def load_checkpoint(checkpoint: Path) -> torch.nn.Module:
+    """Rebuild a seed's model from its checkpoint, inferring sigma_source and dtype."""
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)
     sigma_source = "head" if "head_s.weight" in state else "rayleigh"
-    torch.set_default_dtype(next(iter(state.values())).dtype)
-    model = build_chiral_svd_model(sigma_source=sigma_source)
+    with default_dtype(next(iter(state.values())).dtype):
+        model = ChiralSVD(sigma_source=sigma_source).build_model()
     model.load_state_dict(state)
     model.eval()
-    return ChiralFullToBdGAdapter(model, PROBLEM)
+    return model
 
 
 def render_figures_only(session_dir: Path) -> list[Path]:
@@ -546,26 +288,12 @@ def render_figures_only(session_dir: Path) -> list[Path]:
         out_dir = session_dir / "figures" / "chiral_svd" / ckpt.stem
         if not out_dir.is_dir():
             continue
-        adapter = _rebuild_adapter(ckpt)
-        models.append(adapter.model)
-        _plot_full_spectrum(adapter, out_dir / "full_spectrum_vs_eigh.png")
-        _plot_majorana_densities(adapter, out_dir / "majorana_left_right_densities.png")
-        _plot_det_sign(adapter, out_dir / "det_sign_invariant.png")
-        written.extend(
-            [
-                out_dir / "full_spectrum_vs_eigh.png",
-                out_dir / "majorana_left_right_densities.png",
-                out_dir / "det_sign_invariant.png",
-            ]
-        )
+        model = load_checkpoint(ckpt)
+        models.append(model)
+        written.extend(save_svd_figures(model, out_dir))
     if len(models) >= 2:
         repro_dir = session_dir / "figures" / "chiral_svd"
-        _plot_frame_reproducibility(
-            models,
-            repro_dir / "frame_reproducibility.png",
-            repro_dir / "frame_reproducibility.csv",
-        )
-        written.append(repro_dir / "frame_reproducibility.png")
+        written.append(save_frame_reproducibility(models, repro_dir))
     return written
 
 
@@ -652,8 +380,21 @@ def main() -> list[dict[str, Any]]:
         print(f"re-rendered {len(written)} figures")
         return []
 
+    preset = ChiralSVD(
+        sigma_source=args.sigma_source,
+        gauge_weight=args.gauge_weight,
+        reweight_eps=args.reweight_eps,
+        curriculum_triples=args.curriculum_triples,
+        curriculum_hold=args.curriculum_hold,
+        curriculum_ramp=args.curriculum_ramp,
+    )
+    # The smoke copy carries its own budget, curriculum schedule and probe interval.
+    budget = {"adam_epochs": args.epochs, "lbfgs_epochs": args.lbfgs_epochs}
+    if args.smoke:
+        preset, budget = preset.smoke(), {}
     seeds = [0] if args.smoke else args.seeds
-    epochs = 40 if args.smoke else args.epochs
+    epochs = budget.get("adam_epochs", preset.two_phase.adam_epochs)
+    dtype = torch.float64 if args.float64 else torch.float32
 
     session = Session(
         name="chiral-svd-spectrum",
@@ -663,9 +404,9 @@ def main() -> list[dict[str, Any]]:
     session.info(f"seeds={seeds} epochs={epochs} gauge_weight={args.gauge_weight}")
     session.log_params(
         {
-            "t": T,
-            "delta": DELTA,
-            "n_sites": N_SITES,
+            "t": preset.problem.hopping,
+            "delta": preset.problem.pairing,
+            "n_sites": preset.problem.n_sites,
             "seeds": seeds,
             "epochs": epochs,
             "gauge_weight": args.gauge_weight,
@@ -677,23 +418,11 @@ def main() -> list[dict[str, Any]]:
     )
 
     rows: list[dict[str, Any]] = []
+    models: list[torch.nn.Module] = []
     for seed in seeds:
-        rows.append(
-            train_one(
-                seed,
-                epochs,
-                args.gauge_weight,
-                args.smoke,
-                session,
-                sigma_source=args.sigma_source,
-                float64=args.float64,
-                lbfgs_epochs=args.lbfgs_epochs,
-                reweight_eps=args.reweight_eps,
-                curriculum_triples=args.curriculum_triples,
-                curriculum_hold=args.curriculum_hold,
-                curriculum_ramp=args.curriculum_ramp,
-            )
-        )
+        row, model = train_one(preset, seed, session, dtype=dtype, **budget)
+        rows.append(row)
+        models.append(model)
 
     out = args.out or (session.path() / "chiral_svd_spectrum.csv")
     with open(out, "w", newline="") as fh:
@@ -703,18 +432,9 @@ def main() -> list[dict[str, Any]]:
     session.info(f"wrote {out}")
 
     if len(rows) >= 2:
-        models = [
-            _rebuild_adapter(p).model
-            for p in sorted(
-                (session.path("checkpoints", "chiral_svd")).glob("seed_*.pt")
-            )
-        ]
-        repro_dir = session.path("figures", "chiral_svd")
-        _plot_frame_reproducibility(
-            models,
-            repro_dir / "frame_reproducibility.png",
-            repro_dir / "frame_reproducibility.csv",
-        )
+        repro_dir = session.path("figures", preset.name)
+        device = next(models[0].parameters()).device
+        save_frame_reproducibility(models, repro_dir, preset.mu_grid, device)
 
     print("\n" + summarise(rows) + "\n")
     print(f"chiral-svd rows: {out}")
