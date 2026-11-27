@@ -13,11 +13,13 @@ the figures and animations draw.
 | `ModelErrorBand` | One model's seed-ensemble energy error, median and IQR | `model.py` |
 | `MuReflectionSweep` | The model's spectrum at `+mu` and at `-mu` | `model.py` |
 | `SeedDensitySweep` | Raw and pair densities for every seed of an ensemble | `model.py` |
+| `SVDSpectrumSweep`, `MajoranaDensitySweep` | A full-SVD model's `2N` spectrum, `sign det h` and `sigma_min`; its two end-mode densities | `model.py` |
 | `sweep_spectrum`, `sweep_low_spectrum`, `sweep_mu_reflection` | The spectrum sweeps | `spectral.py` |
 | `build_model_error_band`, `fsm_convergence_floor` | Seed-ensemble error bands; the analytic floor of the folded-spectrum loss | `spectral.py` |
 | `model_dtype` | A model's parameter dtype | `spectral.py` |
 | `sweep_wavefunctions`, `sweep_wavefunction_grid`, `sweep_seed_densities` | The wavefunction sweeps | `wavefunctions.py` |
 | `near_zero_pair_density`, `predicted_pair_density` | The gauge-invariant pair density, exact and predicted | `wavefunctions.py` |
+| `sweep_svd_spectrum`, `sweep_majorana_densities`, `frame_dispersions` | The full-SVD sweeps, read off a model returning `(U, sigma, V)` | `svd.py` |
 
 ## How it fits
 
@@ -29,6 +31,7 @@ the figures and animations draw.
 
 ```bash
 pytest tests/analysis/visualisation/test_evaluation.py tests/analysis/visualisation/test_seed_density.py
+pytest tests/analysis/visualisation/test_spectrum_svd.py
 ```
 
 ## Design notes
@@ -170,3 +173,28 @@ density figure needs beyond a raw exact-vs-model overlay:
   `"keep"` for these columns (no flip is applied). `manifold_density`
   additionally carries the un-halved `rho(n) = |psi_+(n)|^2 +
   |psi_-(n)|^2` split into `[particle, hole]` halves.
+
+### The full-SVD figures
+
+The three sweeps in `svd.py` take any module that maps `mu` of shape
+`(n_mu, 1)` to the full frame `(U, sigma, V)`, such as
+`siren_spectrum.SirenPINNChiralFull`, so `analysis` needs no thread class.
+They evaluate in the model's dtype, so a float64 model needs no global
+default.
+
+- `sweep_svd_spectrum` returns the predicted levels `{+-sigma_k}`, sorted,
+  the frame's `sign det U * sign det V` and `min_k sigma_k`, beside exact
+  diagonalisation and `sign det h(mu)` of the exact chiral block.
+- `sweep_majorana_densities`: in the chiral SVD the near-zero pair is the
+  *single* smallest triple `(u_1, v_1)` (the second singular value is
+  `O(t)`), and its left and right singular vectors are the two
+  end-localised Majorana modes: `psi_left` has density `|u_1(n)|^2` and
+  `psi_right` density `|v_1(n)|^2`. They are compared with the smallest
+  singular vectors of the exact chiral block. The predicted pair is matched
+  to the exact pair by overlap, then both are ordered so the first is the
+  left-localised mode.
+- `frame_dispersions` returns two numbers. `density` is the std across seeds
+  of every triple's per-site density `u_k^2 + v_k^2`, then meaned:
+  gauge-invariant, expected near zero. `frame` is, after
+  `kitaev.analytical.resolve_svd_sign` and sorting the columns by `sigma`,
+  the mean over `mu` and seed pairs of `||U_a - U_b||_F`: gauge-dependent.

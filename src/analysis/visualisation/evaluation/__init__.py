@@ -7,10 +7,12 @@ See README.md, Design notes: Sweeps against exact diagonalisation.
 
 from .model import (
     LowSpectrumSweep,
+    MajoranaDensitySweep,
     ModelErrorBand,
     MuReflectionSweep,
     SeedDensitySweep,
     SpectralSweep,
+    SVDSpectrumSweep,
     WavefunctionSweep,
 )
 from .spectral import (
@@ -21,6 +23,7 @@ from .spectral import (
     sweep_mu_reflection,
     sweep_spectrum,
 )
+from .svd import frame_dispersions, sweep_majorana_densities, sweep_svd_spectrum
 from .wavefunctions import (
     near_zero_pair_density,
     predicted_pair_density,
@@ -31,20 +34,25 @@ from .wavefunctions import (
 
 __all__ = [
     "LowSpectrumSweep",
+    "MajoranaDensitySweep",
     "ModelErrorBand",
     "MuReflectionSweep",
     "SeedDensitySweep",
     "SpectralSweep",
+    "SVDSpectrumSweep",
     "WavefunctionSweep",
     "build_model_error_band",
+    "frame_dispersions",
     "fsm_convergence_floor",
     "model_dtype",
     "near_zero_pair_density",
     "predicted_pair_density",
     "sweep_low_spectrum",
+    "sweep_majorana_densities",
     "sweep_mu_reflection",
     "sweep_seed_densities",
     "sweep_spectrum",
+    "sweep_svd_spectrum",
     "sweep_wavefunction_grid",
     "sweep_wavefunctions",
 ]

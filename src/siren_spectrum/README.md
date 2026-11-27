@@ -1,8 +1,9 @@
 # siren_spectrum
 
 The full-spectrum SIREN thread: a model that predicts the whole singular
-value decomposition of the chiral block, its loss and residual, and the probe
-that scores the predicted `2N` spectrum against exact diagonalisation.
+value decomposition of the chiral block, its loss and residual, the probe
+that scores the predicted `2N` spectrum against exact diagonalisation, and
+the preset that trains them together.
 
 ## Public API
 
@@ -13,13 +14,38 @@ that scores the predicted `2N` spectrum against exact diagonalisation.
 | `ChiralSVDLoss` | Frobenius residual of the full SVD of `h(mu)` | `loss.py` |
 | `chiral_svd_pointwise_residual` | The full-SVD residual of each `mu`, unreduced | `residuals.py` |
 | `SpectrumEvaluationProbe` | Callback scoring the full predicted spectrum against `eigvalsh` | `probes.py` |
+| `ChiralSVD` | The preset: model, loss, loaders and spectrum probe, with the experiment's defaults | `presets/chiral_svd.py` |
+
+Quickstart, from a notebook or a script:
+
+```python
+from analysis import save_figures
+from siren_lowest import BdGEvaluationProbe
+from siren_spectrum import ChiralSVD
+from trainkit import train
+
+# defaults, seed 0, the whole-spectrum probe only
+run = train(ChiralSVD())
+# overrides by keyword, plus the study's lowest-pair probe
+preset = ChiralSVD(sigma_source="rayleigh")
+probe = BdGEvaluationProbe(preset.problem, mu_grid=preset.mu_grid, adapt=preset.adapt)
+run = train(preset, seed=3, adam_epochs=500, callbacks=[probe])
+# into the run's session
+save_figures(run)
+```
+
+`ChiralSVD().smoke()` is the experiment's `--smoke` budget. The full-SVD
+figures (`plot_full_spectrum`, `plot_majorana_densities`, `plot_det_sign`,
+`plot_frame_reproducibility`) are in `analysis.visualisation`. See
+[presets/README.md](presets/README.md) for every field.
 
 ## How it fits
 
 ```
 kitaev (Problem, EigenpairModel, analytical) ──┐
-trainkit (Loss, Callback, nn) ─────────────────┴──> model, loss, residual, probe
-                                                      └──> experiments/siren_spectrum/, notebooks/siren_spectrum/
+trainkit (Loss, Callback, nn, Preset) ─────────┴──> model, loss, residual, probe
+                                                      └──> presets.ChiralSVD
+                                                             └──> experiments/siren_spectrum/, notebooks/siren_spectrum/
 ```
 
 - Imports: `torch`, `numpy`, `kitaev` and `trainkit`. It imports no other
@@ -34,6 +60,7 @@ trainkit (Loss, Callback, nn) ────────────────�
 python -m siren_spectrum.siren_chiral_full   # orthogonal frames, sigma >= 0, the Z2 datum
 python -m siren_spectrum.loss                # zero loss at the exact SVD: no floor
 python -m siren_spectrum.probes              # the exact spectrum scores zero error
+python -m siren_spectrum.presets.chiral_svd  # trains a tiny budget; the loss falls
 python experiments/siren_spectrum/chiral_svd_spectrum.py --smoke
 pytest tests/siren_spectrum
 ```
@@ -47,8 +74,9 @@ demos run on the CPU.
 
 The full-SVD model shares no code with the lowest-eigenpair thread: it
 imports only `kitaev.analytical` and the SIREN layers in `trainkit.nn`, and
-`SpectrumEvaluationProbe` does not call `BdGEvaluationProbe`. A run that
-wants both scores passes both probes in its `callbacks` list, as the
+`SpectrumEvaluationProbe` does not call `BdGEvaluationProbe`. The
+`ChiralSVD` preset builds only the spectrum probe; a run that wants both
+scores passes `BdGEvaluationProbe` to `train` as an extra callback, as the
 experiment script and the notebook do.
 
 ### The full-SVD residual
