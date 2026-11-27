@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import itertools
 import math
 import statistics
 from dataclasses import replace
@@ -52,20 +53,20 @@ import torch
 from _harness import (
     DELTA,
     MU_GRID,
-    RECIPES,
+    PRESETS,
     SUMMARY_COL,
     TRANSITION,
-    TWO_PHASE,
-    TWO_PHASE_BASE,
     T,
-    save_run_artefacts,
+    group_by,
+    load_adapter,
+    save_checkpoint,
     seed_agg,
     topo_density_maes,
-    train,
     write_csv,
 )
 from sesh import Session
 
+from analysis import save_figures
 from analysis.visualisation import (
     PALETTE,
     model_dtype,
@@ -74,6 +75,8 @@ from analysis.visualisation import (
 )
 from kitaev import Problem
 from kitaev.analytical import exact_reference
+from siren_lowest.presets.defaults import study_trainer, study_two_phase
+from trainkit import train
 
 #: The two models on the ladder: both train on the folded half-domain.
 MODELS = ("chiral", "structural_nambu")
@@ -85,7 +88,7 @@ NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
 #: The comparison's trainer settings: every run trains its full fixed budget
 #: and is scored at the final epoch, never rolled back to a best-validation
 #: state (the label-free loss plateaus while the eigenvector still sharpens).
-TRAINER_CONFIG = replace(TWO_PHASE_BASE, print_freq=2000)
+TRAINER_CONFIG = replace(study_trainer(), print_freq=2000)
 
 
 def evaluate(
@@ -142,38 +145,34 @@ def train_one(
     so a budget ablation at a given ``N`` cannot collide with the main
     ladder's own run at that ``N``.
     """
-    recipe = RECIPES[kind]
     problem = Problem(n_sites, T, delta)
-    two_phase = replace(TWO_PHASE, adam_epochs=budget)
+    preset = replace(PRESETS[kind], problem=problem)
     session.info(
         f"--- {kind} N={n_sites} seed={seed} budget={budget} dtype={dtype} ---"
     )
     run = train(
-        recipe,
+        preset,
         seed=seed,
-        two_phase=two_phase,
-        base_config=TRAINER_CONFIG,
         session=session,
-        problem=problem,
         dtype=dtype,
+        trainer=TRAINER_CONFIG,
+        adam_epochs=budget,
     )
+    adapter = preset.adapt(run.model).to(run.device)
     e_mae, infid_mean, infid_max, pair_mae, raw_mae = evaluate(
-        run.adapter, problem, run.device
+        adapter, problem, run.device
     )
 
     # The same per-run artefacts as four_model_comparison, keyed by N (and,
     # for the budget sweep, by artefact_tag) so nothing collides across the
     # ladder.
     tag = (artefact_tag,) if artefact_tag else ()
-    save_run_artefacts(
+    path = (kind, f"N{n_sites}", *tag)
+    save_checkpoint(run, *path)
+    save_figures(
         run,
-        recipe,
-        session,
-        (kind, f"N{n_sites}", *tag),
-        seed=seed,
-        split_epoch=two_phase.adam_epochs,
-        model_label=f"{recipe.plot_label} (N={n_sites})",
-        problem=problem,
+        session.path("figures", *path, f"seed_{seed}"),
+        model_label=f"{preset.figures.plot_label} (N={n_sites})",
     )
     row = {
         "n_sites": n_sites,
@@ -198,6 +197,29 @@ def train_one(
     return row
 
 
+def _seed_table(
+    rows: list[dict[str, Any]],
+    column: str,
+    label: str,
+    width: int,
+    keys: tuple[str, ...],
+) -> str:
+    """``median [q25, q75] max`` over seeds of ``keys``, per (model, ``column``)."""
+    sub = "median [q25, q75] max"
+    lines = [
+        f"{'model':<18}{label:>{width}}  "
+        + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
+        f"{'':<{18 + width}}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
+    ]
+    for (model, value), grp in sorted(group_by(rows, "model", column).items()):
+        cells = [seed_agg(grp, k) for k in keys]
+        lines.append(
+            f"{model:<18}{value:>{width}}  "
+            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
+        )
+    return "\n".join(lines)
+
+
 def summarise(rows: list[dict[str, Any]]) -> str:
     """``median [q25, q75] max`` over seeds of the headline columns, per (model, N)."""
     keys = (
@@ -207,40 +229,7 @@ def summarise(rows: list[dict[str, Any]]) -> str:
         "raw_density_mae_topo",
         "gauge_gap",
     )
-    groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    for r in rows:
-        groups.setdefault((r["model"], r["n_sites"]), []).append(r)
-
-    sub = "median [q25, q75] max"
-    lines = [
-        f"{'model':<18}{'N':>5}  " + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
-        f"{'':<23}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
-    ]
-    for (model, n_sites), grp in sorted(groups.items()):
-        cells = [seed_agg(grp, k) for k in keys]
-        lines.append(
-            f"{model:<18}{n_sites:>5}  "
-            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
-        )
-    return "\n".join(lines)
-
-
-def _rebuild_adapter(kind: str, problem: Problem, checkpoint: Path) -> Any:
-    """Load one ``seed_*.pt`` for ``(kind, problem)`` into its (E, psi) adapter.
-
-    The model is built and cast to the checkpoint's own dtype (read off its
-    first tensor) before ``load_state_dict``, rather than assuming
-    ``float32``: ``nn.Module.load_state_dict`` silently casts a mismatched
-    dtype via ``Tensor.copy_``, which would quietly discard precision for a
-    ``--float64`` checkpoint instead of raising.
-    """
-    state_dict = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    dtype = next(iter(state_dict.values())).dtype
-    recipe = RECIPES[kind]
-    model = recipe.build_model(problem).to(dtype)
-    model.load_state_dict(state_dict)
-    model.eval()
-    return recipe.build_adapt(model, problem)
+    return _seed_table(rows, "n_sites", "N", 5, keys)
 
 
 def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
@@ -262,7 +251,7 @@ def render_figures_only(session_dir: Path, delta: float) -> list[Path]:
             if not out_dir.is_dir():
                 continue
             problem = Problem(n_sites, T, delta)
-            adapter = _rebuild_adapter(kind, problem, ckpt)
+            adapter = load_adapter(replace(PRESETS[kind], problem=problem), ckpt)
             written.append(
                 rerender_wavefunctions(
                     adapter=adapter,
@@ -292,47 +281,29 @@ def run_budget_sweep(
     the physics, not undertraining of the biggest matrices.
     """
     rows: list[dict[str, Any]] = []
-    for kind in MODELS:
-        for budget in budgets:
-            for seed in seeds:
-                row = train_one(
-                    kind,
-                    n_sites,
-                    seed,
-                    budget,
-                    session,
-                    delta=delta,
-                    dtype=dtype,
-                    artefact_tag=f"adam_{budget}",
-                )
-                rows.append(row)
-                session.info(
-                    f"[budget-sweep {kind} N={n_sites} budget={budget} seed={seed}] "
-                    f"gap {row['gauge_gap']:.3e}"
-                )
+    for kind, budget, seed in itertools.product(MODELS, budgets, seeds):
+        row = train_one(
+            kind,
+            n_sites,
+            seed,
+            budget,
+            session,
+            delta=delta,
+            dtype=dtype,
+            artefact_tag=f"adam_{budget}",
+        )
+        rows.append(row)
+        session.info(
+            f"[budget-sweep {kind} N={n_sites} budget={budget} seed={seed}] "
+            f"gap {row['gauge_gap']:.3e}"
+        )
     return rows
 
 
 def summarise_budget_sweep(rows: list[dict[str, Any]]) -> str:
     """``median [q25, q75] max`` over seeds, per (model, adam_epochs)."""
     keys = ("e_mae_topological", "subspace_infidelity_max", "gauge_gap")
-    groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    for r in rows:
-        groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
-
-    sub = "median [q25, q75] max"
-    lines = [
-        f"{'model':<18}{'adam_epochs':>12}  "
-        + "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys),
-        f"{'':<30}  " + "  ".join(f"{sub:>{SUMMARY_COL}}" for _ in keys),
-    ]
-    for (model, budget), grp in sorted(groups.items()):
-        cells = [seed_agg(grp, k) for k in keys]
-        lines.append(
-            f"{model:<18}{budget:>12}  "
-            + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
-        )
-    return "\n".join(lines)
+    return _seed_table(rows, "adam_epochs", "adam_epochs", 12, keys)
 
 
 def _iqr(values: list[float]) -> tuple[float, float]:
@@ -635,7 +606,7 @@ def main() -> list[dict[str, Any]]:
                 "n_sites": n_sites,
                 "seeds": args.seeds,
                 "budget_sweep": list(budgets),
-                "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
+                "lbfgs_epochs": study_two_phase().lbfgs_epochs,
                 "float64": args.float64,
             }
         )
@@ -670,7 +641,7 @@ def main() -> list[dict[str, Any]]:
             "seeds": args.seeds,
             "chiral_epochs": args.chiral_epochs,
             "nambu_epochs": args.nambu_epochs,
-            "lbfgs_epochs": TWO_PHASE.lbfgs_epochs,
+            "lbfgs_epochs": study_two_phase().lbfgs_epochs,
             "float64": args.float64,
         }
     )
