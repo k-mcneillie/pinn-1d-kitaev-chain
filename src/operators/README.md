@@ -2,7 +2,8 @@
 
 Neural operators over the Kitaev-chain family: one network maps the chain
 parameters `(mu, pairing, N)` to the smallest singular pair `(u, v)` of the
-chiral block `h(mu; pairing, N)`, for every chain length at once.
+chiral block `h(mu; pairing, N)`, for every chain length at once. A preset
+per operator family trains it under the study's protocol.
 
 ## Public API
 
@@ -25,16 +26,21 @@ chiral block `h(mu; pairing, N)`, for every chain length at once.
 | `make_params`, `split_params` | Build and split `(mu, pairing, N)` parameter rows | `params.py` |
 | `OperatorParamSampler`, `exact_singular_pair` | Parameter batches, optionally labelled | `sampling.py` |
 | `rqi_refine`, `refine_operator_output`, `augmented_block`, `folded_energy` | Rayleigh-quotient refinement of a predicted pair | `refinement.py` |
+| `DeepONet`, `FNO`, `TwoScaleFNO` | The three operator families as presets for `trainkit.train` | `presets/` |
+| `OperatorPreset` | Abstract base of the presets: chain family, objective, probe, warm start | `presets/interface.py` |
+| `Objective`, `Functional`, `Supervised`, `Refinement` | The loss a preset trains on, chosen by type | `presets/config.py` |
 
 The sub-packages' design notes are in [models/README.md](models/README.md),
-[losses/README.md](losses/README.md) and
-[evaluation/README.md](evaluation/README.md).
+[losses/README.md](losses/README.md),
+[evaluation/README.md](evaluation/README.md) and
+[presets/README.md](presets/README.md).
 
 ## How it fits
 
 ```
 params ──> sampling ──> stream ──> UnifiedTrainer ──> losses (chiral functional, refinement, labels)
                                         └──> models (DeepONet, FNO, two-scale FNO) ──> adapter ──> evaluation
+models, losses, sampler, probe ──> presets ──> trainkit.train
 ```
 
 - Imports: `torch`, `numpy`, `kitaev` (`EigenpairModel`,
@@ -46,12 +52,30 @@ params ──> sampling ──> stream ──> UnifiedTrainer ──> losses (ch
 
 ## Run
 
+Quickstart, from a notebook or a script:
+
+```python
+from operators import FNO, Supervised, TwoScaleFNO
+from trainkit import train
+
+# the label-free FNO at the study defaults, seed 0
+run = train(FNO())
+# the supervised control, FNO-k, and an ablation, with overrides by keyword
+run = train(FNO(objective=Supervised()), seed=3, adam_epochs=500)
+run = train(FNO(n_modes=33, mode_basis="wavenumber", grid_embedding=False))
+run = train(TwoScaleFNO(edge=False), batch_size=512)
+```
+
+`run.model`, `run.history` (with the probe's `probe_<band>_<metric>` keys)
+and `run.wall_seconds` are what the operator notebooks read.
+
 ```bash
 python -m operators.sampling                 # parameter batches, one N per batch
 python -m operators.models.fno               # and the other model demos: unit-norm (u, v) on any N
 python -m operators.losses.fsm               # and the other loss demos
 python -m operators.evaluation.scorer        # the exact pair scores zero error
 python -m operators.refinement               # RQI from a perturbed pair reaches sigma_1
+python -m operators.presets.fno             # and deeponet, two_scale_fno: a small copy trains 6 epochs
 pytest tests/operators
 ```
 
