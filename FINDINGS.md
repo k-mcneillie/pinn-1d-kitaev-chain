@@ -975,6 +975,42 @@ what was affected.
     and 24 cells, apart from wall time) and identical checkpoints (21), and
     the pinned operator losses are unchanged. The full runs were not
     repeated.
+13. **Training through presets leaves the results unchanged.** Phase 6 of
+    the re-organisation added one generic `trainkit.train(preset, ...)` and a
+    `Preset` per model in each thread (`Chiral`, `Nambu`, `Structural`,
+    `SemiSupervised`, `ChiralSVD`, `DeepONet`, `FNO`, `TwoScaleFNO`), and
+    moved the experiment scripts and notebooks onto them. Short seeded runs
+    on the CPU reproduce the old wiring bit for bit (identical loss
+    histories, probe metrics and final weights):
+    - The four `siren_lowest` presets against the experiment harness, both
+      at the smoke budget and with the full loaders at a reduced epoch count.
+    - The four-model smoke run (CSV entries apart from wall time, and 20
+      checkpoints) and three `chiral_n_sweep.py` invocations, including
+      float64 and the budget sweep, against commit `97cd0b0`.
+    - The `chiral_svd_spectrum.py` smoke run, against both that commit and
+      the baseline of item 10, and a float64 two-seed run against that
+      commit.
+    - Every training and fine-tuning configuration of the two operator
+      notebooks, at three epochs, against their direct `run_two_phase`
+      wiring.
+
+    The four-model smoke run no longer reproduces the CSV of item 10 on the
+    development machine. The largest relative differences are `8 × 10⁻³`
+    (`semi_supervised`), `4 × 10⁻⁵` (`chiral`) and `2 × 10⁻⁵`
+    (`nambu_baseline`); for `structural_nambu`, the reflection residual of
+    about `5 × 10⁻⁷` is round-off. The drift is unrelated to the code. Code
+    tagged at the end of phases 4 and 5, run on 27 November 2026, misses the
+    item 10 values by the same amounts and agrees exactly with the phase 6
+    code (CSV entries and 20 checkpoints). The phase 4 code reproduced those
+    values exactly on 24 November. No Python package that training uses
+    changed in between; a macOS update was installed on 26 November.
+    The full-SVD run, which is forced onto the CPU, still reproduces its item
+    10 values, which points to the MPS kernels. The new reference smoke
+    session is kept outside the repository, in `~/pinn-baseline/phase-6/`.
+    The collapsed SIREN notebooks now train with the study's settings (the
+    harness values used throughout this document) in place of their earlier
+    3000-epoch settings; their stored outputs were cleared and have not yet
+    been regenerated. The full runs were not repeated.
 
 ---
 
