@@ -113,8 +113,8 @@ drawn in `analysis`.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `fsm_floor_factor` | `1.0` | Multiplier on $\langle E_1(\mu)^2 \rangle$: `1.0` for the Nambu folded-spectrum losses, `2.0` for the chiral loss (it sums two residual terms, $\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$), `None` for a loss with no such floor |
-| `basis` | `"nambu"` | The residual basis the interpretability pipeline scores the model in: `"nambu"` or `"chiral"` |
+| `fsm_floor_factor` | `1.0` | Number of residual terms the folded-spectrum loss sums: `1.0` for the Nambu losses, `2.0` for the chiral loss ($\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$), `None` for a loss with no such floor. The floor drawn is this factor times $\langle E_1(\mu)^2 \rangle$ over the training mixture, divided by the residual's entry count (see `analysis.visualisation.fsm_convergence_floor`) |
+| `basis` | `"nambu"` | The residual basis: `"nambu"` ($2N$ entries) or `"chiral"` ($N$ entries). The interpretability pipeline scores the model in it, and the floor is normalised by its entry count |
 | `structural_fold` | `False` | Evenness in `mu` is by construction; changes only the reflection figure's title |
 
 ### Pointwise residuals

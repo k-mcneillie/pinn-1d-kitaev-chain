@@ -216,3 +216,25 @@ def test_fsm_convergence_floor_matches_mean_lowest_eigenvalue_squared(
     )
     assert floor == pytest.approx(float(np.mean(e1**2)))
     assert chiral_floor == pytest.approx(2.0 * floor)
+
+
+def test_fsm_convergence_floor_divides_by_components_and_weights_points(
+    hamiltonian,
+) -> None:
+    mu_samples = np.array([0.5, 3.5])
+    weights = np.array([3.0, 1.0])
+    e1 = np.array(
+        [np.linalg.eigvalsh(hamiltonian.build(float(m)))[N_SITES] for m in mu_samples]
+    )
+
+    floor = fsm_convergence_floor(
+        hamiltonian, mu_samples, factor=2.0, components=N_SITES, weights=weights
+    )
+
+    expected = 2.0 * float(np.average(e1**2, weights=weights)) / N_SITES
+    assert floor == pytest.approx(expected)
+
+
+def test_fsm_convergence_floor_rejects_non_positive_components(hamiltonian) -> None:
+    with pytest.raises(ValueError, match="components"):
+        fsm_convergence_floor(hamiltonian, np.array([1.0]), components=0)

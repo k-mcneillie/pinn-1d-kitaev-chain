@@ -198,3 +198,29 @@ default.
   gauge-invariant, expected near zero. `frame` is, after
   `kitaev.analytical.resolve_svd_sign` and sorting the columns by `sigma`,
   the mean over `mu` and seed pairs of `||U_a - U_b||_F`: gauge-dependent.
+
+### fsm_convergence_floor
+
+$\lVert H\psi \rVert^2$ is minimised over the unit sphere by the lowest
+state, giving $E_1(\mu)^2$. Every folded-spectrum loss logs its `fsm` term
+as `torch.mean(residual**2)`, a mean over the batch and over the residual's
+entries, so the value the logged series flattens onto once the energy is
+right is
+
+$$
+\text{floor} = \frac{\text{factor}}{\text{components}}
+\,\big\langle E_1(\mu)^2 \big\rangle_{\mu \sim \text{training mixture}} .
+$$
+
+| Loss | `factor` | `components` | Floor |
+|---|---|---|---|
+| Nambu folded spectrum (`NambuFSMLoss`, `PinnedFSMLoss`, `SemiSupervisedFSMLoss`) | 1 | $2N$ | $\langle E_1^2 \rangle / 2N$ |
+| Chiral (`ChiralFSMLoss`), $\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$ | 2 | $N$ | $2\langle E_1^2 \rangle / N$ |
+
+The average runs over the distribution the batches are drawn from, which
+`save_figures` reproduces from the preset's `regions`. At $N = 20$ this gives
+about $1.29 \times 10^{-2}$ (half-domain Nambu), $1.20 \times 10^{-2}$
+(full-domain Nambu) and $5.15 \times 10^{-2}$ (chiral), in line with the
+observed plateaus. Before 27 November 2026 the line was drawn as
+`factor * <E_1^2>` over the uniform evaluation grid, a factor of about 55
+(Nambu) and 28 (chiral) too high (FINDINGS.md, Section 13, item 8).

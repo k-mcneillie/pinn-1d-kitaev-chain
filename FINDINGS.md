@@ -918,8 +918,13 @@ what was affected.
    and 28 (chiral), so the `fsm` curve sits below the line labelled as its
    floor. The floors quoted as `⟨E₁²⟩` and `2⟨σ₁²⟩` in Sections 3 and 6 are
    these per-component values. No metric, table entry or trained model is
-   affected. Not yet fixed: the line should be computed over the training
-   distribution with the per-component normalisation of the loss.
+   affected. Fixed on 27 November 2026: `fsm_convergence_floor` now divides
+   by the residual's entry count (`2N` in the Nambu basis, `N` in the
+   chiral basis) and accepts weights, and `save_figures` averages it over
+   the preset's training mixture of regions. At `N = 20` the line is now
+   drawn at `1.29×10⁻²` (half-domain Nambu), `1.20×10⁻²` (full-domain Nambu,
+   whose mixture weights the transition band differently) and `5.15×10⁻²`
+   (chiral). Figures rendered before that date still carry the old line.
 9. **`h(μ)` is tridiagonal.** Found on the same date. Section 5, the README,
    the chiral notebook, the recipe cards and several docstrings describe the
    chiral block as bidiagonal (19 tracked occurrences in 10 files). With

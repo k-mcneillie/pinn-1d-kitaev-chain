@@ -19,11 +19,12 @@ class FigureSpec:
         weight_key: The loss's annealing-weight series, without the
             ``train_`` prefix, if it has one.
         structural_fold: Whether the model is even in ``mu`` by construction.
-        fsm_floor_factor: Multiplier on ``<E_1(mu)^2>`` for the analytic
-            folded-spectrum floor on the loss figure, or ``None`` for a loss
-            with no such floor.
-        basis: The basis of the model's residual for the interpretability
-            pipeline.
+        fsm_floor_factor: Number of residual terms the folded-spectrum
+            loss sums, which scales the analytic floor on the loss figure,
+            or ``None`` for a loss with no such floor.
+        basis: The basis of the model's residual (``"nambu"``, ``2N``
+            entries; ``"chiral"``, ``N``), used by the interpretability
+            pipeline and to normalise the floor.
     """
 
     plot_label: str

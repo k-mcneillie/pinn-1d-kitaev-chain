@@ -96,8 +96,10 @@ handful of exact labels buys over a pure physics residual. It has the same
 `SirenPINN` backbone and Rayleigh-quotient energy as `Nambu`; only the loss
 differs (labels and an anneal, against the four-term pin). Its
 `fsm_floor_factor` is 1.0, the Nambu single-term folded-spectrum floor
-$\langle E_1^2 \rangle$; the chiral loss sums two residual terms,
-$\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$, so its factor is 2.0.
+$\langle E_1^2 \rangle / 2N$; the chiral loss sums two residual terms,
+$\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$, each averaged over $N$
+entries, so its factor is 2.0 and its floor $2\langle E_1^2 \rangle / N$.
+Both averages run over the preset's `regions`.
 
 ### The study defaults
 

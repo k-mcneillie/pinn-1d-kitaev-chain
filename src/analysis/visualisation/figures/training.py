@@ -99,7 +99,7 @@ def plot_loss_history(
             color=SLATE,
             lw=1.2,
             ls=(0, (1, 1)),
-            label=r"analytic floor $\langle E_1^2\rangle$",
+            label="analytic floor (fsm)",
         )
     axes[1].set_yscale("log")
     axes[1].set_title("Components")

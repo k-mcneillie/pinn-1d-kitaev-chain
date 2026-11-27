@@ -5,6 +5,7 @@ See README.md, Design notes: save_figures.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -14,9 +15,13 @@ import torch
 
 from kitaev import EigenpairModel, FigureSpec, Problem
 from trainkit import TrainingHistory
+from trainkit.sampling import SamplingRegion
 
 from .evaluation import fsm_convergence_floor
 from .report import save_run_figures
+
+#: Midpoints per region when averaging over the training mixture.
+_POINTS_PER_REGION = 200
 
 
 class FigurePreset(Protocol):
@@ -27,6 +32,7 @@ class FigurePreset(Protocol):
         problem: The chain the model was trained on.
         figures: The figures' labels and annotations.
         mu_grid: The ``mu`` grid of the sweeps.
+        regions: The training ``mu`` mixture, for the loss figure's floor.
     """
 
     @property
@@ -47,6 +53,11 @@ class FigurePreset(Protocol):
     @property
     def mu_grid(self) -> npt.NDArray[np.float64]:
         """The sweeps' ``mu`` grid."""
+        ...
+
+    @property
+    def regions(self) -> Sequence[SamplingRegion]:
+        """The training ``mu`` mixture."""
         ...
 
     def adapt(self, model: torch.nn.Module) -> EigenpairModel:
@@ -133,11 +144,17 @@ def save_figures(
     if out_dir is None:
         out_dir = run.session.path("figures", preset.name, f"seed_{run.seed}")
     hamiltonian = preset.problem.hamiltonian()
-    floor = (
-        fsm_convergence_floor(hamiltonian, preset.mu_grid, factor=spec.fsm_floor_factor)
-        if spec.fsm_floor_factor is not None
-        else None
-    )
+    floor = None
+    if spec.fsm_floor_factor is not None:
+        mu, weights = _mixture_quadrature(preset.regions)
+        per_site = 2 if spec.basis == "nambu" else 1
+        floor = fsm_convergence_floor(
+            hamiltonian,
+            mu,
+            factor=spec.fsm_floor_factor,
+            components=per_site * preset.problem.n_sites,
+            weights=weights,
+        )
     return save_run_figures(
         adapter=preset.adapt(run.model).to(run.device),
         history=run.history,
@@ -152,3 +169,15 @@ def save_figures(
         structural_fold=spec.structural_fold,
         device=run.device,
     )
+
+
+def _mixture_quadrature(
+    regions: Sequence[SamplingRegion],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return midpoints and weights, summing to one, for a mixture of intervals."""
+    total = sum(region.weight for region in regions)
+    fraction = (np.arange(_POINTS_PER_REGION) + 0.5) / _POINTS_PER_REGION
+    mu = np.concatenate([r.low + (r.high - r.low) * fraction for r in regions])
+    share = [r.weight / (total * _POINTS_PER_REGION) for r in regions]
+    weights = np.repeat(share, _POINTS_PER_REGION)
+    return mu, weights

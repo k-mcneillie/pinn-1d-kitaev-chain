@@ -13,9 +13,11 @@ import torch
 
 import analysis.visualisation.run_figures as run_figures
 from analysis import save_figures
+from analysis.visualisation import fsm_convergence_floor
 from kitaev import FigureSpec, Problem
 from siren_lowest import Chiral, SemiSupervised
 from trainkit import TrainingHistory, TwoPhaseConfig
+from trainkit.sampling import SamplingRegion
 
 matplotlib.use("Agg")
 
@@ -100,3 +102,34 @@ def test_save_figures_passes_the_spec_and_floor(
     assert second["floor_value"] is None and second["model_label"] == "no floor"
     assert second["weight_key"] is None
     assert second["out_dir"] == tmp_path / "figures" / "semi_supervised" / "seed_3"
+
+
+def test_save_figures_floor_is_per_component_over_the_training_mixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        run_figures, "save_run_figures", lambda **kwargs: calls.append(kwargs) or {}
+    )
+    problem = Problem(n_sites=4)
+    chiral = Chiral(problem, mu_grid=np.linspace(-4.0, 4.0, 6))
+    nambu = SemiSupervised(problem, mu_grid=np.linspace(-4.0, 4.0, 6))
+    save_figures(_run(chiral, tmp_path))
+    save_figures(_run(nambu, tmp_path))
+
+    hamiltonian = problem.hamiltonian()
+    for call, preset, factor, components in (
+        (calls[0], chiral, 2.0, 4),
+        (calls[1], nambu, 1.0, 8),
+    ):
+        mu, weights = run_figures._mixture_quadrature(preset.regions)
+        mean_e1_sq = fsm_convergence_floor(hamiltonian, mu, weights=weights)
+        assert call["floor_value"] == pytest.approx(factor * mean_e1_sq / components)
+
+
+def test_mixture_quadrature_weights_each_region_by_its_share() -> None:
+    regions = (SamplingRegion(0.0, 1.0, 1.0), SamplingRegion(2.0, 4.0, 3.0))
+    mu, weights = run_figures._mixture_quadrature(regions)
+    assert weights.sum() == pytest.approx(1.0)
+    assert np.average(mu < 1.0, weights=weights) == pytest.approx(0.25)
+    assert mu.min() > 0.0 and mu.max() < 4.0

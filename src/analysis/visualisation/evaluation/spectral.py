@@ -172,25 +172,34 @@ def fsm_convergence_floor(
     mu_samples: npt.NDArray[np.float64],
     *,
     factor: float = 1.0,
+    components: int = 1,
+    weights: npt.NDArray[np.float64] | None = None,
 ) -> float:
-    """Analytic lower bound the folded-spectrum loss term approaches.
+    """Return the value the logged folded-spectrum loss term approaches.
 
-    ``||H psi||^2`` is minimised over the unit sphere by the lowest state,
-    giving ``E_1(mu)^2``; averaged over the training mu distribution this
-    is the value the ``fsm`` component flattens onto once the energy is
-    right. The chiral loss sums ``||h v||^2 + ||h^T u||^2``, each with the
-    same ``sigma_1(mu)^2 = E_1(mu)^2`` floor, so pass ``factor=2`` there.
+    The floor is ``factor * <E_1(mu)^2> / components``, averaged over the
+    training ``mu`` distribution. See README.md, Design notes:
+    fsm_convergence_floor.
 
     Args:
         hamiltonian: The exact Hamiltonian.
-        mu_samples: A representative sample of the training mu
-            distribution.
-        factor: Multiplier on ``<E_1(mu)^2>`` (``2`` for the chiral loss,
-            ``1`` for the Nambu folded-spectrum losses).
+        mu_samples: Points of the training ``mu`` distribution, shape
+            ``(n,)``.
+        factor: Number of residual terms the loss sums (``2`` for the
+            chiral loss, ``1`` for the Nambu folded-spectrum losses).
+        components: Entries each residual vector is averaged over (``2N``
+            in the Nambu basis, ``N`` in the chiral basis).
+        weights: Non-negative weight of each point, shape ``(n,)``; equal
+            weights when omitted.
 
     Returns:
-        ``factor * mean(E_1(mu)^2)`` over ``mu_samples``.
+        ``factor * average(E_1(mu)^2, weights) / components``.
+
+    Raises:
+        ValueError: If ``components`` is not positive.
     """
+    if components < 1:
+        raise ValueError(f"components must be positive; got {components}.")
     split_index = hamiltonian.n_sites
     e1 = np.array(
         [
@@ -198,7 +207,7 @@ def fsm_convergence_floor(
             for mu in np.asarray(mu_samples, dtype=float)
         ]
     )
-    return float(factor * np.mean(e1**2))
+    return float(factor * np.average(e1**2, weights=weights) / components)
 
 
 def sweep_mu_reflection(

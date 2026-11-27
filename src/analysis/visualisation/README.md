@@ -61,8 +61,11 @@ and history, the hand-over epoch (`run.split_epoch`), and on the preset the
 chain, the `mu` grid, the adapter and the `kitaev.FigureSpec` (legend
 label, loss components, annealing weight, structural fold, floor factor).
 The analytic folded-spectrum floor on the loss figure is
-`fsm_convergence_floor(problem.hamiltonian(), mu_grid,
-factor=figures.fsm_floor_factor)`, omitted when the factor is `None`.
+`fsm_convergence_floor` averaged over the preset's training `regions` (200
+midpoints per region, weighted by the region's share), with
+`factor=figures.fsm_floor_factor` and `components` the residual's entry
+count ($2N$ for `basis="nambu"`, $N$ for `"chiral"`). It is omitted when the
+factor is `None`.
 
 By default the figures go to `figures/<preset name>/seed_<seed>/` in the
 run's session, the layout the comparison script and the interpretability
