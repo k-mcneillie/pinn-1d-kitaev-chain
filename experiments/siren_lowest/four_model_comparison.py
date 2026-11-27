@@ -6,7 +6,7 @@ identical two-phase *structure* (AdamW warm-up then L-BFGS fine-tune), and
 the shared :class:`BdGEvaluationProbe` metric set plus a mu-reflection
 residual.
 
-The AdamW epoch budget is set *per model* (``Recipe.adam_epochs``), each to
+The AdamW epoch budget is set *per model* (each preset's ``two_phase``), each to
 its own convergence plateau from the ``--budget-sweep`` pilot. A single
 shared budget would guard against "model X only won because it trained
 longer"; that objection does not apply here, because every model reaches
@@ -24,7 +24,7 @@ pools, the evaluation grid, the full optimiser spec, and per-model
 architecture (layer list, parameter counts, buffers) go out as ``sesh``
 model / dataset cards; per-run outcomes go via ``log_metrics``; the six
 standard figures per (model, seed) are rendered by
-:func:`analysis.visualisation.save_run_figures`; a tidy CSV and a per-model
+:func:`analysis.save_figures`; a tidy CSV and a per-model
 median / IQR / worst-seed / pass-rate summary are also written. The CSV lives
 in the session
 directory, so a run never overwrites an earlier one and the
@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import math
 import platform
 from dataclasses import replace
@@ -98,37 +99,25 @@ import numpy as np
 import torch
 from _harness import (
     DELTA,
-    FULL_BATCH,
-    FULL_REGIONS,
-    HALF_BATCH,
-    HALF_REGIONS,
-    LABELLED_BATCH,
     MU_GRID,
-    N_LABELLED_TRAIN,
-    N_LABELLED_VAL,
+    PRESETS,
     PROBLEM,
-    RECIPES,
-    SMOKE_LABELLED_BATCH,
-    SMOKE_N_LABELLED_TRAIN,
-    SMOKE_N_LABELLED_VAL,
     SUMMARY_COL,
     TRANSITION,
-    TWO_PHASE_BASE,
     N,
-    Recipe,
     T,
-    default_two_phase,
-    save_run_artefacts,
+    group_by,
+    load_adapter,
+    save_checkpoint,
     seed_agg,
-    steps_per_epoch,
     topo_density_maes,
-    train,
     write_csv,
 )
 from _recipe_cards import CARDS
 from accelerate import Accelerator
 from sesh import Session
 
+from analysis import save_figures
 from analysis.visualisation import (
     build_model_error_band,
     plot_model_comparison,
@@ -145,7 +134,13 @@ from analysis.visualisation import (
     sweep_spectrum,
     sweep_wavefunctions,
 )
-from trainkit import TwoPhaseConfig
+from siren_lowest import EigenpairPreset, SemiSupervised
+from siren_lowest.presets.defaults import (
+    SMOKE_TWO_PHASE,
+    study_trainer,
+    study_two_phase,
+)
+from trainkit import TrainerConfig, TwoPhaseConfig, train
 from trainkit.sampling import SamplingRegion
 
 # A seed "passes" if it clears both bars at once: energy MAE over the full
@@ -315,16 +310,12 @@ def model_metadata(model: torch.nn.Module) -> dict[str, Any]:
     }
 
 
-def optimiser_metadata(smoke: bool, adam_epochs: int | None = None) -> dict[str, Any]:
+def optimiser_metadata(trainer: TrainerConfig, tp: TwoPhaseConfig) -> dict[str, Any]:
     """The complete two-phase optimiser spec (see run_two_phase).
 
-    ``adam_epochs`` overrides the AdamW phase length for this card, so a
-    per-model :attr:`Recipe.adam_epochs` is reflected accurately. It is
-    ignored under ``smoke``.
+    ``tp`` is the model's own schedule, so its per-model AdamW budget is
+    reflected accurately.
     """
-    tp = default_two_phase(smoke)
-    if adam_epochs is not None and not smoke:
-        tp = replace(tp, adam_epochs=adam_epochs)
     return {
         "strategy": (
             "two-phase (run_two_phase): AdamW warm-up, then L-BFGS fine-tune "
@@ -338,7 +329,7 @@ def optimiser_metadata(smoke: bool, adam_epochs: int | None = None) -> dict[str,
             "betas": "(0.9, 0.999) [torch default]",
             "eps": "1e-8 [torch default]",
             "lr_scheduler": f"CosineAnnealingLR(T_max={max(1, tp.adam_epochs)})",
-            "grad_clip_norm": TWO_PHASE_BASE.grad_clip_norm,
+            "grad_clip_norm": trainer.grad_clip_norm,
             "train_loader": "streaming (mode=infinite): fresh batch every step",
         },
         "phase2_lbfgs": {
@@ -370,18 +361,37 @@ def optimiser_metadata(smoke: bool, adam_epochs: int | None = None) -> dict[str,
 MODEL_ORDER = ("semi_supervised", "nambu_baseline", "structural_nambu", "chiral")
 
 
+def base_schedule(smoke: bool) -> TwoPhaseConfig:
+    """The shared schedule at the study's default AdamW budget, or its smoke copy.
+
+    It is the base the ``--budget-sweep`` budgets replace and the budget
+    logged as ``adam_epochs``; each model trains at its preset's own budget.
+    """
+    tp = study_two_phase()
+    return replace(tp, **SMOKE_TWO_PHASE) if smoke else tp
+
+
+def study_presets(smoke: bool) -> dict[str, EigenpairPreset]:
+    """Every preset at its run-of-record budget, or at the smoke budget."""
+    return {name: p.smoke() if smoke else p for name, p in PRESETS.items()}
+
+
 # --------------------------------------------------------------------------
 # sesh cards
 # --------------------------------------------------------------------------
-def log_dataset_cards(session: Session, *, smoke: bool) -> None:
+def log_dataset_cards(
+    session: Session, presets: dict[str, EigenpairPreset], *, adam_epochs: int
+) -> None:
     """One exhaustive card per data source used, each in its own sub_folder.
 
     ``sesh`` writes every dataset card to ``<sub_folder>/dataset_card.md``,
     so each card here gets a distinct ``data_artifacts/<slug>`` sub_folder
-    or they would overwrite one another.
+    or they would overwrite one another. ``presets`` is
+    :func:`study_presets`; ``adam_epochs`` the shared base budget.
     """
-    tp = default_two_phase(smoke)
-    steps = steps_per_epoch(smoke)
+    half, full = presets["structural_nambu"], presets["nambu_baseline"]
+    labelled = presets["semi_supervised"]
+    assert isinstance(labelled, SemiSupervised)
     shared = {
         "domain_transition": "|mu| = 2t (independent of Delta)",
         "units": "energies and mu in units of the hopping t",
@@ -393,18 +403,18 @@ def log_dataset_cards(session: Session, *, smoke: bool) -> None:
         ),
         "evaluation_grid": eval_grid_metadata(),
     }
-    for slug, regions, batch, domain, blurb in (
+    for slug, regions, loaders, domain, blurb in (
         (
             "kitaev-collocation-half-domain",
-            HALF_REGIONS,
-            HALF_BATCH,
+            half.regions,
+            half.loaders,
             "[0.05, 4] t  (folded models; mu < 0 is the exact structural image)",
             "SirenPINNChiral and SirenPINNNambuFolded train on the folded half-domain.",
         ),
         (
             "kitaev-collocation-full-domain",
-            FULL_REGIONS,
-            FULL_BATCH,
+            full.regions,
+            full.loaders,
             "[-4, 4] t  (two-sided models with no mu-fold)",
             "Mirror of the half-domain mixture for the two-sided models "
             "(SirenPINN, including the semi-supervised model's label-free "
@@ -420,18 +430,18 @@ def log_dataset_cards(session: Session, *, smoke: bool) -> None:
                 "domain": domain,
                 "train_sampler": sampling_metadata(
                     regions,
-                    batch_size=batch,
-                    steps_per_epoch=steps,
-                    adam_epochs=tp.adam_epochs,
+                    batch_size=loaders.batch_size,
+                    steps_per_epoch=loaders.steps_per_epoch,
+                    adam_epochs=adam_epochs,
                 ),
                 "validation_pool": frozen_pool_metadata(
                     regions,
-                    batch,
+                    loaders.val_size,
                     purpose="validation-loss curve / checkpoint selection",
                 ),
                 "lbfgs_pool": frozen_pool_metadata(
                     regions,
-                    2 * batch,
+                    loaders.lbfgs_size,
                     purpose="stationary objective for the L-BFGS phase",
                 ),
             },
@@ -446,9 +456,8 @@ def log_dataset_cards(session: Session, *, smoke: bool) -> None:
 
     # The one labelled source: consumed only by semi_supervised, drawn from
     # the same FULL_REGIONS mixture as the two-sided collocation card.
-    n_train = SMOKE_N_LABELLED_TRAIN if smoke else N_LABELLED_TRAIN
-    n_val = SMOKE_N_LABELLED_VAL if smoke else N_LABELLED_VAL
-    label_batch = SMOKE_LABELLED_BATCH if smoke else LABELLED_BATCH
+    n_train, n_val = labelled.n_labelled_train, labelled.n_labelled_val
+    label_batch = labelled.labelled_batch_size
     session.log_dataset_card(
         name="kitaev-labelled-full-domain",
         sub_folder="data_artifacts/kitaev-labelled-full-domain",
@@ -492,21 +501,22 @@ _STANDARD_FIGURES = (
 
 def log_model_card(
     session: Session,
-    recipe: Recipe,
+    preset: EigenpairPreset,
     seeds: list[int],
     *,
     smoke: bool,
-    adam_epochs: int | None = None,
 ) -> None:
     """One exhaustive card per model, each in its own sub_folder.
 
     ``sesh`` writes every model card to ``<sub_folder>/model_card.md``, so
     each card here gets a distinct ``model_artifacts/<model>`` sub_folder
-    or they would overwrite one another.
+    or they would overwrite one another. ``preset`` carries the model's
+    own schedule, already at the smoke budget under ``smoke``.
     """
-    model = recipe.build_model()
-    card = CARDS[recipe.name]
-    if recipe.name == "semi_supervised":
+    model = preset.build_model()
+    card = CARDS[preset.name]
+    two_sided = min(r.low for r in preset.regions) < 0
+    if preset.name == "semi_supervised":
         regime = "semi-supervised (few exact eigh labels + label-free physics residual)"
         dataset_card = [
             "kitaev-labelled-full-domain",
@@ -516,12 +526,12 @@ def log_model_card(
         regime = "label-free / unsupervised"
         dataset_card = (
             "kitaev-collocation-full-domain"
-            if recipe.two_sided
+            if two_sided
             else "kitaev-collocation-half-domain"
         )
     session.log_model_card(
-        name=recipe.name,
-        sub_folder=f"model_artifacts/{recipe.name}",
+        name=preset.name,
+        sub_folder=f"model_artifacts/{preset.name}",
         architecture=card.architecture,
         parameters={**card.static_parameters, **model_metadata(model)},
         intended_use=card.intended_use,
@@ -530,11 +540,11 @@ def log_model_card(
         training_metadata={
             "regime": regime,
             "loss": card.loss,
-            "optimiser": optimiser_metadata(smoke, adam_epochs),
+            "optimiser": optimiser_metadata(preset.trainer, preset.two_phase),
             "dataset_card": dataset_card,
             "evaluation": {
                 "probe": "BdGEvaluationProbe on linspace(-4, 4, 240), every 50 epochs",
-                "adapter": type(recipe.build_adapt(model)).__name__,
+                "adapter": type(preset.adapt(model)).__name__,
                 "metrics": [
                     "probe_e_mae (+ topological / trivial split)",
                     "probe_edge_mae (combined particle+hole weight, 2 outer sites/end)",
@@ -597,41 +607,32 @@ def _tail_decades(series: list[float], frac: float = 0.25) -> float:
 
 
 def run_one(
-    recipe: Recipe,
+    preset: EigenpairPreset,
     seed: int,
     *,
-    smoke: bool,
     session: Session,
-    two_phase: TwoPhaseConfig | None = None,
     artefact_tag: str | None = None,
+    **overrides: Any,
 ) -> dict:
     """Train one (model, seed) under the shared config; return a metric row.
 
     Args:
-        recipe: The model recipe to run.
+        preset: The model to run, at the smoke budget for a smoke run.
         seed: Random seed for this run.
-        smoke: Use the tiny wiring-check budget.
         session: The run's :class:`sesh.Session`.
-        two_phase: Override the two-phase schedule. Defaults to the smoke
-            or full schedule per ``smoke``. Used by the budget sweep to
-            vary only the AdamW epoch count.
         artefact_tag: Extra path segment between the model name and
             ``seed_<seed>`` for the checkpoint and figure directories, so
             repeated (model, seed) runs at different settings do not
             collide. The budget sweep passes ``"adam_<budget>"``; the
             default (``None``) keeps the plain ``<model>/seed_<seed>``
             layout the interpretability notebook expects.
+        **overrides: Flat config overrides for :func:`trainkit.train`; the
+            budget sweep passes ``adam_epochs``.
     """
-    two_phase = two_phase or default_two_phase(smoke)
-    run = train(
-        recipe,
-        seed=seed,
-        two_phase=two_phase,
-        base_config=TWO_PHASE_BASE,
-        session=session,
-        smoke=smoke,
-    )
-    trained, adapter, history, device = run.model, run.adapter, run.history, run.device
+    run = train(preset, seed=seed, session=session, **overrides)
+    trained, history, device = run.model, run.history, run.device
+    adapter = preset.adapt(trained).to(device)
+    two_phase = run.two_phase
 
     # Provenance: the returned model is the final-epoch state; these columns
     # record when the best validation loss fell and whether the budget was
@@ -649,7 +650,7 @@ def run_one(
         adapter, device=device
     )
 
-    resid_series = history.get(f"train_{recipe.residual_key}", history["train_loss"])
+    resid_series = history.get(f"train_{preset.residual_key}", history["train_loss"])
     var_tail_decades = _tail_decades(resid_series)
     infidelity_tail_decades = _tail_decades(history["probe_subspace_infidelity"])
     converged = (
@@ -660,20 +661,13 @@ def run_one(
     # One checkpoint + figure set per (model, seed), or per (model, tag,
     # seed) when artefact_tag is set (the budget sweep).
     artefact_seg = (
-        (recipe.name,) if artefact_tag is None else (recipe.name, artefact_tag)
+        (preset.name,) if artefact_tag is None else (preset.name, artefact_tag)
     )
-    save_run_artefacts(
-        run,
-        recipe,
-        session,
-        artefact_seg,
-        seed=seed,
-        split_epoch=two_phase.adam_epochs,
-        model_label=recipe.plot_label,
-    )
+    save_checkpoint(run, *artefact_seg)
+    save_figures(run, session.path("figures", *artefact_seg, f"seed_{seed}"))
 
     row = {
-        "model": recipe.name,
+        "model": preset.name,
         "seed": seed,
         "e_mae_full": history["probe_e_mae"][-1],
         "e_mae_topological": history["probe_e_mae_topological"][-1],
@@ -696,7 +690,7 @@ def run_one(
         "epochs": final_epoch,
         "wall_seconds": round(run.wall_seconds, 1),
         # provenance / convergence
-        "restore_best": TWO_PHASE_BASE.restore_best,
+        "restore_best": run.trainer.restore_best,
         "completed": final_epoch >= expected_epochs,
         "final_epoch": final_epoch,
         "best_val_epoch": best_val_epoch,
@@ -712,7 +706,7 @@ def run_one(
         step=seed,
     )
     session.info(
-        f"[{recipe.name} seed {seed}] "
+        f"[{preset.name} seed {seed}] "
         f"E MAE topo {row['e_mae_topological']:.3e} / triv "
         f"{row['e_mae_trivial']:.3e} | infid {row['subspace_infidelity_mean']:.3e} "
         f"| edge {row['edge_mae']:.3e} | refl {row['reflection_residual']:.2e} "
@@ -743,7 +737,7 @@ def run_budget_sweep(
 
     Args:
         session: The run's :class:`sesh.Session`.
-        models: Model recipe names to sweep.
+        models: Model names to sweep.
         seeds: Seeds per (model, budget).
         budgets: AdamW epoch counts to try.
         smoke: Use the tiny wiring-check L-BFGS tail and batch sizes.
@@ -752,28 +746,23 @@ def run_budget_sweep(
         One metric row per (model, budget, seed), each tagged with
         ``adam_epochs``.
     """
-    base = default_two_phase(smoke)
+    presets = study_presets(smoke)
     rows: list[dict] = []
-    for model_name in models:
-        recipe = RECIPES[model_name]
-        for budget in budgets:
-            two_phase = replace(base, adam_epochs=budget)
-            for seed in seeds:
-                row = run_one(
-                    recipe,
-                    seed,
-                    smoke=smoke,
-                    session=session,
-                    two_phase=two_phase,
-                    artefact_tag=f"adam_{budget}",
-                )
-                row["adam_epochs"] = budget
-                rows.append(row)
-                session.info(
-                    f"[sweep {recipe.name} budget {budget} seed {seed}] "
-                    f"E MAE triv {row['e_mae_trivial']:.3e} | "
-                    f"infid {row['subspace_infidelity_mean']:.3e}"
-                )
+    for name, budget, seed in itertools.product(models, budgets, seeds):
+        row = run_one(
+            presets[name],
+            seed,
+            session=session,
+            artefact_tag=f"adam_{budget}",
+            adam_epochs=budget,
+        )
+        row["adam_epochs"] = budget
+        rows.append(row)
+        session.info(
+            f"[sweep {name} budget {budget} seed {seed}] "
+            f"E MAE triv {row['e_mae_trivial']:.3e} | "
+            f"infid {row['subspace_infidelity_mean']:.3e}"
+        )
     return rows
 
 
@@ -796,7 +785,6 @@ def rerender_seed_wavefunctions(
     two_sided = bool(MU_GRID.min() < 0)
     written: list[Path] = []
     for name in models:
-        recipe = RECIPES[name]
         model_figs = session_dir / "figures" / name
         if not model_figs.is_dir():
             continue
@@ -805,14 +793,9 @@ def rerender_seed_wavefunctions(
             checkpoint = (session_dir / "checkpoints" / rel).with_suffix(".pt")
             if not checkpoint.exists():
                 continue
-            model = recipe.build_model()
-            model.load_state_dict(
-                torch.load(checkpoint, map_location=device, weights_only=True)
-            )
-            model.eval()
             written.append(
                 rerender_wavefunctions(
-                    adapter=recipe.build_adapt(model).to(device),
+                    adapter=load_adapter(PRESETS[name], checkpoint, device=device),
                     hamiltonian=hamiltonian,
                     out_dir=seed_dir,
                     two_sided=two_sided,
@@ -838,7 +821,7 @@ def render_comparison_figures(
 
     Args:
         session_dir: A comparison run's session directory.
-        models: Recipe names to include, in plot order. Every seed
+        models: Model names to include, in plot order. Every seed
             checkpoint found on disk for each is used.
         device: Device for the model forward passes.
 
@@ -856,9 +839,9 @@ def render_comparison_figures(
     repr_checkpoint: dict[str, tuple[object, int]] = {}
     seed_checkpoints: dict[str, list[Any]] = {}
     for name in models:
-        recipe = RECIPES[name]
+        preset = PRESETS[name]
         checkpoints = load_seed_checkpoints(
-            recipe.build_model, session_dir / "checkpoints" / name, device=device
+            preset.build_model, session_dir / "checkpoints" / name, device=device
         )
         if not checkpoints:
             print(f"skip {name}: no checkpoints under {session_dir}")
@@ -866,14 +849,14 @@ def render_comparison_figures(
         seed_checkpoints[name] = checkpoints
         sweeps = [
             sweep_spectrum(
-                recipe.build_adapt(model).to(device),
+                preset.adapt(model).to(device),
                 hamiltonian,
                 MU_GRID,
                 device=device,
             )
             for model in checkpoints
         ]
-        bands.append(build_model_error_band(recipe.plot_label, sweeps))
+        bands.append(build_model_error_band(preset.figures.plot_label, sweeps))
         # The waterfall shows one seed; pick the one whose energy error is
         # nearest the seed-wise median so it is not an unlucky outlier.
         seed_error = np.array([float(np.mean(s.abs_error)) for s in sweeps])
@@ -892,23 +875,23 @@ def render_comparison_figures(
             sweep_low_spectrum(hamiltonian, MU_GRID, n_levels=4),
             hopping=T,
             predicted=spectra_repr[fan_model],  # type: ignore[arg-type]
-            model_label=RECIPES[fan_model].plot_label,
+            model_label=PRESETS[fan_model].figures.plot_label,
             save_path=paths["spectral_fan"],
         )
 
     dense_mu = np.linspace(float(MU_GRID.min()), float(MU_GRID.max()), 160)
     for name in models:
-        recipe = RECIPES[name]
+        preset = PRESETS[name]
         if name not in repr_checkpoint:
             continue
         model, idx = repr_checkpoint[name]
         wf = sweep_wavefunctions(
-            recipe.build_adapt(model).to(device),
+            preset.adapt(model).to(device),
             hamiltonian,
             list(dense_mu),
             device=device,
         )
-        label = f"{recipe.plot_label} (seed {idx})"
+        label = f"{preset.figures.plot_label} (seed {idx})"
         key = f"waterfall_{name}"
         paths[key] = out_dir / f"{key}.png"
         plot_wavefunction_waterfall(
@@ -930,10 +913,10 @@ def render_comparison_figures(
     # invariant pair density rho_n/2 collapses onto the exact curve.
     seed_fans = [
         sweep_seed_densities(
-            [RECIPES[name].build_adapt(m).to(device) for m in seed_checkpoints[name]],
+            [PRESETS[name].adapt(m).to(device) for m in seed_checkpoints[name]],
             hamiltonian,
             dense_mu,
-            model_label=RECIPES[name].plot_label,
+            model_label=PRESETS[name].figures.plot_label,
             device=device,
         )
         for name in models
@@ -973,9 +956,7 @@ def summarise(rows: list[dict]) -> str:
         "pair_density_mae_topo",
         "raw_density_mae_topo",
     ]
-    by_model: dict[str, list[dict]] = {}
-    for r in rows:
-        by_model.setdefault(r["model"], []).append(r)
+    by_model = {model: group for (model,), group in group_by(rows, "model").items()}
 
     sub = "median [q25, q75] max"
     lines = [
@@ -1021,9 +1002,7 @@ def summarise_budget_sweep(rows: list[dict]) -> str:
         "raw_density_mae_topo",
         "var_tail_decades",
     ]
-    groups: dict[tuple[str, int], list[dict]] = {}
-    for r in rows:
-        groups.setdefault((r["model"], r["adam_epochs"]), []).append(r)
+    groups = group_by(rows, "model", "adam_epochs")
 
     cols = "  ".join(f"{m:>{SUMMARY_COL}}" for m in metrics)
     lines = [f"{'model':<18} {'adam_epochs':>11} {cols}   converged"]
@@ -1048,7 +1027,7 @@ def main() -> list[dict]:
         "--models",
         nargs="+",
         default=list(MODEL_ORDER),
-        choices=sorted(RECIPES),
+        choices=sorted(PRESETS),
         help="subset / reorder the models; default is the full journey order",
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
@@ -1117,8 +1096,8 @@ def main() -> list[dict]:
                 "t": T,
                 "delta": DELTA,
                 "budget_sweep": list(budgets),
-                "lbfgs_epochs": default_two_phase(args.smoke).lbfgs_epochs,
-                "restore_best": TWO_PHASE_BASE.restore_best,
+                "lbfgs_epochs": base_schedule(args.smoke).lbfgs_epochs,
+                "restore_best": study_trainer().restore_best,
                 "seeds": args.seeds,
                 "smoke": args.smoke,
             }
@@ -1137,15 +1116,9 @@ def main() -> list[dict]:
         print(f"budget-sweep rows: {out}")
         return rows
 
-    base_tp = default_two_phase(args.smoke)
-
-    def _model_tp(recipe: Recipe) -> TwoPhaseConfig:
-        """Two-phase config for one model: its own AdamW budget, shared rest."""
-        if args.smoke or recipe.adam_epochs is None:
-            return base_tp
-        return replace(base_tp, adam_epochs=recipe.adam_epochs)
-
-    budget_by_model = {n: _model_tp(RECIPES[n]).adam_epochs for n in args.models}
+    base_tp = base_schedule(args.smoke)
+    presets = study_presets(args.smoke)
+    budget_by_model = {n: presets[n].two_phase.adam_epochs for n in args.models}
     session.info(
         f"models={args.models} seeds={args.seeds} smoke={args.smoke} "
         f"(adam {budget_by_model}, lbfgs {base_tp.lbfgs_epochs})"
@@ -1160,34 +1133,19 @@ def main() -> list[dict]:
                 f"{k}={v}" for k, v in budget_by_model.items()
             ),
             "lbfgs_epochs": base_tp.lbfgs_epochs,
-            "restore_best": TWO_PHASE_BASE.restore_best,
+            "restore_best": study_trainer().restore_best,
             "seeds": args.seeds,
             "smoke": args.smoke,
         }
     )
-    log_dataset_cards(session, smoke=args.smoke)
+    log_dataset_cards(session, presets, adam_epochs=base_tp.adam_epochs)
 
     rows = []
     for model_name in args.models:
-        recipe = RECIPES[model_name]
-        model_tp = _model_tp(recipe)
-        log_model_card(
-            session,
-            recipe,
-            args.seeds,
-            smoke=args.smoke,
-            adam_epochs=model_tp.adam_epochs,
-        )
+        preset = presets[model_name]
+        log_model_card(session, preset, args.seeds, smoke=args.smoke)
         for seed in args.seeds:
-            rows.append(
-                run_one(
-                    recipe,
-                    seed,
-                    smoke=args.smoke,
-                    session=session,
-                    two_phase=model_tp,
-                )
-            )
+            rows.append(run_one(preset, seed, session=session))
 
     out = args.out or (session_dir / "four_model_comparison.csv")
     write_csv(rows, out)

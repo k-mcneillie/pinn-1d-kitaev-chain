@@ -1,6 +1,8 @@
-"""Tests for the four-model comparison script's recipes and scoring helpers."""
+"""Tests for the four-model comparison script's presets and scoring helpers."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import _harness
 import four_model_comparison as fmc
@@ -46,22 +48,39 @@ def _row(model: str, e_mae: float, infidelity: float, **extra: object) -> dict:
     return row
 
 
-def test_model_order_lists_every_recipe_once() -> None:
-    assert sorted(fmc.MODEL_ORDER) == sorted(fmc.RECIPES)
-
-
-def test_every_model_is_scored_at_the_final_epoch() -> None:
-    # The fixed-budget protocol: no early stopping, no best-validation
-    # rollback, for every recipe alike (semi_supervised included).
-    assert _harness.TWO_PHASE_BASE.restore_best is False
-    assert _harness.TWO_PHASE_BASE.patience is None
+def test_model_order_lists_every_preset_once() -> None:
+    assert list(fmc.MODEL_ORDER) == list(fmc.PRESETS)
+    assert all(fmc.PRESETS[name].name == name for name in fmc.MODEL_ORDER)
 
 
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
-def test_recipe_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> None:
-    recipe = fmc.RECIPES[name]
+def test_every_model_is_scored_at_the_final_epoch(name: str) -> None:
+    # The fixed-budget protocol: no early stopping, no best-validation
+    # rollback, for every preset alike (semi_supervised included).
+    trainer = fmc.PRESETS[name].trainer
+    assert trainer.restore_best is False
+    assert trainer.patience is None
+
+
+def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> None:
+    full = fmc.study_presets(smoke=False)
+    smoke = fmc.study_presets(smoke=True)
+
+    assert {n: p.two_phase.adam_epochs for n, p in full.items()} == {
+        "semi_supervised": 4000,
+        "nambu_baseline": 9000,
+        "structural_nambu": 9000,
+        "chiral": 12000,
+    }
+    assert all(p.two_phase == fmc.base_schedule(smoke=True) for p in smoke.values())
+    assert fmc.base_schedule(smoke=False).adam_epochs == 9000
+
+
+@pytest.mark.parametrize("name", fmc.MODEL_ORDER)
+def test_preset_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> None:
+    preset = fmc.PRESETS[name]
     torch.manual_seed(0)
-    adapter = recipe.build_adapt(recipe.build_model())
+    adapter = preset.adapt(preset.build_model())
 
     energy, psi = adapter(torch.linspace(-4.0, 4.0, 5)[:, None])
 
@@ -71,16 +90,35 @@ def test_recipe_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> Non
 
 
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
-def test_recipe_loss_gives_a_finite_scalar_on_its_model(name: str) -> None:
-    recipe = fmc.RECIPES[name]
+def test_preset_loss_gives_a_finite_scalar_on_its_model(name: str) -> None:
+    preset = fmc.PRESETS[name].smoke()
     torch.manual_seed(0)
-    model = recipe.build_model()
-    loss_fn = recipe.build_loss(_harness.SMOKE_TWO_PHASE)
+    model = preset.build_model()
+    loss_fn = preset.build_loss(preset.two_phase)
     total, metrics = loss_fn(model, (torch.rand(8, 1) * 4.0,), 0)
 
     assert total.shape == ()
     assert torch.isfinite(total)
-    assert set(recipe.component_keys) <= set(metrics)
+    assert set(preset.figures.component_keys) <= set(metrics)
+    assert preset.residual_key in metrics
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_load_adapter_restores_the_weights_in_the_checkpoint_dtype(
+    tmp_path: Path, dtype: torch.dtype
+) -> None:
+    preset = fmc.PRESETS["chiral"]
+    torch.manual_seed(0)
+    model = preset.build_model().to(dtype)
+    checkpoint = tmp_path / "seed_0.pt"
+    torch.save(model.state_dict(), checkpoint)
+
+    adapter = _harness.load_adapter(preset, checkpoint)
+    mu = torch.linspace(-4.0, 4.0, 5, dtype=dtype)[:, None]
+
+    assert next(adapter.parameters()).dtype == dtype
+    assert not any(m.training for m in adapter.children())
+    assert torch.equal(adapter(mu)[1], preset.adapt(model)(mu)[1])
 
 
 def test_tail_decades_is_zero_for_short_flat_or_non_positive_series() -> None:
@@ -107,7 +145,7 @@ def test_topo_density_maes_vanish_for_the_exact_eigenvector() -> None:
 
 def test_state_dict_sha256_tracks_the_weights() -> None:
     torch.manual_seed(0)
-    model = fmc.RECIPES["chiral"].build_model()
+    model = fmc.PRESETS["chiral"].build_model()
     digest = fmc._state_dict_sha256(model)
 
     assert fmc._state_dict_sha256(model) == digest

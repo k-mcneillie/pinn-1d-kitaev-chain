@@ -1,8 +1,8 @@
-"""Provenance text for each model's ``sesh`` model card.
+"""Provenance text for each model's ``sesh`` model card, keyed by preset name.
 
 Consumed only by :func:`four_model_comparison.log_model_card`. Kept apart
-from the recipes in ``_harness.py`` so the behaviour of each model and the
-prose that documents it can each be read without the other.
+from the presets in ``siren_lowest.presets`` so the behaviour of each model
+and the prose that documents it can each be read without the other.
 """
 
 from __future__ import annotations
@@ -10,7 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from _harness import FULL_BATCH, LABELLED_BATCH, N_LABELLED_TRAIN, N_LABELLED_VAL, N
+from _harness import N
+
+from siren_lowest import SemiSupervised
+
+#: The semi-supervised preset at the study's defaults, for its label counts.
+_SEMI = SemiSupervised()
 
 
 @dataclass(frozen=True)
@@ -283,10 +288,10 @@ CARDS: dict[str, ModelCard] = {
                 "loss_ph  (== var identically; Xi H Xi = -H, Xi orthogonal)",
             ],
             "data": {
-                "labelled_train": N_LABELLED_TRAIN,
-                "labelled_val": N_LABELLED_VAL,
-                "labelled_batch": LABELLED_BATCH,
-                "label_free_per_step": FULL_BATCH,
+                "labelled_train": _SEMI.n_labelled_train,
+                "labelled_val": _SEMI.n_labelled_val,
+                "labelled_batch": _SEMI.labelled_batch_size,
+                "label_free_per_step": _SEMI.loaders.batch_size,
                 "labels": "exact eigh (mu, E, psi), sign-continuity gauge-fixed",
                 "region_mixture": "FULL_REGIONS (same as the other two-sided models)",
             },
