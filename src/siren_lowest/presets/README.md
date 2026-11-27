@@ -70,8 +70,8 @@ still sharpening when the budget ran out.
 
 ### The four presets
 
-Each `name` is the recipe key of `experiments/siren_lowest/_harness.py`, so
-CSV rows and artefact paths are unchanged.
+Each `name` is the key the experiment scripts used before the presets existed,
+so CSV rows and artefact paths are unchanged.
 
 | Preset | `name` | Model, outputs | Loss | Adapter | Domain | AdamW epochs |
 |---|---|---|---|---|---|---|

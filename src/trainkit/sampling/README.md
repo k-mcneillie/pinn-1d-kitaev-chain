@@ -88,7 +88,8 @@ by the sum of the weights of every region in the same scheme, so weights need
 not sum to one, and a region can be added without rebalancing the others.
 
 The study's region mixtures live with their callers (`HALF_REGIONS` and
-`FULL_REGIONS` in `experiments/siren_lowest/_harness.py`, and the per-notebook mixtures).
+`FULL_REGIONS` in `siren_lowest/presets/loaders.py`, and `SVD_REGIONS` in the
+`siren_spectrum` preset).
 The training domain of the study is $-4t < \mu < 4t$.
 
 ### MuSampler
@@ -109,8 +110,7 @@ and the last region also takes the remainder $n - \sum_i n_i$, so the batch
 always has exactly $n$ rows. Each region is sampled uniformly, and the
 concatenated batch is shuffled so that a consumer sees a mixed batch rather
 than one ordered by region. Tensors are created on the CPU in the default
-dtype (`experiments/siren_lowest/_harness.py`'s `default_dtype` relies on that for
-float64 runs).
+dtype (`trainkit.preset.default_dtype` relies on that for float64 runs).
 
 ### frozen and stream
 

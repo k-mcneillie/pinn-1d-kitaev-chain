@@ -169,7 +169,7 @@ src/
 experiments/
   siren_lowest/    four_model_comparison.py (five-seed reference run),
                    chiral_n_sweep.py (system-size sweep), _harness.py (study
-                   parameters, the four recipes, loaders, training and
+                   constants, the preset map, checkpoints and
                    scoring) and _recipe_cards.py (provenance for each card).
   siren_spectrum/  chiral_svd_spectrum.py (the full-SVD model).
 notebooks/         One directory per package: kitaev/ (exact solution and
