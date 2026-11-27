@@ -14,8 +14,8 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `rerender_wavefunctions` | Redraws the wavefunction grid from a saved run | `report.py` |
 | `use_house_style`, `PALETTE` | The shared matplotlib style and colours | `style.py` |
 | `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style.py` |
-| `sweep_spectrum`, `sweep_wavefunction_grid`, ... | The sweeps and their result dataclasses | `evaluation/` |
-| `plot_loss_history`, `plot_energy_sweep`, ... | The standard figures | `figures/` |
+| `sweep_spectrum`, `sweep_wavefunction_grid`, `sweep_svd_spectrum`, ... | The sweeps and their result dataclasses | `evaluation/` |
+| `plot_loss_history`, `plot_energy_sweep`, `plot_full_spectrum`, ... | The standard and full-SVD figures | `figures/` |
 | `build_wavefunction_movie`, `animate_seed_fan`, ... | The animations | `animation/` |
 
 The sub-packages' own tables and design notes are in

@@ -14,6 +14,8 @@ or a sweep dataclass, and returns a matplotlib `Figure`.
 | `plot_wavefunction_grid` | Particle/hole densities at probe `mu` | `wavefunctions.py` |
 | `plot_wavefunction_waterfall`, `plot_pair_density_waterfall` | Densities over `mu` and site | `wavefunctions.py` |
 | `plot_seed_density_dispersion_maps`, `plot_seed_density_slices`, `plot_seed_edge_weight_envelope` | A seed ensemble's spread | `seeds.py` |
+| `plot_full_spectrum`, `plot_det_sign` | A full-SVD model's `2N` levels over exact; `sign det h` and `sigma_min` | `spectrum_svd.py` |
+| `plot_majorana_densities`, `plot_frame_reproducibility` | The two end-mode densities; the inter-seed density and frame dispersions | `spectrum_svd.py` |
 
 `common.py` holds the private helpers the modules share: saving, the
 density heatmap and the rolling median.
@@ -29,6 +31,7 @@ density heatmap and the rolling median.
 
 ```bash
 pytest tests/analysis/visualisation/test_figures.py tests/analysis/visualisation/test_seed_density.py
+pytest tests/analysis/visualisation/test_spectrum_svd.py
 ```
 
 ## Design notes
@@ -122,3 +125,11 @@ A per-`mu` error sweep wiggles by up to an order of magnitude
 between neighbouring grid points; smoothing the *plotted* median over
 a few points lets the trivial-vs-topological trend read without
 touching the underlying data or the band.
+
+### The full-SVD figures
+
+`spectrum_svd.py` draws what only a full-SVD model produces, from the
+sweeps of `evaluation/svd.py` (see its README, Design notes: The full-SVD
+figures). The script `experiments/siren_spectrum/chiral_svd_spectrum.py`
+and the notebook `notebooks/siren_spectrum/chiral-svd-experiment.ipynb`
+share them. They save at 200 dpi by default, the script's resolution.

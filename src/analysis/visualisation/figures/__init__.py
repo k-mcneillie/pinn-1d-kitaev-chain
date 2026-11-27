@@ -15,6 +15,12 @@ from .spectrum import (
     plot_mu_reflection,
     plot_spectral_fan,
 )
+from .spectrum_svd import (
+    plot_det_sign,
+    plot_frame_reproducibility,
+    plot_full_spectrum,
+    plot_majorana_densities,
+)
 from .training import plot_loss_history, plot_probe_history
 from .wavefunctions import (
     plot_pair_density_waterfall,
@@ -23,9 +29,13 @@ from .wavefunctions import (
 )
 
 __all__ = [
+    "plot_det_sign",
     "plot_eigenvector_agreement",
     "plot_energy_sweep",
+    "plot_frame_reproducibility",
+    "plot_full_spectrum",
     "plot_loss_history",
+    "plot_majorana_densities",
     "plot_model_comparison",
     "plot_mu_reflection",
     "plot_pair_density_waterfall",
