@@ -22,6 +22,16 @@ from .models import (
     apply_mu_fold,
 )
 from .params import make_params, split_params
+from .presets import (
+    FNO,
+    DeepONet,
+    Functional,
+    Objective,
+    OperatorPreset,
+    Refinement,
+    Supervised,
+    TwoScaleFNO,
+)
 from .refinement import (
     augmented_block,
     folded_energy,
@@ -32,23 +42,31 @@ from .sampling import OperatorParamSampler, exact_singular_pair
 from .spectral import SpectralConv1d
 
 __all__ = [
+    "FNO",
     "ChannelMLP",
     "ChiralDeepONet",
     "ChiralFNO1d",
     "ChiralOperatorFSMLoss",
     "ChiralOperatorRefinementLoss",
     "ChiralOperatorSupervisedLoss",
+    "DeepONet",
     "FNOBlock1d",
     "FNOStack1d",
+    "Functional",
     "ModifiedMLP",
+    "Objective",
     "OperatorCase",
     "OperatorCaseScore",
     "OperatorEvaluationProbe",
     "OperatorParamSampler",
+    "OperatorPreset",
     "OperatorScorer",
     "OperatorToBdGAdapter",
+    "Refinement",
     "SoftGating",
     "SpectralConv1d",
+    "Supervised",
+    "TwoScaleFNO",
     "TwoScaleFNO1d",
     "apply_mu_fold",
     "augmented_block",
