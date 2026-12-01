@@ -16,6 +16,8 @@ or a sweep dataclass, and returns a matplotlib `Figure`.
 | `plot_seed_density_dispersion_maps`, `plot_seed_density_slices`, `plot_seed_edge_weight_envelope` | A seed ensemble's spread | `seeds.py` |
 | `plot_full_spectrum`, `plot_det_sign` | A full-SVD model's `2N` levels over exact; `sign det h` and `sigma_min` | `spectrum_svd.py` |
 | `plot_majorana_densities`, `plot_frame_reproducibility` | The two end-mode densities; the inter-seed density and frame dispersions | `spectrum_svd.py` |
+| `plot_gauge_gap_scaling` | A seed ensemble's gauge gap against chain length `N`, with a fit and a predicted decay | `scaling.py` |
+| `plot_budget_plateau` | A seed ensemble's gauge gap against the AdamW budget at one `N` | `scaling.py` |
 
 `common.py` holds the private helpers the modules share: saving, the
 density heatmap and the rolling median.
@@ -32,6 +34,8 @@ density heatmap and the rolling median.
 ```bash
 pytest tests/analysis/visualisation/test_figures.py tests/analysis/visualisation/test_seed_density.py
 pytest tests/analysis/visualisation/test_spectrum_svd.py
+pytest tests/analysis/visualisation/test_scaling.py
+python -m analysis.visualisation.figures.scaling
 ```
 
 ## Design notes
@@ -133,3 +137,26 @@ sweeps of `evaluation/svd.py` (see its README, Design notes: The full-SVD
 figures). The script `experiments/siren_spectrum/chiral_svd_spectrum.py`
 and the notebook `notebooks/siren_spectrum/chiral-svd-experiment.ipynb`
 share them. They save at 200 dpi by default, the script's resolution.
+
+### plot_gauge_gap_scaling
+
+The system-size figure of `experiments/siren_lowest/chiral_n_sweep.py`.
+Per model it plots the seed median of the gauge gap (the raw minus the pair
+density MAE) against `N` on a log axis, with an IQR band and worst-seed
+markers, beside the parameter-free prediction
+`propto exp(-2N/xi)`, `2/xi = 2 ln((t+Delta)/(t-Delta))`, which has no free
+parameter beyond the run's own `Delta`. The prediction is anchored at the
+smallest-`N` median of `anchor_model`; the caller computes
+`predicted_slope`, so the physics stays with the thread.
+
+Each model also gets a dashed log-linear fit through its medians. Rungs at
+or below the run's numerical noise floor (float32 or float64) are left out
+of that fit: the signal vanishing there, exactly where predicted, is itself
+part of the result, and fitting it would only add a spurious flat tail.
+
+### plot_budget_plateau
+
+The plateau control for the scaling figure: the seed-median gauge gap
+against the AdamW budget at the ladder's largest `N`. A flat line over the
+last two budgets shows the trend in `plot_gauge_gap_scaling` reflects the
+physics rather than undertraining of the largest chains.
