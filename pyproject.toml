@@ -110,8 +110,7 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 # DOC is a separate rule family (pydoclint), so it is named beside D.
 "tests/**" = ["D", "DOC"]
-# Until the phase 7 rewrite of the experiment scripts lands.
-"experiments/**" = ["D", "DOC"]
+# Notebook helpers are cell-local; their docstrings are not checked.
 "notebooks/**" = ["D", "DOC"]
 
 [tool.ruff.lint.flake8-bugbear]

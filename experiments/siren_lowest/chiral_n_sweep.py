@@ -1,15 +1,15 @@
-"""System-size ladder: the gauge-confined density error against chain length N.
+r"""System-size ladder: the gauge-confined density error against chain length N.
 
 Trains ``chiral`` and ``structural_nambu`` at several ``N`` and writes, per
 (N, model, seed), the energy, infidelity and density errors and their gauge gap.
 See README.md.
 
     python experiments/siren_lowest/chiral_n_sweep.py --float64
-    python experiments/siren_lowest/chiral_n_sweep.py \\
+    python experiments/siren_lowest/chiral_n_sweep.py \
         --n-values 10 20 40 --seeds 0 1 2
-    python experiments/siren_lowest/chiral_n_sweep.py \\
+    python experiments/siren_lowest/chiral_n_sweep.py \
         --figures-only results/logs/<session>
-    python experiments/siren_lowest/chiral_n_sweep.py --scaling-figure \\
+    python experiments/siren_lowest/chiral_n_sweep.py --scaling-figure \
         results/logs/<session>/chiral_n_sweep.csv
     python experiments/siren_lowest/chiral_n_sweep.py --budget-sweep --float64
 """

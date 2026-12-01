@@ -33,7 +33,17 @@ COLOURS = {"chiral": PALETTE["coral"], "structural_nambu": PALETTE["ink"]}
 
 
 def _read_rows(csv_path: Path) -> list[dict[str, str]]:
-    """Read a sweep CSV, raising ``ValueError`` if it has no rows."""
+    """Return the rows of a sweep CSV.
+
+    Args:
+        csv_path: The CSV to read.
+
+    Returns:
+        One mapping per row, keyed by column name.
+
+    Raises:
+        ValueError: If the CSV has no rows.
+    """
     with open(csv_path, newline="") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:

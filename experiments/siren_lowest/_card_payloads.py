@@ -24,7 +24,7 @@ __all__ = [
 
 
 def _allocate_counts(regions: tuple[SamplingRegion, ...], batch_size: int) -> list[int]:
-    """Split a batch over regions as ``MuSampler`` does: floor by weight, rest last."""
+    """Return the per-region counts of a batch, split as ``MuSampler`` does."""
     total = sum(r.weight for r in regions)
     counts = [int(batch_size * r.weight / total) for r in regions]
     counts[-1] += batch_size - sum(counts)
@@ -32,7 +32,7 @@ def _allocate_counts(regions: tuple[SamplingRegion, ...], batch_size: int) -> li
 
 
 def _phase_of(low: float, high: float) -> str:
-    """Classify an interval relative to the transition at ``|mu| = 2t``."""
+    """Return the phase of an interval relative to the transition at ``|mu| = 2t``."""
     if max(abs(low), abs(high)) < TRANSITION:
         return "topological"
     if min(abs(low), abs(high)) >= TRANSITION and low * high >= 0:
@@ -146,7 +146,7 @@ def eval_grid_metadata() -> dict[str, Any]:
 
 
 def _layer_specs(model: torch.nn.Module) -> list[str]:
-    """List a SIREN's layers, then its heads, one line each."""
+    """Return a SIREN's layers, then its heads, one line each."""
     specs = []
     for sine in model.net:  # Sequential of SineLayer
         lin = sine.linear

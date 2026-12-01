@@ -1,4 +1,4 @@
-"""Matched-conditions, multi-seed comparison of the four Kitaev-chain models.
+r"""Matched-conditions, multi-seed comparison of the four Kitaev-chain models.
 
 Trains each model to its own plateau under one evaluation harness, writes
 cards, checkpoints, figures and a CSV, and prints a seed summary. See README.md.
@@ -6,9 +6,9 @@ cards, checkpoints, figures and a CSV, and prints a seed summary. See README.md.
 Usage:
     python experiments/siren_lowest/four_model_comparison.py --smoke
     python experiments/siren_lowest/four_model_comparison.py --seeds 0 1 2 3 4
-    python experiments/siren_lowest/four_model_comparison.py --budget-sweep \\
+    python experiments/siren_lowest/four_model_comparison.py --budget-sweep \
         --models chiral structural_nambu --seeds 0 1
-    python experiments/siren_lowest/four_model_comparison.py --figures-only \\
+    python experiments/siren_lowest/four_model_comparison.py --figures-only \
         results/logs/<session>
 """
 

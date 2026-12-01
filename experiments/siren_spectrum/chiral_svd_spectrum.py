@@ -1,4 +1,4 @@
-"""Full-SVD chiral PINN: the whole BdG spectrum and the individual Majoranas.
+r"""Full-SVD chiral PINN: the whole BdG spectrum and the individual Majoranas.
 
 Trains the ``ChiralSVD`` preset (``SirenPINNChiralFull`` + ``ChiralSVDLoss``)
 on the 1-D Kitaev chain (``N = 20``) and reports, per seed:
@@ -21,20 +21,20 @@ per-triple density dispersion (expected ~0) with the gauge-dependent frame
 dispersion.
 
     python experiments/siren_spectrum/chiral_svd_spectrum.py
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 1 2 \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 1 2 \
         --epochs 3000
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
         --gauge-weight 1e-3
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
         --reweight-eps 1e-2
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
         --curriculum-triples 2
-    python experiments/siren_spectrum/chiral_svd_spectrum.py \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --sigma-source rayleigh --seeds 0
-    python experiments/siren_spectrum/chiral_svd_spectrum.py \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --sigma-source rayleigh --float64
     python experiments/siren_spectrum/chiral_svd_spectrum.py --smoke
-    python experiments/siren_spectrum/chiral_svd_spectrum.py \\
+    python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --figures-only results/logs/<session>
 """
 
@@ -70,7 +70,18 @@ def train_one(
     dtype: torch.dtype = torch.float32,
     **overrides: Any,
 ) -> tuple[dict[str, Any], torch.nn.Module]:
-    """Train one seed, save its checkpoint and figures; return its row and model."""
+    """Train one seed and save its checkpoint and figures.
+
+    Args:
+        preset: The preset to train.
+        seed: The training seed.
+        session: The session that receives logs, checkpoint and figures.
+        dtype: The default dtype during training.
+        **overrides: Flat config overrides passed to ``trainkit.train``.
+
+    Returns:
+        The seed's CSV row and the trained model.
+    """
     if dtype == torch.float64:
         session.info("training in float64")
     epochs = overrides.get("adam_epochs", preset.two_phase.adam_epochs)
@@ -125,12 +136,18 @@ def train_one(
 
 
 def summarise(rows: list[dict[str, Any]]) -> str:
-    """Median over seeds of the headline columns.
+    """Return the median over seeds of the headline columns as a table.
 
     The physical near-zero criteria (topological subspace infidelity,
     ``sigma_1 / sigma_2``, Majorana localisation) lead; the raw spectrum
     MAE and its near-zero split follow as reference, since below the
-    finite-size splitting the latter measures precision, not physics.
+    finite-size splitting the latter measures precision rather than physics.
+
+    Args:
+        rows: One CSV row per seed.
+
+    Returns:
+        A two-line table: column names, then medians.
     """
     keys = (
         "infidelity_topological",
@@ -148,6 +165,11 @@ def summarise(rows: list[dict[str, Any]]) -> str:
 
 
 def main() -> list[dict[str, Any]]:
+    """Parse the command line, then train or re-render.
+
+    Returns:
+        The CSV rows written; empty for ``--figures-only``.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--figures-only",

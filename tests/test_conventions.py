@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
 # Trees whose modules must stay under the line cap.
-LINE_CAP_ROOTS = [SRC]
+LINE_CAP_ROOTS = [SRC, REPO / "experiments"]
 LINE_CAP = 300
 PACKAGES = sorted(p for p in SRC.rglob("__init__.py") if "__pycache__" not in p.parts)
 SECTION = re.compile(
