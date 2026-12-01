@@ -14,15 +14,28 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `rerender_wavefunctions` | Redraws the wavefunction grid from a saved run | `report.py` |
 | `use_house_style`, `PALETTE` | The shared matplotlib style and colours | `style.py` |
 | `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style.py` |
-| `sweep_spectrum`, `sweep_wavefunction_grid`, `sweep_svd_spectrum`, ... | The sweeps and their result dataclasses | `evaluation/` |
-| `plot_loss_history`, `plot_energy_sweep`, `plot_full_spectrum`, ... | The standard and full-SVD figures | `figures/` |
-| `build_wavefunction_movie`, `animate_seed_fan`, ... | The animations | `animation/` |
+| `SpectralSweep`, `LowSpectrumSweep`, `ModelErrorBand`, `MuReflectionSweep` | The spectrum sweeps' results | `evaluation/model.py` |
+| `WavefunctionSweep`, `SeedDensitySweep` | The density sweeps' results | `evaluation/model.py` |
+| `sweep_spectrum`, `sweep_low_spectrum`, `sweep_mu_reflection` | The spectrum sweeps | `evaluation/spectral.py` |
+| `build_model_error_band`, `fsm_convergence_floor`, `model_dtype` | Seed-ensemble error bands; the folded-spectrum loss floor; a model's dtype | `evaluation/spectral.py` |
+| `sweep_wavefunctions`, `sweep_wavefunction_grid`, `sweep_seed_densities` | The wavefunction sweeps | `evaluation/wavefunctions.py` |
+| `near_zero_pair_density`, `predicted_pair_density` | The gauge-invariant pair density, exact and predicted | `evaluation/wavefunctions.py` |
+| `sweep_svd_spectrum`, `sweep_majorana_densities`, `frame_dispersions` | The full-SVD sweeps | `evaluation/svd.py` |
+| `SVDSpectrumSweep`, `MajoranaDensitySweep` | The full-SVD sweeps' results | `evaluation/svd.py` |
+| `plot_loss_history`, `plot_probe_history` | Loss components and probe metrics against epoch | `figures/training.py` |
+| `plot_energy_sweep`, `plot_eigenvector_agreement`, `plot_mu_reflection`, `plot_spectral_fan` | The spectrum figures | `figures/spectrum.py` |
+| `plot_model_comparison` | Every model's energy error, with a trivial/topological bar | `figures/comparison.py` |
+| `plot_wavefunction_grid`, `plot_wavefunction_waterfall`, `plot_pair_density_waterfall` | The density figures | `figures/wavefunctions.py` |
+| `plot_seed_density_dispersion_maps`, `plot_seed_density_slices`, `plot_seed_edge_weight_envelope` | A seed ensemble's spread | `figures/seeds.py` |
+| `plot_full_spectrum`, `plot_det_sign`, `plot_majorana_densities`, `plot_frame_reproducibility` | The full-SVD figures | `figures/spectrum_svd.py` |
+| `MovieModel`, `WavefunctionMovie`, `build_wavefunction_movie`, `animate_wavefunction_residual` | The wavefunction movie: its inputs, frames and animation | `animation/movie.py` |
+| `animate_seed_fan`, `animate_spectrum` | A seed ensemble's densities over `mu`; the lowest exact levels | `animation/fans.py` |
+| `save_animation` | Writes an animation as a gif | `animation/common.py` |
 
-The sub-packages' own tables and design notes are in
-[evaluation/README.md](evaluation/README.md),
+The package root re-exports every public name of its three sub-packages.
+Their design notes are in [evaluation/README.md](evaluation/README.md),
 [figures/README.md](figures/README.md) and
-[animation/README.md](animation/README.md). The package root re-exports
-all of their public names.
+[animation/README.md](animation/README.md).
 
 ## How it fits
 
