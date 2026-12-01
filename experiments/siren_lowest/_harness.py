@@ -1,48 +1,41 @@
-"""The study's chain, presets, checkpoint helpers and scoring, shared by both scripts.
+"""The study's chain, presets and run artefacts, shared by both scripts.
 
-``four_model_comparison.py`` and ``chiral_n_sweep.py`` train the presets of
-``siren_lowest`` with ``trainkit.train``; see ``src/siren_lowest/presets/README.md``.
+See README.md; the presets are described in ``src/siren_lowest/presets/README.md``.
 """
 
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import torch
+from sesh import Session
 
-from analysis.visualisation import (
-    model_dtype,
-    near_zero_pair_density,
-    predicted_pair_density,
-)
+from analysis import save_figures
 from kitaev import EigenpairModel, Problem
 from siren_lowest import Chiral, EigenpairPreset, Nambu, SemiSupervised, Structural
-from siren_lowest.presets.defaults import MU_GRID
-from trainkit import Run
+from siren_lowest.presets.defaults import MU_GRID, SMOKE_TWO_PHASE, study_two_phase
+from trainkit import Run, TwoPhaseConfig, train
 
 __all__ = [
     "DELTA",
     "MU_GRID",
     "PRESETS",
     "PROBLEM",
-    "SUMMARY_COL",
     "TRANSITION",
     "N",
     "T",
-    "group_by",
+    "base_schedule",
     "load_adapter",
+    "open_session",
     "save_checkpoint",
-    "seed_agg",
-    "topo_density_maes",
+    "study_presets",
+    "train_and_save",
     "write_csv",
 ]
 
-# --------------------------------------------------------------------------
-# The study's chain and models
-# --------------------------------------------------------------------------
 #: The study's chain, the presets' default problem.
 PROBLEM = Problem()
 N = PROBLEM.n_sites
@@ -57,9 +50,44 @@ PRESETS: dict[str, EigenpairPreset] = {
 }
 
 
-# --------------------------------------------------------------------------
-# Checkpoints
-# --------------------------------------------------------------------------
+def study_presets(smoke: bool) -> dict[str, EigenpairPreset]:
+    """Return every preset at its run-of-record budget, or at the smoke budget.
+
+    Args:
+        smoke: Whether to apply the smoke budget.
+
+    Returns:
+        The presets by name, in the study's order.
+    """
+    return {name: p.smoke() if smoke else p for name, p in PRESETS.items()}
+
+
+def base_schedule(smoke: bool) -> TwoPhaseConfig:
+    """Return the shared schedule at the study's AdamW budget, or its smoke copy.
+
+    Args:
+        smoke: Whether to apply the smoke budget.
+
+    Returns:
+        The schedule a budget sweep varies and the ``adam_epochs`` a run logs.
+    """
+    tp = study_two_phase()
+    return replace(tp, **SMOKE_TWO_PHASE) if smoke else tp
+
+
+def open_session(name: str) -> Session:
+    """Open a ``sesh`` session under the repository's ``results/logs``.
+
+    Args:
+        name: The session name, the suffix of its timestamped directory.
+
+    Returns:
+        The open session, with MLflow disabled.
+    """
+    root = Path(__file__).resolve().parents[2] / "results" / "logs"
+    return Session(name=name, output_root=root, enable_mlflow=False)
+
+
 def save_checkpoint(run: Run[Any], *path: str) -> Path:
     """Save a run's final weights to ``checkpoints/<path...>/seed_<seed>.pt``.
 
@@ -73,6 +101,36 @@ def save_checkpoint(run: Run[Any], *path: str) -> Path:
     checkpoint = run.session.path("checkpoints", *path) / f"seed_{run.seed}.pt"
     torch.save(run.model.state_dict(), checkpoint)
     return checkpoint
+
+
+def train_and_save(
+    preset: EigenpairPreset,
+    seed: int,
+    *,
+    session: Session,
+    path: tuple[str, ...],
+    model_label: str | None = None,
+    **train_kwargs: Any,
+) -> tuple[Run[EigenpairPreset], EigenpairModel]:
+    """Train one preset, then save its checkpoint and its standard figures.
+
+    Args:
+        preset: The model to train.
+        seed: Random seed for the run.
+        session: The session the run logs to.
+        path: Segments under ``checkpoints/`` and ``figures/`` for this run's
+            artefacts; the figures go one level further, into ``seed_<seed>``.
+        model_label: Legend label of the figures; the preset's by default.
+        **train_kwargs: Passed on to :func:`trainkit.train`.
+
+    Returns:
+        ``(run, adapter)``: the trained run and its eigenpair model on ``run.device``.
+    """
+    run = train(preset, seed=seed, session=session, **train_kwargs)
+    save_checkpoint(run, *path)
+    out_dir = session.path("figures", *path, f"seed_{seed}")
+    save_figures(run, out_dir, model_label=model_label)
+    return run, preset.adapt(run.model).to(run.device)
 
 
 def load_adapter(
@@ -98,95 +156,6 @@ def load_adapter(
     model.load_state_dict(state)
     model.eval()
     return preset.adapt(model).to(device)
-
-
-# --------------------------------------------------------------------------
-# Scoring
-# --------------------------------------------------------------------------
-def topo_density_maes(
-    adapter: Any,
-    *,
-    problem: Problem = PROBLEM,
-    device: Any = "cpu",
-) -> tuple[float, float]:
-    """Return the topological-phase site-density errors, gauge-invariant and raw.
-
-    Both are MAEs over the ``|mu| < 2t`` points of ``MU_GRID`` with each
-    state unit-normalised: the projector diagonal onto ``span{psi, Xi psi}``
-    against the two smallest-``|E|`` exact eigenvectors, and the raw sector
-    densities against one ``eigh`` representative. See
-    ``src/siren_lowest/README.md``, Design notes.
-
-    Args:
-        adapter: An eigenpair model returning ``(energy, psi)``, ``psi`` of
-            shape ``(batch, 2 * n_sites)``.
-        problem: The chain the adapter was trained for.
-        device: Device of the adapter.
-
-    Returns:
-        ``(pair_density_mae, raw_density_mae)``.
-    """
-    adapter.eval()
-    n_sites = problem.n_sites
-    hamiltonian = problem.hamiltonian()
-    mu = MU_GRID[np.abs(MU_GRID) < problem.transition]
-    with torch.no_grad():
-        mu_tensor = torch.tensor(mu[:, None], dtype=model_dtype(adapter), device=device)
-        psi = adapter(mu_tensor)[1].detach().cpu().numpy()
-    psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
-
-    raw_gap = np.empty((mu.size, n_sites))
-    pair_gap = np.empty((mu.size, n_sites))
-    for i, m in enumerate(mu):
-        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
-        # projector diagonal (particle sector) vs one eigh representative
-        p_exact, _ = near_zero_pair_density(w, vecs, n_sites)
-        ref = vecs[:, n_sites] ** 2
-        p_pred, _ = predicted_pair_density(psi[i], n_sites)
-        pair_gap[i] = np.abs(p_pred - p_exact)
-        raw_gap[i] = np.abs(psi[i, :n_sites] ** 2 - ref[:n_sites]) + np.abs(
-            psi[i, n_sites:] ** 2 - ref[n_sites:]
-        )
-    return float(np.mean(pair_gap)), float(np.mean(raw_gap))
-
-
-# --------------------------------------------------------------------------
-# Reporting
-# --------------------------------------------------------------------------
-#: Column width for one ``seed_agg`` cell in the printed summaries.
-SUMMARY_COL = 40
-
-
-def group_by(rows: list[dict], *keys: str) -> dict[tuple[Any, ...], list[dict]]:
-    """Group metric rows by the values of ``keys``, in first-seen order.
-
-    Args:
-        rows: Metric rows, one per run.
-        *keys: Row keys to group on.
-
-    Returns:
-        A mapping from each tuple of key values to its rows.
-    """
-    groups: dict[tuple[Any, ...], list[dict]] = {}
-    for row in rows:
-        groups.setdefault(tuple(row[k] for k in keys), []).append(row)
-    return groups
-
-
-def seed_agg(rows: list[dict], key: str) -> str:
-    """Format ``median [q25, q75] max`` of ``key`` over ``rows``.
-
-    Args:
-        rows: Metric rows; a row without ``key`` (an older CSV, a budget-sweep
-            row) counts as ``nan``.
-        key: The metric to aggregate.
-
-    Returns:
-        The formatted cell.
-    """
-    a = np.asarray([r.get(key, float("nan")) for r in rows], dtype=float)
-    lo, hi = (float(x) for x in np.percentile(a, [25, 75]))
-    return f"{float(np.median(a)):.2e} [{lo:.2e}, {hi:.2e}] {a.max():.2e}"
 
 
 def write_csv(rows: list[dict], path: Path) -> None:

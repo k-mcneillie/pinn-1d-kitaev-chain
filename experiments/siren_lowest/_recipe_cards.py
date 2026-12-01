@@ -1,9 +1,4 @@
-"""Provenance text for each model's ``sesh`` model card, keyed by preset name.
-
-Consumed only by :func:`four_model_comparison.log_model_card`. Kept apart
-from the presets in ``siren_lowest.presets`` so the behaviour of each model
-and the prose that documents it can each be read without the other.
-"""
+"""The prose of each model's ``sesh`` card, by preset name. See README.md."""
 
 from __future__ import annotations
 
@@ -101,12 +96,11 @@ CARDS: dict[str, ModelCard] = {
     ),
     "chiral": ModelCard(
         architecture=(
-            "SIREN coordinate backbone; one head -> (u, v), the left/right "
-            "singular vectors of the smallest singular value of the real "
-            "N x N bidiagonal chiral block h(mu) (Majorana/BDI reduction, "
-            "Omega H Omega^dag = i [[0, h], [-h^T, 0]]). Energy = "
-            "Rayleigh-quotient singular value u^T h(mu) v. mu -> -mu folded "
-            "via h(-mu) = -D h(mu) D; +-E branch fixed by "
+            "SIREN coordinate backbone; one head -> (u, v), the left/right singular "
+            "vectors of the smallest singular value of the real N x N bidiagonal "
+            "chiral block h(mu) (Majorana/BDI reduction, Omega H Omega^dag = i [[0, "
+            "h], [-h^T, 0]]). Energy = Rayleigh-quotient singular value u^T h(mu) v. "
+            "mu -> -mu folded via h(-mu) = -D h(mu) D; +-E branch fixed by "
             "resolve_singular_branch at reconstruction."
         ),
         static_parameters={
@@ -258,10 +252,9 @@ CARDS: dict[str, ModelCard] = {
         limitations=[
             "Needs exact labels: N_LABELLED_TRAIN exact diagonalisations, "
             "gauge-fixed for sign continuity, are computed up front.",
-            "The psi label MSE only breaks the overall sign of psi; it does "
-            "not resolve the 2D topological-phase manifold ambiguity, so "
-            "per-mu topological eigenvectors remain under-determined with or "
-            "without labels.",
+            "The psi label MSE only breaks the overall sign of psi; it does not "
+            "resolve the 2D topological-phase manifold ambiguity, so per-mu "
+            "topological eigenvectors remain under-determined with or without labels.",
             "physics_weight anneals 0.01 -> 1.0 (over 1/3 of the AdamW "
             "epochs) -- a schedule to tune.",
             "The +-E branch is exact only on the labelled rows (via loss_e); "
@@ -299,9 +292,8 @@ CARDS: dict[str, ModelCard] = {
         description=(
             "SirenPINN + SemiSupervisedFSMLoss. A few exact labels anchor a "
             "Rayleigh-quotient energy and the global psi sign; a label-free "
-            "folded-spectrum residual (fsm + var) does the rest under one "
-            "annealed weight. Only ||psi|| = 1 is structural. Same backbone "
-            "as nambu_baseline."
+            "folded-spectrum residual (fsm + var) does the rest under one annealed "
+            "weight. Only ||psi|| = 1 is structural. Same backbone as nambu_baseline."
         ),
     ),
 }
