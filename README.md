@@ -168,9 +168,10 @@ src/
                    completed comparison run); imported by nothing in src/.
 experiments/
   siren_lowest/    four_model_comparison.py (five-seed reference run),
-                   chiral_n_sweep.py (system-size sweep), _harness.py (study
-                   constants, the preset map, checkpoints and
-                   scoring) and _recipe_cards.py (provenance for each card).
+                   chiral_n_sweep.py (system-size sweep), each its CLI and
+                   orchestration; _harness.py (presets, training, checkpoints),
+                   _scoring.py, _summaries.py, _rerender.py, _scaling.py and
+                   the card modules beside them (see its README.md).
   siren_spectrum/  chiral_svd_spectrum.py (the full-SVD model).
 notebooks/         One directory per package: kitaev/ (exact solution and
                    phase diagram), siren_lowest/ (one notebook per model on a
