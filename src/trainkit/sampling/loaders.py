@@ -66,7 +66,7 @@ class _Stream(IterableDataset[tuple[Tensor, ...]]):
 
 
 def _as_tuple(batch: Tensor | tuple[Tensor, ...]) -> tuple[Tensor, ...]:
-    """Wrap a single tensor in a one-element tuple; pass a tuple through."""
+    """Return a single tensor wrapped in a one-element tuple, or a tuple unchanged."""
     return batch if isinstance(batch, tuple) else (batch,)
 
 

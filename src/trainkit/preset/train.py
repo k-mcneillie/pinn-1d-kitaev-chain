@@ -192,6 +192,9 @@ def _make_accelerator(*, cpu: bool) -> Accelerator:
     """Build an accelerator, resetting accelerate's process-wide state if needed.
 
     See README.md, Design notes: train (Device).
+
+    Returns:
+        An accelerator on the CPU if ``cpu``, otherwise on the default device.
     """
     if PartialState._shared_state and (PartialState().device.type == "cpu") != cpu:
         AcceleratorState._reset_state(reset_partial_state=True)
@@ -207,6 +210,9 @@ def _resolve_configs(
     **overrides: Any,
 ) -> tuple[TrainerConfig, TwoPhaseConfig, LoaderConfig]:
     """Apply full configs, then flat overrides, to the preset's defaults.
+
+    Returns:
+        The resolved ``(trainer, two_phase, loaders)`` configs.
 
     Raises:
         TypeError: If an override names no routable config field.

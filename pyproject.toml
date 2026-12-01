@@ -81,6 +81,9 @@ line-length = 88
 target-version = "py312"
 
 [tool.ruff.lint]
+preview = true
+# Preview rules apply only when named, so the stable rules do not change.
+explicit-preview-rules = true
 select = [
     "E",   # Error
     "F",   # Pyflakes
@@ -92,9 +95,24 @@ select = [
     "N",   # PEP 8 naming
     "SIM", # Flake8-simplify
     "ARG", # Unused arguments
+    "D",   # pydocstyle, Google convention
+    "D401", # imperative summary
+    "DOC201", # Returns: section present
+    "DOC402", # Yields: section present
+    "DOC501", # Raises: section names each raised exception
 ]
 # N803/N806: the physics keeps its upper-case names (H_base, H_mu_diag, Xi).
 ignore = ["N806", "N803"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# DOC is a separate rule family (pydoclint), so it is named beside D.
+"tests/**" = ["D", "DOC"]
+# Until the phase 7 rewrite of the experiment scripts lands.
+"experiments/**" = ["D", "DOC"]
+"notebooks/**" = ["D", "DOC"]
 
 [tool.ruff.lint.flake8-bugbear]
 # Problem is a frozen dataclass, so one shared default instance is safe.

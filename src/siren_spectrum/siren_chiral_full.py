@@ -204,7 +204,7 @@ class ChiralFullToBdGAdapter(EigenpairModel):
         self.problem = problem
 
     def _smallest_pair(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Left/right singular vectors of the smallest singular value."""
+        """Return the left and right singular vectors of the smallest singular value."""
         u_mat, sigma, v_mat = self.model(x)
         k = torch.argmin(sigma, dim=1)
         index = k.reshape(-1, 1, 1).expand(-1, self.model.n_sites, 1)

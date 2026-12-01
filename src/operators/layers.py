@@ -1,6 +1,7 @@
 """One-dimensional Fourier neural operator layers.
 
-See README.md, Design notes: The FNO layers."""
+See README.md, Design notes: The FNO layers.
+"""
 
 from __future__ import annotations
 

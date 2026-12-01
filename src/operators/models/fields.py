@@ -18,7 +18,7 @@ def _scalar_channels(
 
 
 def _end_channels(mu: torch.Tensor, n_sites: int) -> list[torch.Tensor]:
-    """Left-end and right-end indicator channels over ``N`` sites."""
+    """Return the left-end and right-end indicator channels over ``N`` sites."""
     ends = mu.new_zeros(2, n_sites)
     ends[0, 0] = 1.0
     ends[1, -1] = 1.0
@@ -41,6 +41,9 @@ def _pair_from_output(
     ``u = R v`` with ``R : n -> N - 1 - n``: the chain's reflection gives
     ``R h R = h^T``, so the smallest pair satisfies ``u = +-R v`` exactly,
     and the losses do not depend on the sign of ``u``.
+
+    Returns:
+        ``(u, v)``, each of shape ``(B, N)`` and unit norm per row.
     """
     if tie_reflection:
         v = F.normalize(out[:, 0], p=2, dim=1, eps=1e-12)

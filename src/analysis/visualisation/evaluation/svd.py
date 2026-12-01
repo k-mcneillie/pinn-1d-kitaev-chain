@@ -17,7 +17,7 @@ from .spectral import model_dtype
 def _frame(
     model: torch.nn.Module, mu: npt.ArrayLike, device: torch.device | str
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Run ``model`` on a ``mu`` column in its own dtype, without gradients."""
+    """Return ``model(mu)`` for a ``mu`` column in the model's dtype, without grad."""
     x = torch.tensor(
         np.asarray(mu, dtype=float)[:, None], dtype=model_dtype(model), device=device
     )
@@ -70,7 +70,7 @@ def sweep_svd_spectrum(
 def _majorana_pair(
     u_col: np.ndarray, v_col: np.ndarray, exact_a: np.ndarray, exact_b: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Match a predicted density pair to the exact pair, then order it left first."""
+    """Return the predicted and exact density pairs, matched and ordered left first."""
     pred_a, pred_b = u_col, v_col
     if pred_a @ exact_a + pred_b @ exact_b < pred_a @ exact_b + pred_b @ exact_a:
         pred_a, pred_b = pred_b, pred_a

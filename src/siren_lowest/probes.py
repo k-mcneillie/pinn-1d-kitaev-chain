@@ -167,7 +167,7 @@ class BdGEvaluationProbe(Callback):
 
 
 def _safe_mean(values: npt.NDArray[np.float64], mask: npt.NDArray[np.bool_]) -> float:
-    """Mean of ``values[mask]``, or NaN if the mask selects nothing."""
+    """Return the mean of ``values[mask]``, or NaN if the mask selects nothing."""
     if not mask.any():
         return float("nan")
     return float(values[mask].mean())

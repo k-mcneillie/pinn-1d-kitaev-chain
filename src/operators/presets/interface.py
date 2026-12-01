@@ -172,7 +172,7 @@ class OperatorPreset(Preset):
 
 
 def _one_batch(sampler: Sampler, size: int) -> DataLoader | None:
-    """Draw ``size`` rows once and serve them as one unshuffled batch, if ``size``."""
+    """Return one unshuffled batch of ``size`` rows drawn once, or None if size <= 0."""
     if size <= 0:
         return None
     batch = sampler.sample(size)

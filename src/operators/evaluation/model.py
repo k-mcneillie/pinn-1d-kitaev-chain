@@ -118,5 +118,5 @@ class OperatorCaseScore:
 
 
 def _masked_mean(values: FloatArray, mask: npt.NDArray[np.bool_]) -> float:
-    """Mean of ``values[mask]``, or NaN if the mask is empty."""
+    """Return the mean of ``values[mask]``, or NaN if the mask is empty."""
     return float(values[mask].mean()) if mask.any() else float("nan")

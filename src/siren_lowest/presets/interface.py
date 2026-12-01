@@ -135,7 +135,7 @@ class EigenpairPreset(Preset):
     def _siren(
         self, cls: Callable[..., torch.nn.Module], n_outputs: int
     ) -> torch.nn.Module:
-        """Build one of the thread's SIRENs at this preset's architecture."""
+        """Return one of the thread's SIRENs built at this preset's architecture."""
         return cls(
             n_sites=n_outputs,
             hidden_features=self.hidden_features,
