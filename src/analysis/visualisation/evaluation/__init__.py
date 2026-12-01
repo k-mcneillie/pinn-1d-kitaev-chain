@@ -28,6 +28,7 @@ from .svd import (
     sweep_majorana_densities,
     sweep_svd_spectrum,
 )
+from .svd_metrics import det_sign_agreement, near_zero_criteria
 from .wavefunctions import (
     near_zero_pair_density,
     predicted_pair_density,
@@ -46,9 +47,11 @@ __all__ = [
     "SVDSpectrumSweep",
     "WavefunctionSweep",
     "build_model_error_band",
+    "det_sign_agreement",
     "frame_dispersions",
     "fsm_convergence_floor",
     "model_dtype",
+    "near_zero_criteria",
     "near_zero_pair_density",
     "predicted_pair_density",
     "sweep_low_spectrum",

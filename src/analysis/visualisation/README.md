@@ -22,6 +22,7 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `near_zero_pair_density`, `predicted_pair_density` | The gauge-invariant pair density, exact and predicted | `evaluation/wavefunctions.py` |
 | `sweep_svd_spectrum`, `sweep_majorana_densities`, `frame_dispersions` | The full-SVD sweeps | `evaluation/svd.py` |
 | `SVDSpectrumSweep`, `MajoranaDensitySweep` | The full-SVD sweeps' results | `evaluation/svd.py` |
+| `det_sign_agreement`, `near_zero_criteria` | Scalar pass criteria of a full-SVD model | `evaluation/svd_metrics.py` |
 | `plot_loss_history`, `plot_probe_history` | Loss components and probe metrics against epoch | `figures/training.py` |
 | `plot_energy_sweep`, `plot_eigenvector_agreement`, `plot_mu_reflection`, `plot_spectral_fan` | The spectrum figures | `figures/spectrum.py` |
 | `plot_model_comparison` | Every model's energy error, with a trivial/topological bar | `figures/comparison.py` |
