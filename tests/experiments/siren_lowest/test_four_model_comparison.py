@@ -1,4 +1,4 @@
-"""Tests for the four-model comparison script's presets and scoring helpers."""
+"""Tests for the four-model comparison script's presets and shared harness."""
 
 from __future__ import annotations
 
@@ -6,46 +6,14 @@ from pathlib import Path
 
 import _harness
 import four_model_comparison as fmc
-import numpy as np
 import pytest
 import torch
 
 
-class _ExactAdapter(torch.nn.Module):
-    """Returns the exact lowest non-negative eigenpair at the study's N."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.register_parameter("_dummy", torch.nn.Parameter(torch.zeros(1)))
-        self._hamiltonian = fmc.PROBLEM.hamiltonian()
-
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        energies, states = [], []
-        for mu in x.reshape(-1).tolist():
-            eigenvalues, eigenvectors = np.linalg.eigh(self._hamiltonian.build(mu))
-            energies.append(eigenvalues[fmc.N])
-            states.append(eigenvectors[:, fmc.N])
-        energy = torch.tensor(energies, dtype=x.dtype, device=x.device)
-        psi = torch.tensor(np.array(states), dtype=x.dtype, device=x.device)
-        return energy, psi
-
-
-def _row(model: str, e_mae: float, infidelity: float, **extra: object) -> dict:
-    row = {
-        "model": model,
-        "e_mae_full": e_mae,
-        "e_mae_topological": e_mae,
-        "subspace_infidelity_max": infidelity,
-        "subspace_infidelity_mean": infidelity,
-        "pair_density_mae_topo": 1e-3,
-        "raw_density_mae_topo": 2e-3,
-        "completed": True,
-        "converged": True,
-        "infidelity_tail_decades": 0.1,
-        "var_tail_decades": 0.1,
-    }
-    row.update(extra)
-    return row
+def test_the_notebook_imports_resolve() -> None:
+    # notebooks/analysis/{four-model-interpretability,model-animations}.ipynb
+    for name in ("MODEL_ORDER", "MU_GRID", "PROBLEM", "N", "T", "DELTA"):
+        assert hasattr(fmc, name)
 
 
 def test_model_order_lists_every_preset_once() -> None:
@@ -63,8 +31,8 @@ def test_every_model_is_scored_at_the_final_epoch(name: str) -> None:
 
 
 def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> None:
-    full = fmc.study_presets(smoke=False)
-    smoke = fmc.study_presets(smoke=True)
+    full = _harness.study_presets(smoke=False)
+    smoke = _harness.study_presets(smoke=True)
 
     assert {n: p.two_phase.adam_epochs for n, p in full.items()} == {
         "semi_supervised": 4000,
@@ -72,8 +40,10 @@ def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> No
         "structural_nambu": 9000,
         "chiral": 12000,
     }
-    assert all(p.two_phase == fmc.base_schedule(smoke=True) for p in smoke.values())
-    assert fmc.base_schedule(smoke=False).adam_epochs == 9000
+    assert all(
+        p.two_phase == _harness.base_schedule(smoke=True) for p in smoke.values()
+    )
+    assert _harness.base_schedule(smoke=False).adam_epochs == 9000
 
 
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
@@ -121,72 +91,8 @@ def test_load_adapter_restores_the_weights_in_the_checkpoint_dtype(
     assert torch.equal(adapter(mu)[1], preset.adapt(model)(mu)[1])
 
 
-def test_tail_decades_is_zero_for_short_flat_or_non_positive_series() -> None:
-    assert fmc._tail_decades([1.0] * 7) == 0.0
-    assert fmc._tail_decades([1.0] * 100) == pytest.approx(0.0)
-    assert fmc._tail_decades([0.0] * 100) == 0.0
+def test_write_csv_keeps_the_column_order_of_the_first_row(tmp_path: Path) -> None:
+    out = tmp_path / "nested" / "rows.csv"
+    _harness.write_csv([{"b": 1, "a": 2}, {"b": 3, "a": 4}], out)
 
-
-def test_tail_decades_measures_descent_over_the_final_quarter() -> None:
-    # Four decades over 100 points: the tail's two averaging windows are
-    # centred 19 points apart, i.e. 0.76 decades.
-    falling = [10.0 ** (-k / 25) for k in range(100)]
-
-    assert fmc._tail_decades(falling) == pytest.approx(0.76, abs=0.02)
-    assert fmc._tail_decades(falling[::-1]) == pytest.approx(-0.76, abs=0.02)
-
-
-def test_topo_density_maes_vanish_for_the_exact_eigenvector() -> None:
-    pair_mae, raw_mae = _harness.topo_density_maes(_ExactAdapter(), device="cpu")
-
-    assert pair_mae < 1e-6
-    assert raw_mae < 1e-6
-
-
-def test_state_dict_sha256_tracks_the_weights() -> None:
-    torch.manual_seed(0)
-    model = fmc.PRESETS["chiral"].build_model()
-    digest = fmc._state_dict_sha256(model)
-
-    assert fmc._state_dict_sha256(model) == digest
-    with torch.no_grad():
-        next(model.parameters()).add_(1.0)
-    assert fmc._state_dict_sha256(model) != digest
-
-
-def test_summarise_reports_seed_spread_and_pass_rate() -> None:
-    rows = [
-        _row("chiral", 1e-6, 1e-4),
-        _row("chiral", 2e-6, 1e-4),
-        _row("chiral", 1e-3, 1e-4),  # fails the energy bar
-        _row("structural_nambu", 1e-5, 0.5),  # fails the infidelity bar
-    ]
-
-    table = fmc.summarise(rows)
-
-    assert "median [q25, q75] max" in table
-    chiral_line = next(
-        line for line in table.splitlines() if line.startswith("chiral") and "/" in line
-    )
-    assert chiral_line.split()[1:4] == ["3/3", "3/3", "2/3"]
-    nambu_line = next(
-        line
-        for line in table.splitlines()
-        if line.startswith("structural_nambu") and "/" in line
-    )
-    assert nambu_line.split()[3] == "0/1"
-
-
-def test_summarise_budget_sweep_has_one_line_per_model_and_budget() -> None:
-    rows = [
-        _row("chiral", 1e-6, 1e-4, adam_epochs=1000),
-        _row("chiral", 1e-6, 1e-4, adam_epochs=2000, converged=False),
-        _row("chiral", 1e-6, 1e-4, adam_epochs=2000),
-    ]
-
-    lines = fmc.summarise_budget_sweep(rows).splitlines()
-
-    assert len(lines) == 3
-    assert lines[1].split()[:2] == ["chiral", "1000"]
-    assert lines[2].split()[:2] == ["chiral", "2000"]
-    assert lines[2].endswith("1/2")
+    assert out.read_text().splitlines() == ["b,a", "1,2", "3,4"]

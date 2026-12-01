@@ -4,6 +4,7 @@ See README.md, Design notes: The standard figures.
 """
 
 from .comparison import plot_model_comparison
+from .scaling import plot_budget_plateau, plot_gauge_gap_scaling
 from .seeds import (
     plot_seed_density_dispersion_maps,
     plot_seed_density_slices,
@@ -29,11 +30,13 @@ from .wavefunctions import (
 )
 
 __all__ = [
+    "plot_budget_plateau",
     "plot_det_sign",
     "plot_eigenvector_agreement",
     "plot_energy_sweep",
     "plot_frame_reproducibility",
     "plot_full_spectrum",
+    "plot_gauge_gap_scaling",
     "plot_loss_history",
     "plot_majorana_densities",
     "plot_model_comparison",

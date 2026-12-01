@@ -1,0 +1,171 @@
+"""System-size figures: a seed ensemble's gauge gap against ``N`` and against budget."""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.figure import Figure
+
+from ..style import SLATE, TEAL, use_house_style
+from .common import _save
+
+
+def _iqr(values: Sequence[float]) -> tuple[float, float]:
+    """Return ``(Q1, Q3)`` of ``values``, or ``(v, v)`` for a single value."""
+    if len(values) < 2:
+        return values[0], values[0]
+    q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
+    return q1, q3
+
+
+def plot_gauge_gap_scaling(
+    gaps: Mapping[str, Mapping[int, Mapping[int, float]]],
+    *,
+    predicted_slope: float,
+    pairing: float,
+    noise_floor: float,
+    anchor_model: str,
+    colours: Mapping[str, str] | None = None,
+    save_path: str | Path | None = None,
+    dpi: int = 300,
+) -> Figure:
+    """Plot each model's seed-median gauge gap against ``N`` beside a predicted decay.
+
+    See README.md, Design notes: plot_gauge_gap_scaling.
+
+    Args:
+        gaps: ``gaps[model][n_sites][seed]``, the gauge gap of one run.
+        predicted_slope: The predicted decay rate ``2/xi`` of the gap in ``N``.
+        pairing: The pairing amplitude ``Delta``, for the title.
+        noise_floor: Medians at or below this are left out of each model's fit.
+        anchor_model: The model whose smallest-``N`` median anchors the prediction.
+        colours: Line colour per model; a model not listed is drawn in slate.
+        save_path: If given, the figure is also saved here.
+        dpi: Resolution used when saving.
+
+    Returns:
+        One log-scale panel: per model the median line, the IQR band, the
+        worst-seed markers and a dashed log-linear fit, plus the prediction.
+    """
+    colours = colours or {}
+    use_house_style()
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for model, per_n in sorted(gaps.items()):
+        ns = sorted(per_n)
+        values = [list(per_n[n].values()) for n in ns]
+        medians = [statistics.median(v) for v in values]
+        worst = [max(v) for v in values]
+        lo, hi = zip(*(_iqr(v) for v in values), strict=True)
+
+        colour = colours.get(model, SLATE)
+        ax.plot(ns, medians, "o-", color=colour, label=f"{model} (median)")
+        ax.fill_between(ns, lo, hi, color=colour, alpha=0.15, label=f"{model} IQR")
+        ax.scatter(
+            ns,
+            worst,
+            marker="x",
+            color=colour,
+            alpha=0.7,
+            label=f"{model} (worst seed)",
+        )
+
+        fitted_ns = [n for n, v in zip(ns, medians, strict=True) if v > noise_floor]
+        if len(fitted_ns) >= 2:
+            fitted_medians = [v for v in medians if v > noise_floor]
+            slope, intercept = np.polyfit(fitted_ns, np.log(fitted_medians), 1)
+            fitted_vals = [math.exp(intercept + slope * n) for n in fitted_ns]
+            ax.plot(fitted_ns, fitted_vals, "--", color=colour, alpha=0.8)
+
+    anchor_ns = sorted(gaps[anchor_model])
+    anchor_n0 = anchor_ns[0]
+    anchor_val = statistics.median(gaps[anchor_model][anchor_n0].values())
+    pred_ns = np.linspace(anchor_ns[0], anchor_ns[-1], 100)
+    pred_vals = anchor_val * np.exp(-predicted_slope * (pred_ns - anchor_n0))
+    ax.plot(
+        pred_ns,
+        pred_vals,
+        ":",
+        color=TEAL,
+        linewidth=2,
+        label=f"parameter-free 2/xi = {predicted_slope:.3f}",
+    )
+
+    ax.set_yscale("log")
+    ax.set_xlabel("N (chain length)")
+    ax.set_ylabel("gauge_gap = raw - pair density MAE")
+    ax.set_title(f"Selecting-signal decay vs system size (Delta = {pairing})")
+    ax.legend(fontsize=7, loc="best")
+    fig.tight_layout()
+    _save(fig, save_path, dpi)
+    return fig
+
+
+def plot_budget_plateau(
+    gaps: Mapping[str, Mapping[int, Sequence[float]]],
+    *,
+    n_sites: int,
+    colours: Mapping[str, str] | None = None,
+    save_path: str | Path | None = None,
+    dpi: int = 300,
+) -> Figure:
+    """Plot each model's seed-median gauge gap against the AdamW budget at one ``N``.
+
+    See README.md, Design notes: plot_budget_plateau.
+
+    Args:
+        gaps: ``gaps[model][adam_epochs]``, the gauge gap of every seed.
+        n_sites: The chain length the budgets were swept at, for the title.
+        colours: Line colour per model; a model not listed is drawn in slate.
+        save_path: If given, the figure is also saved here.
+        dpi: Resolution used when saving.
+
+    Returns:
+        One log-scale panel: per model the median line and the IQR band.
+    """
+    colours = colours or {}
+    use_house_style()
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for model, per_budget in sorted(gaps.items()):
+        budgets = sorted(per_budget)
+        medians = [statistics.median(per_budget[b]) for b in budgets]
+        lo, hi = zip(*(_iqr(per_budget[b]) for b in budgets), strict=True)
+        colour = colours.get(model, SLATE)
+        ax.plot(budgets, medians, "o-", color=colour, label=model)
+        ax.fill_between(budgets, lo, hi, color=colour, alpha=0.15)
+
+    ax.set_yscale("log")
+    ax.set_xlabel("AdamW epochs")
+    ax.set_ylabel("gauge_gap")
+    ax.set_title(f"Budget-plateau control at N={n_sites}")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    _save(fig, save_path, dpi)
+    return fig
+
+
+if __name__ == "__main__":
+    rate = 2.0 * math.log(1.5 / 0.5)
+    ladder = {
+        "decaying": {
+            n: {s: math.exp(-rate * n) * (1 + s) for s in range(3)} for n in (4, 6, 8)
+        },
+        "flat": {n: dict.fromkeys(range(3), 0.001) for n in (4, 6, 8)},
+    }
+    fig = plot_gauge_gap_scaling(
+        ladder,
+        predicted_slope=rate,
+        pairing=0.5,
+        noise_floor=1e-12,
+        anchor_model="decaying",
+    )
+    lines = fig.axes[0].get_lines()
+    print(f"scaling panel: {len(lines)} lines")
+    assert len(lines) == 5  # two medians, two fits, one prediction
+    plateau = plot_budget_plateau({"flat": {10: [1e-3, 2e-3], 20: [1e-3]}}, n_sites=8)
+    assert plateau.axes[0].get_title() == "Budget-plateau control at N=8"
+    plt.close("all")

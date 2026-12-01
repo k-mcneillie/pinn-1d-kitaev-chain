@@ -12,6 +12,7 @@ from .animation import (
     build_wavefunction_movie,
     save_animation,
 )
+from .comparison_report import save_comparison_figures
 from .evaluation import (
     LowSpectrumSweep,
     MajoranaDensitySweep,
@@ -39,11 +40,13 @@ from .evaluation import (
     sweep_wavefunctions,
 )
 from .figures import (
+    plot_budget_plateau,
     plot_det_sign,
     plot_eigenvector_agreement,
     plot_energy_sweep,
     plot_frame_reproducibility,
     plot_full_spectrum,
+    plot_gauge_gap_scaling,
     plot_loss_history,
     plot_majorana_densities,
     plot_model_comparison,
@@ -99,11 +102,13 @@ __all__ = [
     "sweep_svd_spectrum",
     "sweep_wavefunction_grid",
     "sweep_wavefunctions",
+    "plot_budget_plateau",
     "plot_det_sign",
     "plot_eigenvector_agreement",
     "plot_energy_sweep",
     "plot_frame_reproducibility",
     "plot_full_spectrum",
+    "plot_gauge_gap_scaling",
     "plot_loss_history",
     "plot_majorana_densities",
     "plot_model_comparison",
@@ -118,6 +123,7 @@ __all__ = [
     "plot_wavefunction_waterfall",
     "rerender_wavefunctions",
     "save_run_figures",
+    "save_comparison_figures",
     "FigurePreset",
     "FigureRun",
     "save_figures",

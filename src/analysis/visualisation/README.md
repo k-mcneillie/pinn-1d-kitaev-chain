@@ -12,6 +12,7 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `FigureRun`, `FigurePreset` | Protocols: what `save_figures` reads from a run and its preset | `run_figures.py` |
 | `save_run_figures` | Writes the six standard figures of a finished run | `report.py` |
 | `rerender_wavefunctions` | Redraws the wavefunction grid from a saved run | `report.py` |
+| `save_comparison_figures` | Writes the cross-model figures of a multi-seed comparison | `comparison_report.py` |
 | `use_house_style`, `PALETTE` | The shared matplotlib style and colours | `style.py` |
 | `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style.py` |
 | `SpectralSweep`, `LowSpectrumSweep`, `ModelErrorBand`, `MuReflectionSweep` | The spectrum sweeps' results | `evaluation/model.py` |
@@ -29,6 +30,7 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `plot_wavefunction_grid`, `plot_wavefunction_waterfall`, `plot_pair_density_waterfall` | The density figures | `figures/wavefunctions.py` |
 | `plot_seed_density_dispersion_maps`, `plot_seed_density_slices`, `plot_seed_edge_weight_envelope` | A seed ensemble's spread | `figures/seeds.py` |
 | `plot_full_spectrum`, `plot_det_sign`, `plot_majorana_densities`, `plot_frame_reproducibility` | The full-SVD figures | `figures/spectrum_svd.py` |
+| `plot_gauge_gap_scaling`, `plot_budget_plateau` | The system-size figures: the gauge gap against `N` and against the AdamW budget | `figures/scaling.py` |
 | `MovieModel`, `WavefunctionMovie`, `build_wavefunction_movie`, `animate_wavefunction_residual` | The wavefunction movie: its inputs, frames and animation | `animation/movie.py` |
 | `animate_seed_fan`, `animate_spectrum` | A seed ensemble's densities over `mu`; the lowest exact levels | `animation/fans.py` |
 | `save_animation` | Writes an animation as a gif | `animation/common.py` |
@@ -42,6 +44,7 @@ Their design notes are in [evaluation/README.md](evaluation/README.md),
 
 ```
 evaluation (sweeps) ──> figures ──> report (save_run_figures) ──> run_figures (save_figures)
+        │                  └──────> comparison_report (save_comparison_figures)
         └──────────────> animation
 style ──> figures, animation
 ```
@@ -93,6 +96,38 @@ run and its preset are typed by two `typing.Protocol` classes defined here,
 exception, as for `kitaev.data`'s `MuSource`: the implementer cannot inherit
 from the consumer's package. Their members are read-only properties, so a
 frozen preset's fields satisfy them.
+
+### The comparison report
+
+`save_comparison_figures` is the cross-model counterpart of
+`save_run_figures`. Given the `(E, psi)` model of each seed for each model,
+keyed by seed (rebuilt from a comparison run's checkpoints by the caller,
+which knows the presets), it writes into one directory:
+
+- `energy_error.png`: the headline energy-error panel
+  (`plot_model_comparison`), one band per model over its seeds;
+- `spectral_fan.png`: the lowest exact levels with one model's branch on
+  top (`fan_model`, the chiral model in the comparison script);
+- `waterfall_<model>.png` and `pair_density_<model>.png`: the raw
+  particle/hole density over `mu` and site, and the gauge-invariant pair
+  density, for one seed per model. The seed drawn is the one whose mean
+  energy error is nearest the seed-wise median, so it is not an unlucky
+  outlier; its seed is in the legend. The raw split is
+  gauge-dependent inside the topological phase and the pair density is not,
+  which makes the second the fair cross-model view (see
+  `figures/README.md`, Design notes: plot_pair_density_waterfall);
+- for every model with at least two seeds, `seed_density_maps_<label>.png`
+  and `seed_density_slices_<label>.png`, plus one shared
+  `seed_edge_weight_envelope.png`: the static counterparts of the fan
+  animation. They show the raw per-sector density scattering across seeds
+  inside `|mu| < 2t` (the unresolved Majorana representative, a gauge
+  degree of freedom) while the gauge-invariant pair density `rho_n/2`
+  collapses onto the exact curve. `<label>` is the legend label lower-cased,
+  with spaces and slashes replaced by underscores.
+
+The density figures use 160 points spanning the energy grid. No training
+is involved, so the comparison script's `--figures-only` path calls the
+same function against a run already on disk.
 
 ### rerender_wavefunctions
 
