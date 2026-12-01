@@ -1,8 +1,9 @@
-"""Sweeps of a full-SVD model's frame ``(U, sigma, V)`` against the exact block."""
+"""Full-SVD sweeps of a frame ``(U, sigma, V)`` against exact, and their results."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
@@ -10,8 +11,53 @@ import torch
 
 from kitaev.analytical import KitaevChainHamiltonian, chiral_block, resolve_svd_sign
 
-from .model import MajoranaDensitySweep, SVDSpectrumSweep
 from .spectral import model_dtype
+
+
+@dataclass
+class SVDSpectrumSweep:
+    """A full-SVD model's ``2N`` spectrum and ``Z2`` datum against exact values.
+
+    Attributes:
+        mu: The mu grid swept over, shape ``(n_mu,)``.
+        spectrum_pred: Predicted ``{+-sigma_k}``, sorted, shape ``(n_mu, 2N)``.
+        spectrum_exact: Exact BdG eigenvalues, sorted, shape ``(n_mu, 2N)``.
+        det_sign_pred: ``sign det U * sign det V`` of the frame, shape ``(n_mu,)``.
+        det_sign_exact: ``sign det h(mu)`` of the exact chiral block.
+        sigma_min_pred: The smallest predicted singular value at each mu.
+        sigma_min_exact: The smallest exact ``|E|`` at each mu.
+    """
+
+    mu: npt.NDArray[np.float64]
+    spectrum_pred: npt.NDArray[np.float64]
+    spectrum_exact: npt.NDArray[np.float64]
+    det_sign_pred: npt.NDArray[np.float64]
+    det_sign_exact: npt.NDArray[np.float64]
+    sigma_min_pred: npt.NDArray[np.float64]
+    sigma_min_exact: npt.NDArray[np.float64]
+
+
+@dataclass
+class MajoranaDensitySweep:
+    """The left and right end-mode site densities of the smallest triple.
+
+    Predicted pairs are matched to the exact pair by overlap and ordered so
+    the first is the left-localised mode. See README.md, Design notes:
+    The full-SVD figures.
+
+    Attributes:
+        mu: The mu values probed, shape ``(n_mu,)``.
+        left_pred: Predicted left end-mode density, shape ``(n_mu, n_sites)``.
+        right_pred: Predicted right end-mode density, same shape.
+        left_exact: Exact left end-mode density, same shape.
+        right_exact: Exact right end-mode density, same shape.
+    """
+
+    mu: npt.NDArray[np.float64]
+    left_pred: npt.NDArray[np.float64]
+    right_pred: npt.NDArray[np.float64]
+    left_exact: npt.NDArray[np.float64]
+    right_exact: npt.NDArray[np.float64]
 
 
 def _frame(
