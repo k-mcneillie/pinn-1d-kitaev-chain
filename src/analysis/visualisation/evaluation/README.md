@@ -20,6 +20,7 @@ the figures and animations draw.
 | `sweep_wavefunctions`, `sweep_wavefunction_grid`, `sweep_seed_densities` | The wavefunction sweeps | `wavefunctions.py` |
 | `near_zero_pair_density`, `predicted_pair_density` | The gauge-invariant pair density, exact and predicted | `wavefunctions.py` |
 | `sweep_svd_spectrum`, `sweep_majorana_densities`, `frame_dispersions` | The full-SVD sweeps, read off a model returning `(U, sigma, V)` | `svd.py` |
+| `det_sign_agreement`, `near_zero_criteria` | Scalar pass criteria of a full-SVD model: `sign det h` agreement; near-zero subspace, `sigma` gap and Majorana localisation | `svd_metrics.py` |
 
 ## How it fits
 
@@ -31,7 +32,8 @@ the figures and animations draw.
 
 ```bash
 pytest tests/analysis/visualisation/test_evaluation.py tests/analysis/visualisation/test_seed_density.py
-pytest tests/analysis/visualisation/test_spectrum_svd.py
+pytest tests/analysis/visualisation/test_spectrum_svd.py tests/analysis/visualisation/test_svd_metrics.py
+python -m analysis.visualisation.evaluation.svd_metrics
 ```
 
 ## Design notes
@@ -198,6 +200,36 @@ default.
   gauge-invariant, expected near zero. `frame` is, after
   `kitaev.analytical.resolve_svd_sign` and sorting the columns by `sigma`,
   the mean over `mu` and seed pairs of `||U_a - U_b||_F`: gauge-dependent.
+
+### near_zero_criteria
+
+Gauge-robust pass criteria for the near-zero sector, reported alongside the
+raw spectrum MAE rather than in place of it. Below the finite-size splitting
+the *value* of `sigma_min` is not physical: what matters is that the
+near-zero subspace is right, that `sigma_1 << sigma_2`, and that each
+individual Majorana localises on one end.
+
+- `infidelity_topological`: the mean over the topological `mu` of
+  `1 - ||P psi||`, with `psi` the adapter's unit-normalised prediction and `P`
+  the projector onto the two smallest-`|E|` exact eigenvectors. Invariant to
+  any rotation within the near-degenerate pair.
+- `sigma_gap_ratio`: the median of `sigma_1 / sigma_2`, the two smallest
+  predicted singular values.
+- `majorana_localisation`: for the smallest triple, the larger half-chain
+  weight of `u_1^2`, averaged with that of `v_1^2`, then meaned over `mu`:
+  `1` for modes wholly on one end each, `0.5` for delocalised ones. The
+  halves split at `N // 2`, so for odd `N` the middle site counts towards
+  the right end.
+
+`infidelity_topological` is not clamped: in float32 the projected norm can
+round just above 1, so a model that has the pair right can report a value of
+order `-1e-9`. The script's CSV keeps the unclamped value, as it always has.
+
+The caller chooses the `mu` (the experiment script passes the grid points
+with `|mu|` below the transition). Inputs take the model's dtype, as in the
+sweeps of `svd.py`. Moved from `experiments/siren_spectrum/chiral_svd_spectrum.py`
+(`_physical_criteria`) in phase 7; `det_sign_agreement` came from the same
+script's `_spectrum_metrics`.
 
 ### fsm_convergence_floor
 
