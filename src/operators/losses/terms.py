@@ -12,7 +12,7 @@ from ..params import split_params
 def _rayleigh_terms(
     model: torch.nn.Module, params: torch.Tensor, hopping: float
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``(u, v, h v, h^T u, lambda_R)`` for a parameter batch."""
+    """Return ``(u, v, h v, h^T u, lambda_R)`` for a parameter batch."""
     mu, pairing, _n_sites = split_params(params)
     u, v = model(params)
     h_v = chiral_block_matvec(mu, v, hopping=hopping, pairing=pairing)
@@ -22,10 +22,10 @@ def _rayleigh_terms(
 
 
 def _per_row_sq_norm(x: torch.Tensor) -> torch.Tensor:
-    """Batch mean of the per-row squared Euclidean norm."""
+    """Return the batch mean of the per-row squared Euclidean norm."""
     return (x**2).sum(dim=1).mean()
 
 
 def _sign_free_sq(x: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Per-row ``min_s ||x - s target||^2`` over ``s in {+1, -1}``."""
+    """Return the per-row ``min_s ||x - s target||^2`` over ``s in {+1, -1}``."""
     return torch.minimum(((x - target) ** 2).sum(dim=1), ((x + target) ** 2).sum(dim=1))

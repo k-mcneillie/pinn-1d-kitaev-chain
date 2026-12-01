@@ -103,7 +103,7 @@ class OperatorScorer:
         self._references = [self._reference(case) for case in self.cases]
 
     def _reference(self, case: OperatorCase) -> _CaseReference:
-        """Exact BdG and singular-pair references for one case."""
+        """Return the exact BdG and singular-pair references for one case."""
         hamiltonian = KitaevChainHamiltonian(
             n_sites=case.n_sites, hopping=self.hopping, pairing=case.pairing
         )
@@ -158,7 +158,7 @@ class OperatorScorer:
         energy: torch.Tensor,
         psi: torch.Tensor,
     ) -> OperatorCaseScore:
-        """Turn one case's predictions into an :class:`OperatorCaseScore`."""
+        """Return one case's predictions scored as an :class:`OperatorCaseScore`."""
         n_sites = case.n_sites
         psi_np = psi.detach().cpu().double().numpy()
         # psi = ((u + v) / 2, (u - v) / 2), so u and v are its sum and difference.
@@ -191,7 +191,7 @@ class OperatorScorer:
     def _refined_metrics(
         self, case: OperatorCase, ref: _CaseReference, u: FloatArray, v: FloatArray
     ) -> _RefinedMetrics:
-        """Refinement, residual and Wedin metrics of one case's prediction."""
+        """Return the refinement, residual and Wedin metrics of one case's output."""
         mu = torch.tensor(self.mu_grid, dtype=torch.float64).reshape(-1, 1)
         h_batch = chiral_block_batched(mu, case.n_sites, self.hopping, case.pairing)
         h_np = h_batch.numpy()
@@ -226,7 +226,7 @@ class OperatorScorer:
 
 
 def _pair_rel_l2(u: FloatArray, v: FloatArray, ref: _CaseReference) -> FloatArray:
-    """Sign-free relative L2 error of ``(u, v)`` against the exact pair."""
+    """Return the sign-free relative L2 error of ``(u, v)`` against the exact pair."""
 
     def _sign_free_sq(x: FloatArray, target: FloatArray) -> FloatArray:
         plus = ((x - target) ** 2).sum(axis=1)

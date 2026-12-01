@@ -59,7 +59,7 @@ class MuSampler(Sampler):
         return mu[torch.randperm(n)]
 
     def _allocate_counts(self, n: int) -> list[int]:
-        """Split ``n`` across the regions by weight; the last takes the remainder."""
+        """Return ``n`` split across regions by weight, the remainder to the last."""
         counts = [
             int(n * region.weight / self._total_weight) for region in self.regions
         ]
@@ -67,7 +67,7 @@ class MuSampler(Sampler):
         return counts
 
     def _sample_region(self, region: SamplingRegion, count: int) -> Tensor:
-        """Draw ``count`` uniform values from one region, shape ``(count, 1)``."""
+        """Return ``count`` uniform values from one region, shape ``(count, 1)``."""
         span = region.high - region.low
         return torch.rand(count, 1) * span + region.low
 

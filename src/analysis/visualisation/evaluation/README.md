@@ -13,7 +13,7 @@ the figures and animations draw.
 | `ModelErrorBand` | One model's seed-ensemble energy error, median and IQR | `model.py` |
 | `MuReflectionSweep` | The model's spectrum at `+mu` and at `-mu` | `model.py` |
 | `SeedDensitySweep` | Raw and pair densities for every seed of an ensemble | `model.py` |
-| `SVDSpectrumSweep`, `MajoranaDensitySweep` | A full-SVD model's `2N` spectrum, `sign det h` and `sigma_min`; its two end-mode densities | `model.py` |
+| `SVDSpectrumSweep`, `MajoranaDensitySweep` | A full-SVD model's `2N` spectrum, `sign det h` and `sigma_min`; its two end-mode densities | `svd.py` |
 | `sweep_spectrum`, `sweep_low_spectrum`, `sweep_mu_reflection` | The spectrum sweeps | `spectral.py` |
 | `build_model_error_band`, `fsm_convergence_floor` | Seed-ensemble error bands; the analytic floor of the folded-spectrum loss | `spectral.py` |
 | `model_dtype` | A model's parameter dtype | `spectral.py` |
@@ -181,6 +181,9 @@ The three sweeps in `svd.py` take any module that maps `mu` of shape
 `siren_spectrum.SirenPINNChiralFull`, so `analysis` needs no thread class.
 They evaluate in the model's dtype, so a float64 model needs no global
 default.
+Their two result dataclasses, `SVDSpectrumSweep` and
+`MajoranaDensitySweep`, sit in `svd.py` beside the only sweeps that build
+them; `model.py` holds the results of the `(E, psi)` sweeps.
 
 - `sweep_svd_spectrum` returns the predicted levels `{+-sigma_k}`, sorted,
   the frame's `sign det U * sign det V` and `min_k sigma_k`, beside exact

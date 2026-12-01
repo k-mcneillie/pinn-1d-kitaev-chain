@@ -49,7 +49,7 @@ def bdg_operators(
 def _bdg_operators(
     problem: Problem, device: torch.device, dtype: torch.dtype
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Build and cache :func:`bdg_operators` for one key."""
+    """Return the cached :func:`bdg_operators` for one key, building them once."""
     H_base, H_mu_diag, Xi = bdg_operator_split(
         problem.n_sites, problem.hopping, problem.pairing, dtype=dtype
     )

@@ -105,7 +105,7 @@ class OperatorParamSampler(Sampler):
                 )
 
     def _fresh_params(self, batch_size: int, n_sites: int) -> Tensor:
-        """Draw ``batch_size`` fresh rows at chain length ``n_sites``."""
+        """Return ``batch_size`` fresh rows at chain length ``n_sites``."""
         mu = self.mu_sampler.sample(batch_size)
         low, high = self.pairing_range
         pairing = torch.rand(batch_size, 1) * (high - low) + low
