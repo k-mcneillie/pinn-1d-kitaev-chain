@@ -41,169 +41,25 @@ dispersion.
 from __future__ import annotations
 
 import argparse
-import csv
 import statistics
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
-import numpy as np
 import torch
+from _figures import render_figures_only, save_frame_reproducibility, save_svd_figures
+from _metrics import (
+    lowest_pair_metrics,
+    physical_criteria,
+    spectrum_metrics,
+    write_rows,
+)
 from sesh import Session
 
 from analysis import save_figures
-from analysis.visualisation import (
-    frame_dispersions,
-    plot_det_sign,
-    plot_frame_reproducibility,
-    plot_full_spectrum,
-    plot_majorana_densities,
-    sweep_majorana_densities,
-    sweep_svd_spectrum,
-)
 from siren_lowest import BdGEvaluationProbe
-from siren_spectrum import ChiralFullToBdGAdapter, ChiralSVD
-from trainkit import Run, train
+from siren_spectrum import ChiralSVD
+from trainkit import train
 from trainkit.preset import default_dtype
-
-# The preset the figures-only path re-renders with.
-DEFAULT = ChiralSVD()
-
-# mu values (topological phase) for the Majorana-density figure.
-MAJORANA_MUS = (0.3, 0.9, 1.5, 1.9)
-
-
-def _reflection_residual(adapter: torch.nn.Module, device: str) -> float:
-    """max_mu | |E(mu)| - |E(-mu)| | over [0, 4t] -- 0 iff mu-parity is exact."""
-    adapter.eval()
-    half = np.linspace(0.0, 4.0, 200)[:, None]
-    with torch.no_grad():
-        pos = torch.tensor(half, dtype=torch.get_default_dtype(), device=device)
-        e_pos = np.abs(adapter(pos)[0].detach().cpu().numpy().ravel())
-        e_neg = np.abs(adapter(-pos)[0].detach().cpu().numpy().ravel())
-    return float(np.abs(e_pos - e_neg).max())
-
-
-def _lowest_pair_metrics(history: Any, adapter: torch.nn.Module, device: str) -> dict:
-    """Shared columns, from the BdGEvaluationProbe history plus the reflection."""
-    return {
-        "e_mae_full": history["probe_e_mae"][-1],
-        "e_mae_topological": history["probe_e_mae_topological"][-1],
-        "e_mae_trivial": history["probe_e_mae_trivial"][-1],
-        "subspace_infidelity_mean": history["probe_subspace_infidelity"][-1],
-        "subspace_infidelity_max": history["probe_subspace_infidelity_max"][-1],
-        "edge_mae": history["probe_edge_mae"][-1],
-        "reflection_residual": _reflection_residual(adapter, device),
-        "psi_norm": history["probe_psi_norm"][-1],
-    }
-
-
-def _spectrum_metrics(run: Run[ChiralSVD]) -> dict:
-    """Whole-spectrum columns, from the SpectrumEvaluationProbe history."""
-    history, problem = run.history, run.preset.problem
-    sweep = sweep_svd_spectrum(
-        run.model, problem.hamiltonian(), run.preset.mu_grid, device=run.device
-    )
-    agreement = np.mean(sweep.det_sign_pred == sweep.det_sign_exact)
-    return {
-        "spectrum_mae": history["probe_spectrum_mae"][-1],
-        "spectrum_mae_bulk": history["probe_spectrum_mae_bulk"][-1],
-        "spectrum_mae_nearzero": history["probe_spectrum_mae_nearzero"][-1],
-        "spectrum_max_abs": history["probe_spectrum_max_abs"][-1],
-        "det_sign_agreement": float(agreement),
-    }
-
-
-def _physical_criteria(
-    adapter: ChiralFullToBdGAdapter, mu_grid: np.ndarray, device: torch.device
-) -> dict:
-    """Gauge-robust pass criteria for the near-zero sector (A3).
-
-    Below the finite-size splitting the *value* of ``sigma_min`` is not
-    physical -- what matters is that the near-zero subspace is right, that
-    ``sigma_1 << sigma_2``, and that each individual Majorana localises on
-    one end. Reported alongside (not instead of) the raw spectrum MAE.
-    """
-    problem = adapter.problem
-    ham = problem.hamiltonian()
-    mus = mu_grid[np.abs(mu_grid) < problem.transition]
-    x = torch.tensor(mus[:, None], dtype=torch.get_default_dtype(), device=device)
-    with torch.no_grad():
-        _e, psi = adapter(x)
-        u_mat, sigma, v_mat = adapter.model(x)
-    psi = psi.cpu().numpy()
-    psi = psi / np.clip(np.linalg.norm(psi, axis=1), 1e-12, None)[:, None]
-    sigma = sigma.cpu().numpy()
-    half = problem.n_sites // 2
-
-    infids, ratios, locs = [], [], []
-    for i, mu in enumerate(mus):
-        w, vecs = np.linalg.eigh(ham.build(float(mu)))
-        near = vecs[:, np.argsort(np.abs(w))[:2]]
-        infids.append(1.0 - float(np.linalg.norm(near.T @ psi[i])))
-        ordered = np.sort(sigma[i])
-        ratios.append(ordered[0] / max(ordered[1], 1e-30))
-        k = int(sigma[i].argmin())
-        u_sq = (u_mat[i, :, k].cpu().numpy()) ** 2
-        v_sq = (v_mat[i, :, k].cpu().numpy()) ** 2
-        locs.append(
-            0.5 * max(u_sq[:half].sum(), u_sq[half:].sum())
-            + 0.5 * max(v_sq[:half].sum(), v_sq[half:].sum())
-        )
-    return {
-        "infidelity_topological": float(np.mean(infids)),
-        "sigma_gap_ratio": float(np.median(ratios)),
-        "majorana_localisation": float(np.mean(locs)),
-    }
-
-
-def save_svd_figures(
-    model: torch.nn.Module,
-    out_dir: Path,
-    preset: ChiralSVD = DEFAULT,
-    device: torch.device | str = "cpu",
-) -> list[Path]:
-    """Save one seed's full-spectrum, Majorana-density and sign(det h) figures."""
-    hamiltonian = preset.problem.hamiltonian()
-    sweep = sweep_svd_spectrum(model, hamiltonian, preset.mu_grid, device=device)
-    majoranas = sweep_majorana_densities(
-        model, hamiltonian, MAJORANA_MUS, device=device
-    )
-    paths = [
-        out_dir / "full_spectrum_vs_eigh.png",
-        out_dir / "majorana_left_right_densities.png",
-        out_dir / "det_sign_invariant.png",
-    ]
-    figures = (
-        plot_full_spectrum(sweep, hopping=hamiltonian.hopping, save_path=paths[0]),
-        plot_majorana_densities(majoranas, save_path=paths[1]),
-        plot_det_sign(sweep, hopping=hamiltonian.hopping, save_path=paths[2]),
-    )
-    for fig in figures:
-        plt.close(fig)
-    return paths
-
-
-def save_frame_reproducibility(
-    models: list[torch.nn.Module],
-    out_dir: Path,
-    mu_grid: np.ndarray = DEFAULT.mu_grid,
-    device: torch.device | str = "cpu",
-) -> Path:
-    """Write the inter-seed frame-reproducibility CSV and figure; return the figure."""
-    density_std, frame_std = frame_dispersions(models, mu_grid, device=device)
-    with open(out_dir / "frame_reproducibility.csv", "w", newline="") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["metric", "value"])
-        writer.writerow(["frame_density_dispersion", density_std])
-        writer.writerow(["frame_vector_dispersion", frame_std])
-        writer.writerow(["gauge_gap", frame_std - density_std])
-    out_png = out_dir / "frame_reproducibility.png"
-    fig = plot_frame_reproducibility(
-        density_std, frame_std, n_seeds=len(models), save_path=out_png
-    )
-    plt.close(fig)
-    return out_png
 
 
 def train_one(
@@ -235,7 +91,7 @@ def train_one(
     ckpt_dir = session.path("checkpoints", preset.name)
     torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
 
-    # Score in the training dtype: the helpers build their inputs in the default.
+    # Score in the training dtype: not every helper takes its dtype from the model.
     with default_dtype(dtype):
         fig_dir = save_figures(run)["loss_history"].parent
         save_svd_figures(trained, fig_dir, preset, device)
@@ -252,9 +108,9 @@ def train_one(
             "reweight_eps": reweight_eps if reweight_eps is not None else 0.0,
             "curriculum_triples": preset.curriculum_triples,
         }
-        row.update(_lowest_pair_metrics(run.history, adapter, str(device)))
-        row.update(_spectrum_metrics(run))
-        row.update(_physical_criteria(adapter, preset.mu_grid, device))
+        row.update(lowest_pair_metrics(run.history, adapter, str(device)))
+        row.update(spectrum_metrics(run))
+        row.update(physical_criteria(adapter, preset.mu_grid, device))
     row["wall_seconds"] = round(run.wall_seconds, 1)
     session.info(
         f"[chiral_svd seed={seed}] E MAE full {row['e_mae_full']:.3e} | "
@@ -266,35 +122,6 @@ def train_one(
         f"det-sign agree {row['det_sign_agreement']:.3f}"
     )
     return row, trained
-
-
-def load_checkpoint(checkpoint: Path) -> torch.nn.Module:
-    """Rebuild a seed's model from its checkpoint, inferring sigma_source and dtype."""
-    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    sigma_source = "head" if "head_s.weight" in state else "rayleigh"
-    with default_dtype(next(iter(state.values())).dtype):
-        model = ChiralSVD(sigma_source=sigma_source).build_model()
-    model.load_state_dict(state)
-    model.eval()
-    return model
-
-
-def render_figures_only(session_dir: Path) -> list[Path]:
-    """Re-render the three custom per-seed figures from a finished run's checkpoints."""
-    written: list[Path] = []
-    checkpoints = sorted((session_dir / "checkpoints" / "chiral_svd").glob("seed_*.pt"))
-    models: list[torch.nn.Module] = []
-    for ckpt in checkpoints:
-        out_dir = session_dir / "figures" / "chiral_svd" / ckpt.stem
-        if not out_dir.is_dir():
-            continue
-        model = load_checkpoint(ckpt)
-        models.append(model)
-        written.extend(save_svd_figures(model, out_dir))
-    if len(models) >= 2:
-        repro_dir = session_dir / "figures" / "chiral_svd"
-        written.append(save_frame_reproducibility(models, repro_dir))
-    return written
 
 
 def summarise(rows: list[dict[str, Any]]) -> str:
@@ -425,10 +252,7 @@ def main() -> list[dict[str, Any]]:
         models.append(model)
 
     out = args.out or (session.path() / "chiral_svd_spectrum.csv")
-    with open(out, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    write_rows(rows, out)
     session.info(f"wrote {out}")
 
     if len(rows) >= 2:
