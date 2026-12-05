@@ -108,6 +108,13 @@ Both averages run over the preset's `regions`.
 L-BFGS epochs of 25 strong-Wolfe iterations with a history of 20. Each
 preset sets only its AdamW budget.
 
+The models are not on exactly equal optimiser footing. `ChiralFSMLoss`
+averages each residual over the $N$ entries of a vector and the
+Nambu-basis losses over $2N$, so the losses differ in scale. Adam is
+nearly invariant to that scale. The gradient-norm clip at 1.0 in the AdamW
+phase and PyTorch's default absolute L-BFGS tolerances are not, since both
+act on the unscaled loss.
+
 `study_trainer()` turns early stopping off and sets `restore_best=False`:
 every model runs its full fixed budget, and the final-epoch state is the
 one scored and checkpointed. Best-validation selection is unwanted because
@@ -126,13 +133,16 @@ One mixture, dense on the transition shoulders and the deep interior.
 (`full_domain_config()`: batches and validation pool of 2048, L-BFGS pool
 of 4096) to match the density.
 
-The lower edge is $0.01t$. At $\mu = 0$ the smallest singular value
-$\sigma_1 \to 0$, so the folded-spectrum objective has no gradient there
-and the folded models cannot be constrained in $|\mu| \lesssim 0.01t$; the
-small residual bump seen at $\mu = 0$ is that domain-edge degeneracy and
-says nothing about the model. The fold itself ($\psi(-\mu)$ from
-$\psi(\mu)$) is exact, so the lower edge can sit as close to 0 as needed
-without breaking anything.
+The lower edge is $0.01t$. It is not forced by the physics: for even $N$
+the smallest singular value $\sigma_1(0)$ is non-zero (a local maximum,
+$2.26 \times 10^{-5}$ at $N = 20$), and the exact fold is continuous at
+$\mu = 0$ (`siren_lowest.models` README, SirenPINNChiral). A small
+residual bump at $\mu = 0$ more likely comes from the chiral model's
+input: it feeds $|\mu|$ to the SIREN, whose features then have a kink at
+0, whereas the structural Nambu model symmetrises
+$g(\mu) + \Gamma g(-\mu)$. This is a hypothesis and has not been tested.
+The fold itself ($\psi(-\mu)$ from $\psi(\mu)$) is exact, so the lower
+edge can sit as close to 0 as needed without breaking anything.
 
 ### Loaders
 

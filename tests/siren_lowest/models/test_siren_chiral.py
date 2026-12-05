@@ -64,6 +64,18 @@ class TestSirenPINNChiral(TestCase):
         self.assertTrue(torch.allclose(u_neg, -model.D * u_pos, atol=1e-6))
         self.assertTrue(torch.allclose(v_neg, model.D * v_pos, atol=1e-6))
 
+    def test_fold_fixes_the_exact_u_at_mu_zero_for_even_n(self):
+        """The model's D maps the exact u(0) to itself at N = 20."""
+        from kitaev.analytical import chiral_block
+
+        model = SirenPINNChiral(n_sites=20)
+        left, _, _ = np.linalg.svd(chiral_block(0.0, 20, 1.0, 0.5))
+        u_exact = left[:, -1]
+        signs = model.D.double().numpy()
+
+        self.assertEqual(signs.shape, (20,))
+        self.assertLess(np.abs(-signs * u_exact - u_exact).max(), 1e-10)
+
     def test_spectrum_even_in_mu_via_reflection(self):
         """The reflection keeps the Rayleigh quotient u^T h v even in mu."""
         from kitaev.analytical import chiral_block_batched
