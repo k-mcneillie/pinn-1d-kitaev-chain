@@ -271,10 +271,22 @@ Consequences of the change of basis:
 5. **`μ → −μ` is a fold of a single vector.** `h(−μ) = −D h(μ) D` with
    `D = diag((−1)ⁿ)`, so `u₁(−μ) = −D u₁(μ)`, `v₁(−μ) = +D v₁(μ)` and
    `σ_k(−μ) = σ_k(μ)`. Feeding `|μ|` to the backbone makes `E(−μ) = E(μ)`
-   exact and halves the training domain. The factor `−D` is
-   sign-discontinuous at `μ = 0` unless `u₁(0)` is supported on odd sites;
-   this is a gauge artefact at a single point, excluded by sampling
-   `μ ∈ [0.05 t, 4t]`. The Nambu structural fold has no such point.
+   exact and halves the training domain. At `μ = 0` the parity of `N`
+   decides what the fold does. With `n` counted from 0, `h(0)` has a zero
+   diagonal and couples even-index to odd-index components only. For even
+   `N` it is non-singular (`σ₁(0) = 2.26×10⁻⁵` at `N = 20`, a local
+   maximum), `u₁(0)` lies entirely on the odd indices, so `−D u₁(0) = u₁(0)`
+   and the fold is continuous at `μ = 0`. For odd `N` it is singular,
+   `σ₁(0) = 0`, and the fold flips the sign of `u₁` across `μ = 0`; the flip
+   exchanges `ψ` and `−Ξψ` within an exactly degenerate pair and changes no
+   gauge-invariant quantity. The chiral model samples `μ ∈ [0.01 t, 4t]`.
+   The Nambu structural fold feeds `μ` itself to its backbone, whereas the
+   chiral model feeds `|μ|`, which puts a kink in its features at `μ = 0`.
+   *Corrected 5 December 2026:* this item previously said that `−D` is
+   sign-discontinuous at `μ = 0` unless `u₁(0)` is supported on odd sites,
+   implying a generic discontinuity, and gave the sampling edge as `0.05 t`.
+   For even `N`, which includes every run of Sections 6 and 7, the condition
+   always holds (`tests/kitaev/analytical/test_mu_zero_parity.py`).
 6. **The near-zero eigenvector is determined.** The two-fold near-zero
    degeneracy of `H` is the particle–hole pair `(+λ₁, −λ₁)`. The SVD
    represents it by one singular value `σ₁ = λ₁`, which is simple and
@@ -349,6 +361,23 @@ protocol matters most for `semi_supervised`: once its physics weight has
 annealed to 1 its validation loss is dominated by the folded-spectrum term,
 reaches a minimum at epoch 136–239 and then rises, so best-validation
 selection would cut training to a few hundred epochs.
+
+*Optimiser footing.* `ChiralFSMLoss` averages each residual over the `N`
+entries of a vector, the Nambu-basis losses over `2N`. AdamW is nearly
+invariant to that scale, but the gradient-norm clip at 1.0 (AdamW phase only)
+and the absolute default tolerances of L-BFGS act on the unscaled loss, so the
+models are not on exactly equal optimiser footing. The effect has not been
+measured.
+
+*Trivial-phase alignment in the figures.* Branch canonicalisation
+(`resolve_singular_branch`, tolerance `10⁻³`) leaves 88% of the topological
+points of the 240-point grid ambiguous, because `σ₁ < 10⁻³` there; this is
+consistent with scoring that phase by the gauge-invariant pair density. In the
+trivial phase, `sweep_wavefunction_grid`, which draws the wavefunction
+figures, chooses `ψ` or `Ξψ` by its overlap with the exact eigenvector. For
+the Nambu-basis models the trivial-phase densities in those figures are
+therefore not label-free. No column of the CSV uses that alignment.
+Recorded on 5 December 2026.
 
 Entries are the median over the five seeds, with the worst seed in
 parentheses.
@@ -537,8 +566,14 @@ find it stated as a general recipe for PINN eigensolvers.
    acquire a local flip of the relative sign of `u` and `v`. The subspace
    infidelity then has a spike at that `μ` only. The effect is discrete and
    seed-dependent, occurs at isolated points, and does not change the
-   direction of either singular vector. The fold point `μ = 0` is a second
-   instance (`docs/markdown/notes/more-info.md`).
+   direction of either singular vector. For odd `N` the fold point `μ = 0`
+   is a second instance, because `h(0)` is then singular. For even `N` it is
+   not: at `N = 20` the zeros of `σ₁` lie near `μ = 0.129, 0.385, 0.633,
+   0.866, 1.08, 1.27, 1.43, 1.56, 1.66` and `1.71 t`, while `σ₁(0) =
+   2.26×10⁻⁵` is a local maximum. *Corrected 5 December 2026:* this item
+   previously named `μ = 0` as a second instance without the parity
+   condition (`docs/markdown/notes/more-info.md`); that holds only for
+   odd `N`.
 
 ---
 
@@ -571,6 +606,11 @@ Observations from the existing session (median over seeds):
   window. The chiral advantage in single-vector density narrows but remains
   (`5.0×10⁻⁴` against `1.3×10⁻¹` for `structural_nambu`), and the chiral
   error is concentrated near `μ = 0`. Gauge-invariant recovery is unaffected.
+  *Corrected 5 December 2026:* this is consistent with `N = 5` being odd,
+  so that `σ₁(0) = 0` and `μ = 0` is an exact zero-mode point (Section 9,
+  item 5). It does not carry over to even `N`, where `μ = 0` is not a zero
+  of `σ₁`; there the `|μ|` input kink of the chiral model is an untested
+  candidate cause of error near `μ = 0`.
 - **A large-`N` chiral density gap, not yet explained.** The difference
   between the chiral single-vector and pair-density MAE is below `10⁻³` up
   to `N = 50` (`3.7×10⁻⁵` there) and then rises to `1.1×10⁻²` at `N = 75`
@@ -579,7 +619,10 @@ Observations from the existing session (median over seeds):
   separated: the number of interior `σ_min → 0` points grows with `N`
   (Section 9, item 5), and the fixed 9000-epoch budget becomes insufficient
   for larger `N` (Section 7 shows the chiral model does not plateau). The
-  best-validation scoring is a third possible contributor.
+  best-validation scoring is a third possible contributor. A fourth was noted
+  on 5 December 2026: `N = 75` is odd, so `μ = 0` is an exact zero of `σ₁`
+  there (Section 9, item 5). `N = 100` is even and shows a gap of similar
+  size, so parity alone does not explain it.
 
 One caveat applies to the `structural_nambu` rows. The per-site density MAE
 averaged over all `N` sites depends on length, because the edge modes occupy
@@ -1016,6 +1059,25 @@ what was affected.
     harness values used throughout this document) in place of their earlier
     3000-epoch settings; their stored outputs were cleared and have not yet
     been regenerated. The full runs were not repeated.
+14. **The `μ = 0` explanation was wrong for even `N`.** Found in the external
+    code-and-physics review of 5 December 2026. The model and preset READMEs,
+    the chiral model card and Sections 5, 9 and 10 said or implied that the
+    chiral fold is generically sign-discontinuous at `μ = 0`, or that
+    `σ₁ → 0` there, so that the folded-spectrum objective has no gradient
+    and a residual bump at `μ = 0` is a domain-edge degeneracy. Both hold
+    only for odd `N`. For even `N`, `σ₁(0) > 0` and
+    `−D u₁(0) = u₁(0)`, so the fold is continuous there
+    (`tests/kitaev/analytical/test_mu_zero_parity.py`). Every run of
+    Sections 6 and 7 and every default `N` of the current system-size sweep
+    is even. The `|μ|` input of the chiral model is recorded instead as an
+    untested candidate cause of a bump at `μ = 0`. The READMEs also gave the
+    SIREN's purpose as smooth `μ`-derivatives for the physics residual; no
+    loss differentiates with respect to `μ`, and the reason is now given as
+    spectral bias and smoothness in `μ`. The `0.01 t` lower sampling edge,
+    the code and every result are unchanged; cards written by earlier runs
+    retain the old text, as do the notebooks `chiral-pinn-experiment`,
+    `structural-nambu` and `dual-head-experiement`. The same review prompted the two protocol notes of
+    Section 6 (optimiser footing, trivial-phase alignment).
 
 ---
 

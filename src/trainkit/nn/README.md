@@ -31,13 +31,13 @@ python -m trainkit.nn.sine   # a trunk and a head: shapes, sine range, head boun
 A SIREN (SInusoidal REpresentation Network) replaces the usual ReLU or
 tanh-style activation with a sine, $\sin(\omega_0 (W x + b))$. Unlike ReLU
 networks, whose derivatives are piecewise constant, a sine activation is
-infinitely differentiable and every derivative is itself a sinusoid. This
-matters directly for this project, since the physics-residual losses
-($\lVert H\psi - E\psi \rVert^2$ and related terms) require differentiating
-the network's output with respect to its input $\mu$ to enforce the
-eigenvalue equation. A ReLU-based network would have discontinuous or zero
-higher-order derivatives almost everywhere, making such residual losses far
-less well behaved.
+infinitely differentiable and every derivative is itself a sinusoid. The
+project's residual losses ($\lVert H\psi - E\psi \rVert^2$ and related
+terms) are algebraic: none differentiates the network with respect to its
+input $\mu$. What the project uses is the representation. A sine network is
+a smooth function of its input, and with a large first-layer $\omega_0$ it
+is less subject than a ReLU or tanh network to spectral bias, the tendency
+to fit low frequencies first, so it can represent sharp features in $\mu$.
 
 The frequency parameter $\omega_0$ scales the pre-activation before the sine
 is applied. It controls how rapidly the layer's output can oscillate as a

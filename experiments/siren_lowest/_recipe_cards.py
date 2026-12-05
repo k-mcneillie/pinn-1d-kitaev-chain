@@ -111,7 +111,7 @@ CARDS: dict[str, ModelCard] = {
                 "h(mu): real N x N bidiagonal, diag -mu, super -(t+d), sub -(t-d); "
                 "its singular values are the non-negative BdG spectrum"
             ),
-            "fold": "structural (h(-mu) = -D h(mu) D); trains on [0.05, 4t]",
+            "fold": "structural (h(-mu) = -D h(mu) D); trains on [0.01 t, 4t]",
             "structural_guarantees": [
                 "||u|| = ||v|| = 1",
                 "+-E spectral pairing (SVD)",
@@ -130,9 +130,9 @@ CARDS: dict[str, ModelCard] = {
             "comparison; the basis where +-E pairing and E >= 0 are structural.",
         ],
         limitations=[
-            "mu = 0: the -D factor makes u sign-discontinuous unless u(0) is "
-            "odd-supported -- a measure-zero gauge artefact; sampling excludes "
-            "mu in [0, 0.05 t).",
+            "mu = 0: for even N, u(0) sits on odd (0-based) sites and the fold is "
+            "continuous; for odd N, sigma_1(0) = 0 and u flips sign harmlessly. The "
+            "|mu| input kink at 0 is an untested error source. Samples mu >= 0.01t.",
             "Reconstructs the energy eigenstates {psi_+, psi_-}, not the "
             "end-localised Majoranas {gamma_L, gamma_R} (a further 45-degree "
             "rotation, or the delta-W construction).",

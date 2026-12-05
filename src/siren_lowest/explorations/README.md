@@ -63,10 +63,11 @@ $$
 
 where $\omega_0$ controls the frequency of the sinusoidal activation.
 
-Periodic activations are particularly useful for physics-informed
-problems because they provide smooth derivatives of the network output.
-This is important for PINNs because derivatives of the neural-network
-solution can appear explicitly in the physics residual.
+The losses here are algebraic eigen-residuals; none of them
+differentiates the network with respect to `mu`. The SIREN is chosen for
+its representation instead: a sine network is a smooth function of `mu`,
+and with a large first-layer frequency it is less subject than a ReLU or
+tanh network to spectral bias, the tendency to fit low frequencies first.
 
 The first layer uses `omega_0 = 30`. This follows the standard SIREN
 construction, where a relatively large first-layer frequency allows the

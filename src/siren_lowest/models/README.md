@@ -69,10 +69,13 @@ $$
 
 where $\omega_0$ controls the frequency of the sinusoidal activation.
 
-Periodic activations are particularly useful for physics-informed
-problems because they provide smooth derivatives of the network output.
-This is important for PINNs because derivatives of the neural-network
-solution can appear explicitly in the physics residual.
+The losses of this thread are algebraic eigen-residuals; none of them
+differentiates the network with respect to `mu`. The SIREN is chosen for
+its representation instead. A sine network is a smooth function of `mu`,
+and with a large first-layer frequency it is less subject than a ReLU or
+tanh network to spectral bias, the tendency to fit low frequencies first,
+so it can represent the sharp change of the eigenvector near
+`|mu| = 2t`.
 
 The first layer uses `omega_0 = 30`. This follows the standard SIREN
 construction, where a relatively large first-layer frequency allows the
@@ -270,20 +273,21 @@ reference, not by a penalty); and, in the topological phase, which
 vector of the two-dimensional near-zero Majorana manifold is returned.
 
 #### The `mu = 0` point
-Unlike `SirenPINNChiral`, whose `-D` factor makes a single
-vector sign-discontinuous at `mu = 0`, the fold here forces
+`SirenPINNChiral` folds by feeding `|mu|` to its backbone, which puts a
+kink in its input at `mu = 0`. The backbone here sees `mu` itself, so
+`psi` is smooth through `mu = 0`, and the fold forces
 `psi(0) = normalise( 0.5 (I + Gamma) g(0) )`, the projection onto the
-`+1` eigenspace of the orthogonal `Gamma`, which is well defined and
-continuous through `mu = 0`. Sampling `mu` down to `0.0` is
+`+1` eigenspace of the orthogonal `Gamma`. Sampling `mu` down to `0.0` is
 therefore valid; no epsilon exclusion is needed. The only degenerate
 case is the measure-zero event that `g(0)` lands entirely in
 `ker(Gamma + I)`, guarded by the `eps` in `F.normalize`.
 
 #### SIREN backbone
-Sinusoidal representation layers `y = sin(omega_0 (W x + b))` give the
-smooth `mu`-derivatives the physics residual needs. The first layer
-uses `omega_0 = 30` (standard SIREN); hidden layers use
-`hidden_omega_0`.
+Sinusoidal representation layers `y = sin(omega_0 (W x + b))` give a
+map that is smooth in `mu` and less subject to spectral bias than a ReLU
+or tanh network (see SirenPINN, SIREN backbone); no loss differentiates
+with respect to `mu`. The first layer uses `omega_0 = 30` (standard
+SIREN); hidden layers use `hidden_omega_0`.
 
 #### Input scaling
 `x` is divided by `input_scale` (default `4.0`, matching
@@ -335,26 +339,48 @@ forward pass exploits this: only `|mu|` is fed to the backbone and the
 fixed transform is applied for `mu < 0`. Training therefore only needs
 to cover `mu >= 0`.
 
-One caveat: the `-D` factor on `u` makes `u` sign-discontinuous at
-`mu = 0` unless `u(0)` is supported on odd sites. This is a
-measure-zero global-gauge artefact that does not affect `E(mu)` or
-`|psi(mu)|^2`. It compounds a physical fact: at `mu = 0` the
-smallest singular value `sigma_1 -> 0`, so the folded-spectrum loss
-`||h v||^2 + ||h^T u||^2` and its Rayleigh tie-breaker both vanish and
-provide no gradient. The model is therefore effectively unconstrained in
-a small `|mu| <~ 0.01 t` band, and a slight residual bump there is
-expected: it is a domain-edge degeneracy, not a training failure.
-Sampling `mu` in `[0.01 t, 4 t]` keeps that band as narrow as the
-exact fold allows; a genuinely smooth `u` through `mu = 0` would
-need a symmetrised backbone `f_sym(mu) = 0.5 (f(mu) + T[f(-mu)])`,
-which is out of scope for this model.
+#### The `mu = 0` point
+What happens at `mu = 0` depends on the parity of `N`. The code's `D`
+is `(-1)^n` with `n` counted from 0, so `D = -1` on the odd indices.
+At `mu = 0` the block has a zero diagonal and couples only neighbouring
+sites, so it maps even-index components to odd-index ones and back.
+
+- Even `N`: `h(0)` is non-singular and `sigma_1(0) > 0`. At `N = 20`,
+  `t = 1`, `Delta = 0.5`, `sigma_1(0) = 2.26e-5`, a local maximum of
+  the oscillating envelope (`sigma_1(0.1) = 7.9e-6`). The exact `u(0)`
+  lies entirely on the odd indices and `v(0)` on the even ones, so
+  `-D u(0) = u(0)` and `D v(0) = v(0)`: the fold is continuous at
+  `mu = 0`.
+- Odd `N`: there are `(N + 1) / 2` even indices and `(N - 1) / 2` odd
+  ones, so `h(0)` is singular and `sigma_1(0) = 0`. Both `u(0)` and
+  `v(0)` lie on the even indices, so the fold flips the sign of `u`
+  across `mu = 0`. The flip is harmless: `(u, v) -> (-u, v)` swaps
+  `psi` with `-Xi psi`, the other member of a pair that is exactly
+  degenerate there, and leaves `|E(mu)|` and the pair density unchanged.
+
+The folded-spectrum gradient vanishes where `sigma_1` does. For even `N`
+these points are in the interior: at `N = 20` they lie near
+`mu = 0.129, 0.385, 0.633, 0.866, 1.08, 1.27, 1.43, 1.56, 1.66` and
+`1.71` (in units of `t`), and none is at `mu = 0`. Every default `N` of
+the system-size sweep is even.
+`tests/kitaev/analytical/test_mu_zero_parity.py` pins the parity facts,
+and `tests/siren_lowest/models/test_siren_chiral.py` checks them
+against the model's own `D`.
+
+Feeding `|mu|` to the backbone makes the network's features non-smooth
+at `mu = 0`, even where the exact singular vectors are smooth. This is a
+plausible cause of a residual bump near `mu = 0`; it is a hypothesis and
+has not been tested. `SirenPINNNambuFolded` has no such kink, because it
+symmetrises `g(mu) + Gamma g(-mu)` with the backbone fed `mu` itself. A
+symmetrised backbone `f_sym(mu) = 0.5 (f(mu) + T[f(-mu)])` would remove
+the kink here and is out of scope for this model.
 
 #### SIREN backbone
-Sinusoidal representation layers `y = sin(omega_0 (W x + b))` provide
-smooth derivatives of the network output, which matters because the
-physics residual differentiates the solution with respect to `mu`. The
-first layer uses `omega_0 = 30` (standard SIREN); hidden layers use
-`hidden_omega_0`.
+Sinusoidal representation layers `y = sin(omega_0 (W x + b))` give a
+map that is smooth in `mu` and less subject to spectral bias than a ReLU
+or tanh network (see SirenPINN, SIREN backbone); no loss differentiates
+with respect to `mu`. The first layer uses `omega_0 = 30` (standard
+SIREN); hidden layers use `hidden_omega_0`.
 
 #### Input scaling
 The SIREN initialisation is calibrated for roughly unit-scale inputs.
