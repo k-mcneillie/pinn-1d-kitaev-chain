@@ -9,7 +9,7 @@ description = "This repo contains the code and experiments for solving the 1D Ki
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [
-    { name = "Konner McNeillie", email = "john.doe@example.com" }
+    { name = "Konner McNeillie" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3.12",
