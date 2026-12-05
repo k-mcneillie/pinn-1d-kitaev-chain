@@ -9,7 +9,12 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, chiral_block, resolve_svd_sign
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    chiral_block,
+    exact_spectrum,
+    resolve_svd_sign,
+)
 
 from .spectral import model_dtype
 
@@ -95,9 +100,7 @@ def sweep_svd_spectrum(
     u_mat, sigma, v_mat = _frame(model, mu, device)
     spectrum_pred = torch.sort(torch.cat([sigma, -sigma], dim=1), dim=1).values
     det_sign_pred = torch.linalg.slogdet(u_mat).sign * torch.linalg.slogdet(v_mat).sign
-    spectrum_exact = np.array(
-        [np.sort(np.linalg.eigvalsh(hamiltonian.build(float(m)))) for m in mu]
-    )
+    spectrum_exact = exact_spectrum(hamiltonian, mu)
     n, t, delta = hamiltonian.n_sites, hamiltonian.hopping, hamiltonian.pairing
     det_sign_exact = np.array(
         [np.sign(np.linalg.det(chiral_block(m, n, t, delta))) for m in mu]

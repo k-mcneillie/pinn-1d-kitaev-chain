@@ -21,6 +21,7 @@ model predictions are scored against.
 | `resolve_singular_branch` | A predicted singular pair moved onto the `+lambda` branch | `majorana.py` |
 | `resolve_svd_sign` | The per-column sign gauge of an SVD frame, fixed reproducibly | `majorana.py` |
 | `fill_skew` | Free parameters mapped to real skew-symmetric generators | `majorana.py` |
+| `exact_spectrum` | The eigenvalues (and optionally eigenvectors) of `H(mu)` over a `mu` grid | `reference.py` |
 | `ExactReference`, `exact_reference` | The exact low-energy reference over a `mu` grid | `reference.py` |
 
 ## How it fits
@@ -40,7 +41,7 @@ kernels with a different pairing on every row of a batch.
 python -m kitaev.analytical.hamiltonian   # H(mu): symmetry, +-E pairing, batched builders agree
 python -m kitaev.analytical.chiral        # h(mu): singular values are the BdG energies
 python -m kitaev.analytical.majorana      # a singular pair of h reconstructs a BdG eigenvector
-python -m kitaev.analytical.reference     # the exact reference across the transition
+python -m kitaev.analytical.reference     # the exact spectrum and reference across the transition
 ```
 
 ## Design notes
@@ -382,6 +383,29 @@ scatters its input into that triangle (row-major, the order of
 generators $A$ with $A = -A^T$ suitable for `torch.matrix_exp`, which sends a
 real skew matrix to $SO(N)$. The operation is differentiable in its input and
 runs on the input's device and dtype.
+
+### The exact spectrum
+
+`exact_spectrum` builds `H(mu)` at every point of a grid and diagonalises
+it. The grid-wide eigendecompositions in the probes, the evaluation sweeps,
+the animations and the experiment scoring all go through it, as does
+`exact_reference`, so they cannot drift apart. It returns NumPy float64
+arrays, with the eigenvalues in ascending order, so column `N` is the lowest
+non-negative level.
+
+- **Two LAPACK paths behind one flag.** `eigenvectors=False` calls
+  `numpy.linalg.eigvalsh` and `eigenvectors=True` calls `numpy.linalg.eigh`.
+  Their eigenvalues agree only to rounding, not bit for bit, so a caller that
+  needs only the values keeps the `eigvalsh` path it always used.
+- **A loop, not a batched call.** Each `H(mu)` is diagonalised on its own
+  and written into preallocated output, so memory holds one matrix at a time
+  plus the results, and each row is exactly what a direct call at that `mu`
+  returns. The helper exists for consistency, not speed.
+- **What does not use it.** `kitaev.data` keeps its own loop: its labels fix
+  each eigenvector's sign against the previous `mu`, which needs the grid in
+  sorted order, one point at a time. The Torch `eigh` stand-ins in module
+  demos (an exact model fed a batch of `mu` tensors) stay in Torch, and the
+  chiral-block SVDs and determinants are a different decomposition.
 
 ### The exact reference
 

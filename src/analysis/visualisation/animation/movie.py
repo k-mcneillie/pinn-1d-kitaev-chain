@@ -13,7 +13,7 @@ import torch
 from matplotlib.animation import FuncAnimation
 
 from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
 from ..evaluation import model_dtype
 from ..style import (
@@ -129,13 +129,10 @@ def build_wavefunction_movie(
     problem = Problem(n_sites, hamiltonian.hopping, hamiltonian.pairing)
     split = n_sites
 
-    particle_exact = np.zeros((mu_frames.size, n_sites))
-    hole_exact = np.zeros((mu_frames.size, n_sites))
-    for i, mu in enumerate(mu_frames):
-        _, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        psi = eigenvectors[:, split]
-        particle_exact[i] = psi[:n_sites] ** 2
-        hole_exact[i] = psi[n_sites:] ** 2
+    _, eigenvectors = exact_spectrum(hamiltonian, mu_frames, eigenvectors=True)
+    psi_exact = eigenvectors[:, :, split]
+    particle_exact = psi_exact[:, :n_sites] ** 2
+    hole_exact = psi_exact[:, n_sites:] ** 2
 
     particle: dict[str, npt.NDArray[np.float64]] = {}
     hole: dict[str, npt.NDArray[np.float64]] = {}

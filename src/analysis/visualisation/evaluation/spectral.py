@@ -12,6 +12,7 @@ from kitaev.analytical import (
     KitaevChainHamiltonian,
     edge_weight,
     exact_reference,
+    exact_spectrum,
 )
 
 from .model import (
@@ -122,10 +123,7 @@ def sweep_low_spectrum(
     """
     mu_grid = np.asarray(mu_grid, dtype=float)
     split = hamiltonian.n_sites
-    levels = np.zeros((mu_grid.size, n_levels))
-    for i, mu in enumerate(mu_grid):
-        eigenvalues = np.linalg.eigvalsh(hamiltonian.build(float(mu)))
-        levels[i] = eigenvalues[split : split + n_levels]
+    levels = exact_spectrum(hamiltonian, mu_grid)[:, split : split + n_levels]
     return LowSpectrumSweep(
         mu=mu_grid, levels=levels, transition=2.0 * hamiltonian.hopping
     )
@@ -201,12 +199,7 @@ def fsm_convergence_floor(
     if components < 1:
         raise ValueError(f"components must be positive; got {components}.")
     split_index = hamiltonian.n_sites
-    e1 = np.array(
-        [
-            np.linalg.eigvalsh(hamiltonian.build(float(mu)))[split_index]
-            for mu in np.asarray(mu_samples, dtype=float)
-        ]
-    )
+    e1 = exact_spectrum(hamiltonian, mu_samples)[:, split_index]
     return float(factor * np.average(e1**2, weights=weights) / components)
 
 

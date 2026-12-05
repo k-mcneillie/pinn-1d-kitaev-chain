@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
 
 @dataclass(frozen=True)
@@ -53,10 +53,10 @@ if __name__ == "__main__":
     problem = Problem()
     hamiltonian = problem.hamiltonian()
     print(f"{problem}, transition at |mu| = {problem.transition}")
-    for mu in (0.5, 3.0):
-        lowest = np.abs(np.linalg.eigvalsh(hamiltonian.build(mu))).min()
-        print(f"  mu = {mu}: lowest |E| = {lowest:.1e}")
+    lowest = np.abs(exact_spectrum(hamiltonian, [0.5, 3.0])).min(axis=1)
+    for mu, energy in zip((0.5, 3.0), lowest, strict=True):
+        print(f"  mu = {mu}: lowest |E| = {energy:.1e}")
     assert hamiltonian.dim == 40
     # A Majorana pair near zero energy inside the transition, a gap outside it.
-    assert np.abs(np.linalg.eigvalsh(hamiltonian.build(0.5))).min() < 1e-3
-    assert np.abs(np.linalg.eigvalsh(hamiltonian.build(3.0))).min() > 0.5
+    assert lowest[0] < 1e-3
+    assert lowest[1] > 0.5

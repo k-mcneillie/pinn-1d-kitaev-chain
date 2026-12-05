@@ -8,9 +8,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import (
-    KitaevChainHamiltonian,
-)
+from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
 from .model import (
     SeedDensitySweep,
@@ -128,8 +126,8 @@ def sweep_seed_densities(
     raw_hole_exact = np.zeros((n_mu, n_sites))
     pair_particle_exact = np.zeros((n_mu, n_sites))
     pair_hole_exact = np.zeros((n_mu, n_sites))
-    for i, mu in enumerate(mu_grid):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
+    spectra, frames = exact_spectrum(hamiltonian, mu_grid, eigenvectors=True)
+    for i, (eigenvalues, eigenvectors) in enumerate(zip(spectra, frames, strict=True)):
         psi = eigenvectors[:, n_sites]
         raw_particle_exact[i] = psi[:n_sites] ** 2
         raw_hole_exact[i] = psi[n_sites:] ** 2
@@ -223,8 +221,9 @@ def sweep_wavefunction_grid(
         )
         psi_pred_all = model(mu_tensor)[1].detach().cpu().numpy()
 
+    spectra, frames = exact_spectrum(hamiltonian, probe_mus, eigenvectors=True)
     for col, mu in enumerate(probe_mus):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
+        eigenvalues, eigenvectors = spectra[col], frames[col]
         psi = psi_pred_all[col]
 
         if abs(mu) < transition:
