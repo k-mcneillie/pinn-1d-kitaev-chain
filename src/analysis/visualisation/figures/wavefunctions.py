@@ -18,9 +18,12 @@ from ..style import (
     INK,
     SLATE,
     TEAL,
-    use_house_style,
+    figure_size,
+    finish_figure,
+    font_size,
+    use_style,
 )
-from .common import _density_heatmap, _save
+from .common import _density_heatmap
 
 
 def plot_wavefunction_grid(
@@ -45,15 +48,19 @@ def plot_wavefunction_grid(
         hopping: The hopping amplitude ``t``, used to tag each column as
             topological or trivial.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The ``(2, len(probe_mus))``-panel figure.
     """
-    use_house_style()
+    use_style()
     n_probes = len(sweep.probe_mus)
     fig, axes = plt.subplots(
-        2, n_probes, figsize=(3.0 * n_probes, 5.4), sharex=True, sharey="row"
+        2,
+        n_probes,
+        figsize=figure_size((3.0 * n_probes, 5.4), columns=min(n_probes, 2)),
+        sharex=True,
+        sharey="row",
     )
     if n_probes == 1:
         axes = axes[:, None]
@@ -83,15 +90,15 @@ def plot_wavefunction_grid(
             if row == 1:
                 ax.set_xlabel("site $n$")
 
-    axes[0, -1].legend(loc="upper right", fontsize=9)
+    axes[0, -1].legend(loc="upper right", fontsize=font_size(9))
     fig.suptitle(
         "Particle / hole probability density: model vs exact",
         y=1.02,
-        fontsize=13,
+        fontsize=font_size(13),
         weight="bold",
     )
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -115,12 +122,12 @@ def plot_wavefunction_waterfall(
         hopping: The hopping amplitude ``t``, for the transition markers.
         model_label: Column title for the predicted panels.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The ``(2, 3)``-panel figure.
     """
-    use_house_style()
+    use_style()
     mu = np.asarray(sweep.probe_mus, dtype=float)
 
     rows = (
@@ -146,7 +153,12 @@ def plot_wavefunction_waterfall(
     )
 
     fig, axes = plt.subplots(
-        2, 3, figsize=(14, 7.2), sharex=True, sharey=True, layout="constrained"
+        2,
+        3,
+        figsize=figure_size((14, 7.2), columns=2),
+        sharex=True,
+        sharey=True,
+        layout="constrained",
     )
     density_images: list[Any] = []
     diff_images: list[Any] = []
@@ -186,9 +198,11 @@ def plot_wavefunction_waterfall(
         label=r"absolute density error  $|\Delta\,|\psi_n|^2|$",
     )
     fig.suptitle(
-        r"Particle / hole density $|\psi_n(\mu)|^2$", fontsize=13, weight="bold"
+        r"Particle / hole density $|\psi_n(\mu)|^2$",
+        fontsize=font_size(13),
+        weight="bold",
     )
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -213,12 +227,12 @@ def plot_pair_density_waterfall(
         hopping: The hopping amplitude ``t``, for the transition markers.
         model_label: Column title for the predicted panel.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The ``(1, 3)``-panel figure (model, exact, ``|model - exact|``).
     """
-    use_house_style()
+    use_style()
     mu = np.asarray(sweep.probe_mus, dtype=float)
 
     rho_pred = sweep.particle_pred + sweep.hole_pred
@@ -228,7 +242,12 @@ def plot_pair_density_waterfall(
     diff_peak = float(np.percentile(difference, 99.0)) or float(difference.max() or 1.0)
 
     fig, axes = plt.subplots(
-        1, 3, figsize=(14, 4.0), sharex=True, sharey=True, layout="constrained"
+        1,
+        3,
+        figsize=figure_size((14, 4.0), columns=2),
+        sharex=True,
+        sharey=True,
+        layout="constrained",
     )
     panels = (
         (model_label, rho_pred, "viridis", peak),
@@ -261,7 +280,9 @@ def plot_pair_density_waterfall(
         label=r"absolute error  $|\Delta\rho_n|$",
     )
     fig.suptitle(
-        r"Gauge-invariant pair density $\rho_n(\mu)$", fontsize=13, weight="bold"
+        r"Gauge-invariant pair density $\rho_n(\mu)$",
+        fontsize=font_size(13),
+        weight="bold",
     )
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

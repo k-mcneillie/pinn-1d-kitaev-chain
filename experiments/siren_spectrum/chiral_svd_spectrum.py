@@ -59,6 +59,7 @@ from _metrics import (
 from sesh import Session
 
 from analysis import save_figures
+from analysis.visualisation import add_journal_flag, use_style
 from siren_lowest import BdGEvaluationProbe
 from siren_spectrum import ChiralSVD
 from trainkit import describe_environment, train
@@ -224,7 +225,9 @@ def main() -> list[dict[str, Any]]:
         help="one seed, tiny budget, for an end-to-end shakedown",
     )
     parser.add_argument("--out", type=Path, default=None)
+    add_journal_flag(parser)
     args = parser.parse_args()
+    use_style(args.journal)
 
     if args.figures_only is not None:
         written = render_figures_only(args.figures_only)

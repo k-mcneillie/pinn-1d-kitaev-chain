@@ -18,10 +18,11 @@ from ..style import (
     INK,
     SLATE,
     TEAL,
+    figure_size,
+    finish_figure,
     mark_phase_split,
-    use_house_style,
+    use_style,
 )
-from .common import _save
 
 _COMPONENT_COLOURS = (INK, TEAL, GOLD, CORAL, SLATE)
 
@@ -59,13 +60,13 @@ def plot_loss_history(
             stalled" legible.
         total_title: Title for the left panel.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The two-panel figure (total loss; components).
     """
-    use_house_style()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
+    use_style()
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.2), columns=2))
 
     epochs = range(1, len(history["train_loss"]) + 1)
     axes[0].plot(epochs, history["train_loss"], color=INK, lw=1.8, label="train")
@@ -121,7 +122,7 @@ def plot_loss_history(
     axes[1].legend(loc="lower left")
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -140,14 +141,14 @@ def plot_probe_history(
             carrying ``probe_epoch`` and the ``probe_*`` error series.
         split_epoch: If given, the AdamW -> L-BFGS hand-over epoch.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The two-panel figure (energy / edge-weight error; subspace
         infidelity).
     """
-    use_house_style()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
+    use_style()
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.2), columns=2))
     probe_epoch = np.asarray(history["probe_epoch"])
 
     axes[0].plot(
@@ -211,5 +212,5 @@ def plot_probe_history(
     axes[1].legend()
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

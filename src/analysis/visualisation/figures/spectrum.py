@@ -18,11 +18,15 @@ from ..style import (
     INK,
     LEVEL_COLOURS,
     SLATE,
+    active_style,
     annotate_phases,
+    figure_size,
+    finish_figure,
+    font_size,
     mark_transition,
-    use_house_style,
+    use_style,
 )
-from .common import _rolling_median, _save
+from .common import _rolling_median
 
 
 def plot_energy_sweep(
@@ -46,13 +50,13 @@ def plot_energy_sweep(
             :func:`analysis.visualisation.style.mark_transition` /
             :func:`~analysis.visualisation.style.annotate_phases`.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The single-axis figure with an error inset.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(9, 4.6))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=2))
     mu_max = float(np.abs(sweep.mu).max())
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=two_sided)
 
@@ -79,12 +83,12 @@ def plot_energy_sweep(
     for boundary in (-2 * hopping, 2 * hopping) if two_sided else (2 * hopping,):
         inset.axvline(boundary, color=SLATE, ls=(0, (4, 3)), lw=1.0)
     inset.set_yscale("log")
-    inset.set_title(r"$|E_{\rm pred} - E_{\rm exact}|$", fontsize=9, pad=4)
-    inset.tick_params(labelsize=8)
+    inset.set_title(r"$|E_{\rm pred} - E_{\rm exact}|$", fontsize=font_size(9), pad=4)
+    inset.tick_params(labelsize=font_size(8))
     inset.grid(True, alpha=0.4)
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -107,13 +111,13 @@ def plot_eigenvector_agreement(
         two_sided: Passed through to
             :func:`analysis.visualisation.style.mark_transition`.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The two-panel figure (subspace fidelity; combined edge weight).
     """
-    use_house_style()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.4))
+    use_style()
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.4), columns=2))
     mu_max = float(np.abs(sweep.mu).max())
 
     mark_transition(axes[0], hopping=hopping, mu_max=mu_max, two_sided=two_sided)
@@ -139,7 +143,7 @@ def plot_eigenvector_agreement(
     axes[1].legend(loc="upper right")
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -161,13 +165,13 @@ def plot_mu_reflection(
             holds by construction; when ``False`` it is presented as a
             learned property.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The single-axis figure.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(9, 4.0))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((9, 4.0), columns=1))
     mu_max = float(sweep.mu_half[-1])
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=False)
     ax.plot(sweep.mu_half, sweep.energy_pos, color=INK, lw=2.0, label=r"$|E(\mu)|$")
@@ -189,7 +193,7 @@ def plot_mu_reflection(
     ax.legend(loc="upper left")
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -220,13 +224,13 @@ def plot_spectral_fan(
         two_sided: Passed to
             :func:`analysis.visualisation.style.mark_transition`.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The single-axis figure.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(9, 4.6))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=1))
     mu_max = float(np.abs(low.mu).max())
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=two_sided)
 
@@ -253,8 +257,12 @@ def plot_spectral_fan(
     ax.set_title(r"Lowest exact levels $|E_k(\mu)|$")
     ax.set_xlabel(r"$\mu / t$")
     ax.set_ylabel(r"$|E_k|$")
-    ax.legend(loc="lower left", fontsize=9, ncol=2)
+    if active_style().fixed_size:
+        # A column-width axis has no free corner: the legend goes above it.
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3)
+    else:
+        ax.legend(loc="lower left", fontsize=font_size(9), ncol=2)
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

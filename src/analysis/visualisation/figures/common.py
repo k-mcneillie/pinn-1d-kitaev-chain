@@ -1,18 +1,28 @@
-"""Helpers shared by the figure modules: saving and density heatmaps."""
+"""Helpers shared by the figure modules: density heatmaps, legends, smoothing."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import Any
 
 import numpy as np
 from matplotlib.axes import Axes
-from matplotlib.figure import Figure
 from matplotlib.image import AxesImage
 
+from ..style import active_style
 
-def _save(fig: Figure, save_path: str | Path | None, dpi: int) -> None:
-    if save_path is not None:
-        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+
+def _legend_below() -> dict[str, Any]:
+    """Return ``fig.legend`` placement keywords for a legend under the panels.
+
+    See ../README.md, Design notes: Journal styles.
+
+    Returns:
+        Below the figure for a cropped save; inside it, as a constrained
+        layout ``outside`` legend, for a fixed-size style.
+    """
+    if active_style().fixed_size:
+        return {"loc": "outside lower center"}
+    return {"loc": "lower center", "bbox_to_anchor": (0.5, -0.04)}
 
 
 def _density_heatmap(

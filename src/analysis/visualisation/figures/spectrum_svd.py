@@ -9,8 +9,18 @@ import numpy as np
 from matplotlib.figure import Figure
 
 from ..evaluation import MajoranaDensitySweep, SVDSpectrumSweep
-from ..style import CORAL, GOLD, INK, TEAL, mark_transition, use_house_style
-from .common import _save
+from ..style import (
+    CORAL,
+    GOLD,
+    INK,
+    TEAL,
+    active_style,
+    figure_size,
+    finish_figure,
+    font_size,
+    mark_transition,
+    use_style,
+)
 
 #: The exact-curve grey drawn under the predicted levels.
 _EXACT_GREY = "0.7"
@@ -30,14 +40,14 @@ def plot_full_spectrum(
             :func:`analysis.visualisation.evaluation.sweep_svd_spectrum`.
         hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-row figure: the levels, and the worst level error per ``mu``.
     """
-    use_house_style()
+    use_style()
     fig, (ax_top, ax_bot) = plt.subplots(
-        2, 1, figsize=(7, 6), height_ratios=(3, 1), sharex=True
+        2, 1, figsize=figure_size((7, 6), columns=1), height_ratios=(3, 1), sharex=True
     )
     mu_max = float(np.abs(sweep.mu).max())
     for k in range(sweep.spectrum_exact.shape[1]):
@@ -56,7 +66,7 @@ def plot_full_spectrum(
     ax_bot.set_xlabel(r"chemical potential $\mu / t$")
     mark_transition(ax_bot, hopping=hopping, mu_max=mu_max, two_sided=True)
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -72,15 +82,19 @@ def plot_majorana_densities(
         sweep: The result of
             :func:`analysis.visualisation.evaluation.sweep_majorana_densities`.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         One panel per probed ``mu``: predicted lines over shaded exact densities.
     """
-    use_house_style()
+    use_style()
     n_mu = len(sweep.mu)
     fig, axes = plt.subplots(
-        1, n_mu, figsize=(3.2 * n_mu, 3.0), sharey=True, squeeze=False
+        1,
+        n_mu,
+        figsize=figure_size((3.2 * n_mu, 3.0), columns=min(n_mu, 2)),
+        sharey=True,
+        squeeze=False,
     )
     sites = np.arange(sweep.left_exact.shape[1])
     for i, ax in enumerate(axes[0]):
@@ -90,10 +104,13 @@ def plot_majorana_densities(
         ax.plot(sites, sweep.right_pred[i], color=GOLD, lw=1.4, label="right end mode")
         ax.set_title(rf"$\mu = {sweep.mu[i]:.2f}\,t$")
         ax.set_xlabel("site $n$")
-    axes[0, 0].set_ylabel("end-mode site density (predicted lines, exact shaded)")
-    axes[0, 0].legend(frameon=False, fontsize=8)
+    ylabel = "end-mode site density (predicted lines, exact shaded)"
+    # A column-width figure is too short for the label on one line.
+    split = active_style().fixed_size
+    axes[0, 0].set_ylabel(ylabel.replace(" (", "\n(") if split else ylabel)
+    axes[0, 0].legend(frameon=False, fontsize=font_size(8))
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -111,13 +128,15 @@ def plot_det_sign(
             :func:`analysis.visualisation.evaluation.sweep_svd_spectrum`.
         hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-row figure: the determinant sign, and ``sigma_min`` on a log axis.
     """
-    use_house_style()
-    fig, (ax_top, ax_bot) = plt.subplots(2, 1, figsize=(7, 5), sharex=True)
+    use_style()
+    fig, (ax_top, ax_bot) = plt.subplots(
+        2, 1, figsize=figure_size((7, 5), columns=1), sharex=True
+    )
     mu, mu_max = sweep.mu, float(np.abs(sweep.mu).max())
     ax_top.step(
         mu,
@@ -132,7 +151,7 @@ def plot_det_sign(
     )
     ax_top.set_ylabel(r"$\mathrm{sign}\,\det h(\mu)$")
     ax_top.set_yticks((-1, 1))
-    ax_top.legend(frameon=False, fontsize=8)
+    ax_top.legend(frameon=False, fontsize=font_size(8))
     ax_top.set_title(r"$\mathbb{Z}_2$ datum from the learned frame")
     mark_transition(ax_top, hopping=hopping, mu_max=mu_max, two_sided=True)
 
@@ -141,10 +160,10 @@ def plot_det_sign(
     ax_bot.set_yscale("log")
     ax_bot.set_ylabel(r"$\sigma_{\min}(\mu)$")
     ax_bot.set_xlabel(r"chemical potential $\mu / t$")
-    ax_bot.legend(frameon=False, fontsize=8)
+    ax_bot.legend(frameon=False, fontsize=font_size(8))
     mark_transition(ax_bot, hopping=hopping, mu_max=mu_max, two_sided=True)
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -164,13 +183,13 @@ def plot_frame_reproducibility(
         frame: The gauge-dependent frame dispersion, from the same call.
         n_seeds: The number of seeds compared, for the title.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-bar figure.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(4.5, 3.2))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((4.5, 3.2), columns=1))
     ax.bar(
         ["density\n(gauge-invariant)", "frame\n(gauge-dependent)"],
         [density, frame],
@@ -179,5 +198,5 @@ def plot_frame_reproducibility(
     ax.set_ylabel("inter-seed dispersion")
     ax.set_title(f"Frame reproducibility ({n_seeds} seeds)")
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

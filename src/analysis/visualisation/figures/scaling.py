@@ -11,8 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
 
-from ..style import SLATE, TEAL, use_house_style
-from .common import _save
+from ..style import SLATE, TEAL, figure_size, finish_figure, font_size, use_style
 
 
 def _iqr(values: Sequence[float]) -> tuple[float, float]:
@@ -46,15 +45,15 @@ def plot_gauge_gap_scaling(
         anchor_model: The model whose smallest-``N`` median anchors the prediction.
         colours: Line colour per model; a model not listed is drawn in slate.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         One log-scale panel: per model the median line, the IQR band, the
         worst-seed markers and a dashed log-linear fit, plus the prediction.
     """
     colours = colours or {}
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(7, 5))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((7, 5), columns=1))
     for model, per_n in sorted(gaps.items()):
         ns = sorted(per_n)
         values = [list(per_n[n].values()) for n in ns]
@@ -99,9 +98,9 @@ def plot_gauge_gap_scaling(
     ax.set_xlabel("N (chain length)")
     ax.set_ylabel("gauge_gap = raw - pair density MAE")
     ax.set_title(f"Selecting-signal decay vs system size (Delta = {pairing})")
-    ax.legend(fontsize=7, loc="best")
+    ax.legend(fontsize=font_size(7), loc="best")
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -122,14 +121,14 @@ def plot_budget_plateau(
         n_sites: The chain length the budgets were swept at, for the title.
         colours: Line colour per model; a model not listed is drawn in slate.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         One log-scale panel: per model the median line and the IQR band.
     """
     colours = colours or {}
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(7, 5))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((7, 5), columns=1))
     for model, per_budget in sorted(gaps.items()):
         budgets = sorted(per_budget)
         medians = [statistics.median(per_budget[b]) for b in budgets]
@@ -142,9 +141,9 @@ def plot_budget_plateau(
     ax.set_xlabel("AdamW epochs")
     ax.set_ylabel("gauge_gap")
     ax.set_title(f"Budget-plateau control at N={n_sites}")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=font_size(8))
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 

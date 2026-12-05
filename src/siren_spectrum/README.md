@@ -62,6 +62,7 @@ python -m siren_spectrum.loss                # zero loss at the exact SVD: no fl
 python -m siren_spectrum.probes              # the exact spectrum scores zero error
 python -m siren_spectrum.presets.chiral_svd  # trains a tiny budget; the loss falls
 python experiments/siren_spectrum/chiral_svd_spectrum.py --smoke
+python experiments/siren_spectrum/chiral_svd_spectrum.py --smoke --journal ieee
 pytest tests/siren_spectrum
 ```
 

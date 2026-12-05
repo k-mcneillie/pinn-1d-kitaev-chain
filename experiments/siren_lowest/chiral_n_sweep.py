@@ -42,6 +42,7 @@ from _scoring import ladder_columns
 from _summaries import summarise_ladder, summarise_ladder_budgets
 from sesh import Session
 
+from analysis.visualisation import add_journal_flag, use_style
 from kitaev import Problem
 from siren_lowest.presets.defaults import study_trainer, study_two_phase
 
@@ -164,6 +165,7 @@ def _parser() -> argparse.ArgumentParser:
         help="pairing amplitude Delta (t is fixed at 1.0).",
     )
     add_float64_flag(parser)
+    add_journal_flag(parser)
     parser.add_argument(
         "--budget-sweep",
         nargs="*",
@@ -193,6 +195,7 @@ def main() -> list[dict[str, Any]]:
         One metric row per run; empty for the re-render modes.
     """
     args = _parser().parse_args()
+    use_style(args.journal)
     dtype = run_dtype(args.float64)
     if args.figures_only is not None:
         runs = ladder_checkpoints(args.figures_only, MODELS, args.delta)
