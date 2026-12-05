@@ -75,10 +75,9 @@ longer"; that objection does not apply here, because every model reaches its
 floor on the gauge-invariant metrics (energy, subspace) well inside any of
 these budgets, and the Nambu-basis models' per-site density error in the
 topological phase is under-determined by the objective and so does not
-improve with more epochs (see
-`docs/markdown/derivations/under-determination-and-n-scaling.md`). Training
-each model to its own plateau is therefore the honest choice; the L-BFGS
-tail is fixed across models. `base_schedule` is the shared schedule at the
+improve with more epochs (see `FINDINGS.md`, Section 3, Proposition 2).
+Training each model to its own plateau is therefore the honest choice; the
+L-BFGS tail is fixed across models. `base_schedule` is the shared schedule at the
 study's default AdamW budget: the base the budget sweep's budgets replace
 and the budget logged as `adam_epochs`.
 
@@ -236,7 +235,7 @@ waterfall legend is the checkpoint's own.
 
 `chiral_n_sweep.py` trains `chiral` (`SirenPINNChiral` + `ChiralFSMLoss`) and
 `structural_nambu` (`SirenPINNNambuFolded` + `NambuFSMLoss`) at several `N`.
-The prediction (`docs/markdown/derivations/under-determination-and-n-scaling.md`):
+The prediction (`FINDINGS.md`, Sections 3 and 5; measured in Section 10):
 `gauge_gap` stays ~0 for `chiral` at every `N` (the smallest singular value
 of `h` is simple, with an `O(t)` gap independent of `N`) and decays as
 `O(lambda_1^2) ~ exp(-2N/xi)` for `structural_nambu` (the selecting signal),
