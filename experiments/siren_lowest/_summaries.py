@@ -8,11 +8,15 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from _energy_bands import ENERGY_BANDS, baseline_key
 
 __all__ = [
+    "BASELINE_LABEL",
     "PASS_E_MAE_MAX",
     "PASS_INFIDELITY_MAX",
     "SUMMARY_COL",
+    "baseline_line",
+    "energy_band_table",
     "group_by",
     "seed_agg",
     "seed_table",
@@ -28,6 +32,8 @@ SUMMARY_COL = 40
 PASS_E_MAE_MAX = 1e-4
 #: ...and its worst-``mu`` subspace infidelity is below this.
 PASS_INFIDELITY_MAX = 1e-2
+#: Row label of the E = 0 baseline under an energy table.
+BASELINE_LABEL = "E = 0 baseline"
 
 _SUB = "median [q25, q75] max"
 
@@ -103,6 +109,42 @@ def seed_table(
     return "\n".join(lines)
 
 
+def baseline_line(rows: list[dict], keys: tuple[str, ...]) -> str:
+    """Format the E = 0 baseline of each energy column, aligned under a seed table.
+
+    Args:
+        rows: Metric rows carrying the ``e_zero_mae_<band>`` columns; a row
+            without one, or with ``nan``, is skipped.
+        keys: The energy MAE columns of the table above, ``e_mae_<band>``.
+
+    Returns:
+        One line: the label, then the median baseline over ``rows`` per key,
+        ``nan`` where no row carries it.
+    """
+    cells = []
+    for key in keys:
+        values = np.asarray([r.get(baseline_key(key), np.nan) for r in rows], float)
+        values = values[~np.isnan(values)]
+        cells.append(f"{float(np.median(values)) if values.size else np.nan:.2e}")
+    return f"{BASELINE_LABEL:<18} " + "  ".join(f"{c:>{SUMMARY_COL}}" for c in cells)
+
+
+def energy_band_table(rows: list[dict]) -> str:
+    """Tabulate the energy MAE per band over seeds, with its E = 0 baseline.
+
+    See README.md, Design notes: The energy baseline.
+
+    Args:
+        rows: Comparison metric rows.
+
+    Returns:
+        The seed table of ``e_mae_<band>`` for each band of ``ENERGY_BANDS``,
+        then the :func:`baseline_line`.
+    """
+    keys = tuple(f"e_mae_{band}" for band in ENERGY_BANDS)
+    return seed_table(rows, keys) + "\n" + baseline_line(rows, keys)
+
+
 def summarise_comparison(rows: list[dict]) -> str:
     """Summarise a comparison per model, with its pass and convergence counts.
 
@@ -112,8 +154,9 @@ def summarise_comparison(rows: list[dict]) -> str:
         rows: The comparison's metric rows.
 
     Returns:
-        The seed table, a blank line, then the completed, converged and
-        pass counts and the worst infidelity tail per model.
+        The seed table, a blank line, the completed, converged and pass
+        counts and the worst infidelity tail per model, a blank line, then
+        the :func:`energy_band_table`.
     """
     keys = (
         "e_mae_full",
@@ -141,6 +184,7 @@ def summarise_comparison(rows: list[dict]) -> str:
             f"{model:<18} {f'{done}/{n}':>10} {f'{conv}/{n}':>10} "
             f"{f'{passed}/{n}':>8}   {worst:+.2f} decades"
         )
+    lines += ["", energy_band_table(rows)]
     return "\n".join(lines)
 
 
@@ -178,10 +222,12 @@ def summarise_ladder(rows: list[dict]) -> str:
         rows: The ladder's metric rows, each with ``n_sites``.
 
     Returns:
-        The seed table of the headline columns.
+        The seed table of the headline columns, the topological energy MAE
+        beside its E = 0 baseline at each N.
     """
     keys = (
         "e_mae_topological",
+        baseline_key("e_mae_topological"),
         "subspace_infidelity_max",
         "pair_density_mae_topo",
         "raw_density_mae_topo",

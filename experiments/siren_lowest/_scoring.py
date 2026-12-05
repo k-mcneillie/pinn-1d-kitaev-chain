@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 import torch
+from _energy_bands import energy_band_columns
 from _harness import MU_GRID, PROBLEM
 
 from analysis.visualisation import (
@@ -181,11 +182,15 @@ def comparison_columns(
     Returns:
         The final probe metrics, the topological density errors, the
         reflection residual, the final loss, the epoch count and wall time,
-        then :func:`provenance`, in CSV column order.
+        then :func:`provenance`, then :func:`energy_band_columns` on the
+        probe's grid, in CSV column order.
     """
-    history, device = run.history, run.device
+    history, device, problem = run.history, run.device, run.preset.problem
     pair_density_mae_topo, raw_density_mae_topo = topo_density_maes(
-        adapter, problem=run.preset.problem, device=device
+        adapter, problem=problem, device=device
+    )
+    sweep = sweep_spectrum(
+        adapter, problem.hamiltonian(), run.preset.mu_grid, device=device
     )
     return {
         "e_mae_full": history["probe_e_mae"][-1],
@@ -204,6 +209,7 @@ def comparison_columns(
         "epochs": len(history["train_loss"]),
         "wall_seconds": round(run.wall_seconds, 1),
         **provenance(run, residual_key),
+        **energy_band_columns(sweep, problem),
     }
 
 
@@ -222,7 +228,8 @@ def ladder_columns(
     Returns:
         ``e_mae_topological``, ``subspace_infidelity_mean``,
         ``subspace_infidelity_max``, ``pair_density_mae_topo``,
-        ``raw_density_mae_topo`` and ``gauge_gap``, in that order.
+        ``raw_density_mae_topo`` and ``gauge_gap``, then
+        :func:`energy_band_columns`, in that order.
     """
     sweep = sweep_spectrum(adapter, problem.hamiltonian(), MU_GRID, device=device)
     topo = np.abs(MU_GRID) < problem.transition
@@ -235,4 +242,5 @@ def ladder_columns(
         "pair_density_mae_topo": pair_mae,
         "raw_density_mae_topo": raw_mae,
         "gauge_gap": raw_mae - pair_mae,
+        **energy_band_columns(sweep, problem),
     }

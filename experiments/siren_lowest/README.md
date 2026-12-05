@@ -18,7 +18,9 @@ shared parts and are imported by nothing else (the tests aside).
 | `comparison_columns`, `ladder_columns` | The metric columns of one comparison or ladder run | `_scoring.py` |
 | `topo_density_maes` | The topological-phase density errors, gauge-invariant and raw | `_scoring.py` |
 | `provenance`, `tail_decades`, `state_dict_sha256`, `CONVERGENCE_DECADE_TOL` | The provenance and convergence read-out of a run | `_scoring.py` |
+| `energy_band_columns`, `band_masks`, `baseline_key`, `ENERGY_BANDS`, `DEEP_EDGE` | The energy MAE per topological band and its E = 0 baseline | `_energy_bands.py` |
 | `seed_table`, `seed_agg`, `group_by` | The seed-ensemble table both scripts print | `_summaries.py` |
+| `energy_band_table`, `baseline_line`, `BASELINE_LABEL` | The energy MAE per band with its E = 0 baseline row | `_summaries.py` |
 | `summarise_comparison`, `summarise_comparison_budgets` | The comparison's printed summaries | `_summaries.py` |
 | `summarise_ladder`, `summarise_ladder_budgets` | The ladder's printed summaries | `_summaries.py` |
 | `rerender_density_figures`, `comparison_checkpoints`, `ladder_checkpoints` | Redraw each run's `wavefunctions.png` from its checkpoint | `_rerender.py` |
@@ -148,7 +150,10 @@ Comparison rows carry the final probe metrics, then:
   if and only if mu-parity is exact.
 - the provenance of the state the row describes (`completed`,
   `final_epoch`, `best_val_epoch`, `best_val_loss`, `state_dict_sha256`) and
-  the convergence read-out below.
+  the convergence read-out below;
+- last, the energy-band columns of `energy_band_columns` (see The energy
+  baseline): `e_mae_topo_deep` and `e_mae_topo_shoulder`, then
+  `e_zero_mae_{full,topological,topo_deep,topo_shoulder}`.
 
 `state_dict_sha256` hashes each parameter and buffer's raw bytes in
 sorted-key order, so the digest identifies exactly the weights that were
@@ -165,7 +170,8 @@ Ladder rows carry, per (N, model, seed):
 - `raw_density_mae_topo`: the error of a single representative's per-site
   density against one `eigh` eigenvector;
 - `gauge_gap = raw - pair`: the part of the density error confined to the
-  internal gauge of the degenerate subspace.
+  internal gauge of the degenerate subspace;
+- the same six energy-band columns as a comparison row, at that row's N.
 
 The ladder's energy and infidelity columns come from
 `analysis.visualisation.sweep_spectrum` on `MU_GRID`, the sweep the
@@ -175,6 +181,41 @@ same bit for bit for any `psi` whose norm is above `1e-12`, where
 it and returned `nan`). The `mu` grid is built in the adapter's own dtype, matching the
 probe and the visualisation sweeps, so a `--float64` model is evaluated at
 full double precision rather than silently downcast.
+
+### The energy baseline
+
+In the topological phase the exact lowest energy `E_0` is the Majorana
+splitting, which falls exponentially with `N` away from the transition. A
+model that predicts `E = 0` everywhere therefore scores a small energy MAE
+there without having learnt anything. The `e_zero_mae_<band>` columns record
+the MAE of that prediction, the mean `|E_exact|` over the band, so each
+`e_mae_<band>` can be read against it. They depend only on the chain and the
+grid, and are read off the exact energies of the model's own
+`sweep_spectrum`, so they share its grid and its `eigh` reference. In a
+comparison row that sweep runs on the preset's `mu_grid`, the probe's grid,
+and scores the final weights, as the density columns do; `e_mae_full` and
+`e_mae_topological` are the last probe snapshot. The two describe one state
+whenever the final epoch is a probe epoch, which holds for every study and
+smoke budget (`restore_best=False`), so the deep and shoulder MAEs pool back,
+weighted by point count, to `e_mae_topological`.
+
+The topological phase is split at `|mu| = DEEP_EDGE |t|` (`DEEP_EDGE = 1.8`):
+
+| Band | `mu` range | Points of `MU_GRID` | `e_zero_mae` (N = 20, t = 1, Δ = 0.5) |
+|---|---|---|---|
+| `full` | `[-4t, 4t]` | 240 | 5.26e-1 |
+| `topological` | `\|mu\| < 2t` | 120 | 3.45e-3 |
+| `topo_deep` | `\|mu\| < 1.8t` | 108 | 6.08e-5 |
+| `topo_shoulder` | `1.8t ≤ \|mu\| < 2t` | 12 | 3.40e-2 |
+
+The shoulder carries almost all of the topological baseline: there `E_0` is
+no longer small, so a topological-phase MAE near the deep baseline is mostly
+a statement about the shoulder. The deep band is where a model has to resolve
+an exponentially small splitting, and its MAE is informative only when it is
+well below `e_zero_mae_topo_deep`. The comparison summary prints the energy
+MAE per band with an `E = 0 baseline` row beneath it; the ladder summary
+prints `e_zero_mae_topological` beside `e_mae_topological` at each N. The
+pass rule (`PASS_E_MAE_MAX`) is unchanged.
 
 ### Convergence read-out
 

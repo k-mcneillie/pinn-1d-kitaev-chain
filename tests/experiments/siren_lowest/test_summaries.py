@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import _summaries
+from _energy_bands import ENERGY_BANDS
 
 
 def _row(model: str, e_mae: float, infidelity: float, **extra: object) -> dict:
@@ -123,3 +124,41 @@ def test_summarise_ladder_budgets_groups_by_budget() -> None:
         ["chiral", "5"],
         ["structural_nambu", "5"],
     ]
+
+
+def test_summarise_comparison_ends_with_the_energy_bands_and_their_baseline() -> None:
+    bands = {
+        "e_mae_topo_deep": 1e-5,
+        "e_mae_topo_shoulder": 2e-4,
+        "e_zero_mae_full": 0.5,
+        "e_zero_mae_topological": 3.5e-3,
+        "e_zero_mae_topo_deep": 6.1e-5,
+        "e_zero_mae_topo_shoulder": 3.4e-2,
+    }
+    rows = [_row("chiral", 1e-6, 1e-4, **bands), _row("nambu", 1e-5, 0.5, **bands)]
+
+    lines = _summaries.summarise_comparison(rows).splitlines()
+
+    assert lines[-1].startswith(_summaries.BASELINE_LABEL)
+    assert lines[-1].split()[-4:] == ["5.00e-01", "3.50e-03", "6.10e-05", "3.40e-02"]
+    assert lines[-5].split()[1:] == [f"e_mae_{b}" for b in ENERGY_BANDS]
+    assert [line.split()[0] for line in lines[-3:-1]] == ["chiral", "nambu"]
+    assert len(lines[-1]) == len(lines[-2])  # baseline cells sit under the table's
+
+
+def test_baseline_line_skips_rows_without_a_baseline() -> None:
+    rows = [{"model": "chiral"}, {"e_zero_mae_full": 0.5}, {"e_zero_mae_full": 0.5}]
+
+    assert _summaries.baseline_line(rows, ("e_mae_full",)).split()[-1] == "5.00e-01"
+    assert _summaries.baseline_line(rows[:1], ("e_mae_full",)).split()[-1] == "nan"
+
+
+def test_summarise_ladder_shows_the_baseline_beside_the_topological_mae() -> None:
+    rows = [
+        {"model": "chiral", "n_sites": 8, "e_mae_topological": 1e-3},
+        {"model": "chiral", "n_sites": 8, "e_zero_mae_topological": 4e-2},
+    ]
+
+    header = _summaries.summarise_ladder(rows).splitlines()[0].split()
+
+    assert header[2:4] == ["e_mae_topological", "e_zero_mae_topological"]
