@@ -13,6 +13,7 @@ the Kitaev-chain physics, so that a second problem could reuse them.
 | `Callback` | Abstract base class: optional `on_epoch_start` and `on_epoch_end` hooks | `callbacks.py` |
 | `Loss` | Abstract base class: `loss(model, batch, epoch)` returns `(loss, metrics)` | `loss.py` |
 | `TrainingHistory` | The per-epoch record of every logged scalar | `history.py` |
+| `describe_environment` | The torch, numpy and Python versions, platform, device and dtype of a run | `environment.py` |
 | `train` | Seed, build and two-phase train a `Preset`; flat keywords override its configs | `preset/train.py` |
 | `Preset` | Abstract base class: builds one model's matched model, loss, loaders and callbacks | `preset/interface.py` |
 | `LoaderConfig`, `Loaders`, `Run` | Loader sizes, the loaders of one run, and a trained run | `preset/` |
@@ -47,6 +48,7 @@ python -m trainkit.trainer        # fits y = x^2 with one optimiser
 python -m trainkit.two_phase      # the same fit, AdamW then L-BFGS
 python -m trainkit.preset.train   # the same fit through a toy Preset and train
 python -m trainkit.history        # averaging, the history and early stopping
+python -m trainkit.environment    # the environment record of a CPU float64 run
 python -m trainkit.nn.sine        # see nn/README.md
 python -m trainkit.sampling.fixed # and the other sampler demos, see sampling/README.md
 pytest tests/trainkit
@@ -193,6 +195,18 @@ relative; the training itself is unchanged.
 `run_two_phase`, so an epoch-keyed schedule (the anneals of
 `PinnedFSMLoss` and `SemiSupervisedFSMLoss`, the curriculum of
 `ChiralSVDLoss`) keeps the value it had reached at the hand-over.
+
+### describe_environment
+
+A run's numbers depend on more than its seed: the torch and numpy versions,
+the device (MPS, CUDA and CPU kernels round differently) and the float dtype
+all move the last digits. `describe_environment` returns these as one flat
+dictionary of strings, so the same record lands as columns of a CSV row
+(`experiments/siren_spectrum/chiral_svd_spectrum.py`) or under
+`environment` on a `sesh` model card
+(`experiments/siren_lowest/four_model_comparison.py`). The caller passes the
+device and dtype it actually trained with, since neither can be read back
+reliably from global state afterwards.
 
 ### The SIREN layers
 
