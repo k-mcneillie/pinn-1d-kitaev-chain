@@ -29,8 +29,10 @@ from _harness import (
     PRESETS,
     TRANSITION,
     T,
+    add_float64_flag,
     load_adapter,
     open_session,
+    run_dtype,
     train_and_save,
     write_csv,
 )
@@ -161,14 +163,7 @@ def _parser() -> argparse.ArgumentParser:
         default=DELTA,
         help="pairing amplitude Delta (t is fixed at 1.0).",
     )
-    parser.add_argument(
-        "--float64",
-        action="store_true",
-        help=(
-            "train and evaluate in double precision; needed once the "
-            "selecting signal falls below the fp32 floor (N >~ 20)."
-        ),
-    )
+    add_float64_flag(parser)
     parser.add_argument(
         "--budget-sweep",
         nargs="*",
@@ -198,7 +193,7 @@ def main() -> list[dict[str, Any]]:
         One metric row per run; empty for the re-render modes.
     """
     args = _parser().parse_args()
-    dtype = torch.float64 if args.float64 else torch.float32
+    dtype = run_dtype(args.float64)
     if args.figures_only is not None:
         runs = ladder_checkpoints(args.figures_only, MODELS, args.delta)
         written = rerender_density_figures(runs)

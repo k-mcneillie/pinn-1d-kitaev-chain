@@ -1,7 +1,8 @@
 # siren_lowest.presets
 
-The four models of the comparative study as `trainkit.Preset` subclasses, so
-`train(Chiral())` trains the chiral model under the study's protocol.
+The four models of the comparative study, and an ablation control, as
+`trainkit.Preset` subclasses, so `train(Chiral())` trains the chiral model
+under the study's protocol.
 
 ## Public API
 
@@ -12,8 +13,9 @@ The four models of the comparative study as `trainkit.Preset` subclasses, so
 | `Structural` | Model 3: `SirenPINNNambuFolded` + `NambuFSMLoss`, half domain, 9k | `structural.py` |
 | `Nambu` | Model 2: `SirenPINN` + `PinnedFSMLoss`, full domain, 9k | `nambu.py` |
 | `SemiSupervised` | Model 1: `SirenPINN` + `SemiSupervisedFSMLoss` on exact labels, full domain, 4k | `semi_supervised.py` |
+| `ChiralSymmetrised` | Ablation control, not a study model: `SirenPINNChiralSymmetrised` + `ChiralFSMLoss`, half domain, 9k | `chiral_symmetrised.py` |
 
-`siren_lowest` re-exports all five. `defaults.py` holds the study's
+`siren_lowest` re-exports all six. `defaults.py` holds the study's
 schedule, trainer settings, probe grid and smoke budget; `loaders.py` the
 sampling regions and the two loader builders. Neither is exported: a preset
 is how they are used.
@@ -37,6 +39,7 @@ python -m siren_lowest.presets.chiral            # each trains its smoke budget 
 python -m siren_lowest.presets.structural
 python -m siren_lowest.presets.nambu
 python -m siren_lowest.presets.semi_supervised
+python -m siren_lowest.presets.chiral_symmetrised   # the fold-matched control
 pytest tests/siren_lowest/presets
 ```
 
@@ -100,6 +103,21 @@ $\langle E_1^2 \rangle / 2N$; the chiral loss sums two residual terms,
 $\lVert h v\rVert^2 + \lVert h^\top u\rVert^2$, each averaged over $N$
 entries, so its factor is 2.0 and its floor $2\langle E_1^2 \rangle / N$.
 Both averages run over the preset's `regions`.
+
+### The fold-matched chiral control
+
+`ChiralSymmetrised` (`name` `chiral_symmetrised`) is an ablation control,
+not one of the four study models; `four_model_comparison.py` accepts it in
+`--models` but leaves it out of the default `MODEL_ORDER`. `Chiral` and
+`Structural` differ in three things: the basis, the fold (`|mu|` with
+`torch.where` against the symmetrised projection) and the AdamW budget
+(12k against 9k). This preset subclasses `Chiral`, keeping its loss,
+adapter and figure keys, and swaps in `SirenPINNChiralSymmetrised` (the
+structural model's fold in the chiral basis, see the models README) and
+`Structural`'s 9k budget. Against `Structural` the basis is then the only
+difference. The matched-budget comparison of the published pair goes
+through `--budget-sweep 12000`, which overrides each chosen model's AdamW
+budget. The model needs an even `N`.
 
 ### The study defaults
 

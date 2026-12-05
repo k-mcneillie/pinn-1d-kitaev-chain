@@ -6,15 +6,24 @@ from .models import (
     RayleighEnergyAdapter,
     SirenPINN,
     SirenPINNChiral,
+    SirenPINNChiralSymmetrised,
     SirenPINNNambuFolded,
 )
-from .presets import Chiral, EigenpairPreset, Nambu, SemiSupervised, Structural
+from .presets import (
+    Chiral,
+    ChiralSymmetrised,
+    EigenpairPreset,
+    Nambu,
+    SemiSupervised,
+    Structural,
+)
 from .probes import BdGEvaluationProbe
 
 __all__ = [
     "BdGEvaluationProbe",
     "Chiral",
     "ChiralFSMLoss",
+    "ChiralSymmetrised",
     "ChiralToBdGAdapter",
     "EigenpairPreset",
     "Nambu",
@@ -25,6 +34,7 @@ __all__ = [
     "SemiSupervisedFSMLoss",
     "SirenPINN",
     "SirenPINNChiral",
+    "SirenPINNChiralSymmetrised",
     "SirenPINNNambuFolded",
     "Structural",
 ]

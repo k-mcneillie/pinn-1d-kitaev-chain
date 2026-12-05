@@ -16,11 +16,13 @@ from _card_payloads import (
     optimiser_metadata,
     sampling_metadata,
 )
+from _control_cards import CONTROL_CARDS
 from _recipe_cards import CARDS
 from accelerate import Accelerator
 from sesh import Session
 
 from siren_lowest import EigenpairPreset, SemiSupervised
+from trainkit.preset import default_dtype
 
 __all__ = ["STANDARD_FIGURES", "log_dataset_cards", "log_model_card"]
 
@@ -150,6 +152,7 @@ def log_model_card(
     seeds: list[int],
     *,
     smoke: bool,
+    dtype: torch.dtype = torch.float32,
 ) -> None:
     """Log one model's card under its own ``model_artifacts/<model>``.
 
@@ -158,9 +161,11 @@ def log_model_card(
         preset: The model, carrying its own schedule (the smoke one under ``smoke``).
         seeds: The seeds the model runs at.
         smoke: Whether this is a smoke run, recorded on the card.
+        dtype: The run's dtype; the card's model is built in it.
     """
-    model = preset.build_model()
-    card = CARDS[preset.name]
+    with default_dtype(dtype):
+        model = preset.build_model()
+    card = {**CARDS, **CONTROL_CARDS}[preset.name]
     two_sided = min(r.low for r in preset.regions) < 0
     dataset_card: str | list[str]
     if preset.name == "semi_supervised":
@@ -209,7 +214,12 @@ def log_model_card(
                 "numpy": np.__version__,
                 "python": platform.python_version(),
                 "platform": platform.platform(),
-                "device": str(Accelerator().device),
+                # trainkit.train's rule: float64 and cpu_only runs use the CPU.
+                "device": (
+                    "cpu"
+                    if preset.cpu_only or dtype == torch.float64
+                    else str(Accelerator().device)
+                ),
             },
         },
     )

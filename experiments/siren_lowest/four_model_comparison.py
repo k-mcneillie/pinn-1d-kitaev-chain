@@ -6,6 +6,8 @@ cards, checkpoints, figures and a CSV, and prints a seed summary. See README.md.
 Usage:
     python experiments/siren_lowest/four_model_comparison.py --smoke
     python experiments/siren_lowest/four_model_comparison.py --seeds 0 1 2 3 4
+    python experiments/siren_lowest/four_model_comparison.py --float64 \
+        --models structural_nambu
     python experiments/siren_lowest/four_model_comparison.py --budget-sweep \
         --models chiral structural_nambu --seeds 0 1
     python experiments/siren_lowest/four_model_comparison.py --figures-only \
@@ -19,6 +21,7 @@ import itertools
 from pathlib import Path
 from typing import Any
 
+import torch
 from _cards import log_dataset_cards, log_model_card
 from _harness import (
     DELTA,
@@ -27,8 +30,10 @@ from _harness import (
     PROBLEM,
     N,
     T,
+    add_float64_flag,
     base_schedule,
     open_session,
+    run_dtype,
     study_presets,
     train_and_save,
     write_csv,
@@ -109,6 +114,7 @@ def run_budget_sweep(
     seeds: list[int],
     budgets: tuple[int, ...],
     smoke: bool,
+    dtype: torch.dtype = torch.float32,
 ) -> list[dict]:
     """Train each (model, budget, seed) with a fixed L-BFGS tail.
 
@@ -120,6 +126,7 @@ def run_budget_sweep(
         seeds: Seeds per (model, budget).
         budgets: AdamW epoch counts to try.
         smoke: Use the smoke L-BFGS tail and batch sizes.
+        dtype: The training and evaluation dtype.
 
     Returns:
         One metric row per (model, budget, seed), each with ``adam_epochs``.
@@ -133,6 +140,7 @@ def run_budget_sweep(
             session=session,
             artefact_tag=f"adam_{budget}",
             adam_epochs=budget,
+            dtype=dtype,
         )
         row["adam_epochs"] = budget
         rows.append(row)
@@ -155,6 +163,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     parser.add_argument("--smoke", action="store_true", help="tiny-budget wiring check")
+    add_float64_flag(parser)
     parser.add_argument(
         "--budget-sweep",
         nargs="*",
@@ -207,6 +216,7 @@ def main() -> list[dict]:
         return []
 
     sweep = args.budget_sweep is not None
+    dtype = run_dtype(args.float64)
     session = open_session(
         "four-model-comparison-budget-sweep" if sweep else "four-model-comparison"
     )
@@ -218,6 +228,7 @@ def main() -> list[dict]:
         "restore_best": study_trainer().restore_best,
         "seeds": args.seeds,
         "smoke": args.smoke,
+        "float64": args.float64,
     }
 
     if sweep:
@@ -226,7 +237,7 @@ def main() -> list[dict]:
         )
         session.info(
             f"budget sweep: models={args.models} seeds={args.seeds} "
-            f"budgets={budgets} smoke={args.smoke}"
+            f"budgets={budgets} smoke={args.smoke} dtype={dtype}"
         )
         session.log_params({**chain, "budget_sweep": list(budgets), **tail})
         rows = run_budget_sweep(
@@ -235,6 +246,7 @@ def main() -> list[dict]:
             seeds=args.seeds,
             budgets=budgets,
             smoke=args.smoke,
+            dtype=dtype,
         )
         out = args.out or (session_dir / "four_model_comparison_budget_sweep.csv")
         write_csv(rows, out)
@@ -246,7 +258,7 @@ def main() -> list[dict]:
     presets = study_presets(args.smoke)
     budget_by_model = {n: presets[n].two_phase.adam_epochs for n in args.models}
     session.info(
-        f"models={args.models} seeds={args.seeds} smoke={args.smoke} "
+        f"models={args.models} seeds={args.seeds} smoke={args.smoke} dtype={dtype} "
         f"(adam {budget_by_model}, lbfgs {base_tp.lbfgs_epochs})"
     )
     per_model = ", ".join(f"{k}={v}" for k, v in budget_by_model.items())
@@ -263,9 +275,9 @@ def main() -> list[dict]:
     rows = []
     for model_name in args.models:
         preset = presets[model_name]
-        log_model_card(session, preset, args.seeds, smoke=args.smoke)
+        log_model_card(session, preset, args.seeds, smoke=args.smoke, dtype=dtype)
         for seed in args.seeds:
-            rows.append(run_one(preset, seed, session=session))
+            rows.append(run_one(preset, seed, session=session, dtype=dtype))
 
     out = args.out or (session_dir / "four_model_comparison.csv")
     write_csv(rows, out)
