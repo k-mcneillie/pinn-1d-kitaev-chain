@@ -235,7 +235,8 @@ waterfall legend is the checkpoint's own.
 
 `chiral_n_sweep.py` trains `chiral` (`SirenPINNChiral` + `ChiralFSMLoss`) and
 `structural_nambu` (`SirenPINNNambuFolded` + `NambuFSMLoss`) at several `N`.
-The prediction (`FINDINGS.md`, Sections 3 and 5; measured in Section 10):
+The prediction (the selecting depth of `FINDINGS.md`, Section 3, and the
+simple singular value of Section 5; Section 10 holds provisional numbers):
 `gauge_gap` stays ~0 for `chiral` at every `N` (the smallest singular value
 of `h` is simple, with an `O(t)` gap independent of `N`) and decays as
 `O(lambda_1^2) ~ exp(-2N/xi)` for `structural_nambu` (the selecting signal),
