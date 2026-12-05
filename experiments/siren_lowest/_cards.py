@@ -5,9 +5,6 @@ See README.md, Design notes: The sesh cards.
 
 from __future__ import annotations
 
-import platform
-
-import numpy as np
 import torch
 from _card_payloads import (
     eval_grid_metadata,
@@ -21,6 +18,7 @@ from accelerate import Accelerator
 from sesh import Session
 
 from siren_lowest import EigenpairPreset, SemiSupervised
+from trainkit import describe_environment
 
 __all__ = ["STANDARD_FIGURES", "log_dataset_cards", "log_model_card"]
 
@@ -204,12 +202,7 @@ def log_model_card(
             "seeds": seeds,
             "n_seeds": len(seeds),
             "smoke": smoke,
-            "environment": {
-                "torch": torch.__version__,
-                "numpy": np.__version__,
-                "python": platform.python_version(),
-                "platform": platform.platform(),
-                "device": str(Accelerator().device),
-            },
+            # The comparison trains at train()'s default dtype, float32.
+            "environment": describe_environment(Accelerator().device, torch.float32),
         },
     )

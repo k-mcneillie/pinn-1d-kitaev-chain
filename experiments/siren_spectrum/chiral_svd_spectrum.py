@@ -11,7 +11,10 @@ on the 1-D Kitaev chain (``N = 20``) and reports, per seed:
 - whole-spectrum columns only this model can produce:
   ``spectrum_mae``, ``spectrum_mae_bulk``, ``spectrum_mae_nearzero``,
   ``spectrum_max_abs`` and ``det_sign_agreement`` (fraction of the grid on
-  which the frame's ``sign(det h)`` matches the analytic value).
+  which the frame's ``sign(det h)`` matches the analytic value); then
+- after ``wall_seconds``, the run's environment from
+  ``trainkit.describe_environment``: ``torch``, ``numpy``, ``python``,
+  ``platform``, and the ``device`` and ``dtype`` the seed trained in.
 
 Per-seed figures: the ``2N`` predicted spectrum over exact diagonalisation,
 the reconstructed left/right Majorana densities across the topological
@@ -58,7 +61,7 @@ from sesh import Session
 from analysis import save_figures
 from siren_lowest import BdGEvaluationProbe
 from siren_spectrum import ChiralSVD
-from trainkit import train
+from trainkit import describe_environment, train
 from trainkit.preset import default_dtype
 
 
@@ -123,6 +126,7 @@ def train_one(
         row.update(spectrum_metrics(run))
         row.update(physical_criteria(adapter, preset.mu_grid, device))
     row["wall_seconds"] = round(run.wall_seconds, 1)
+    row.update(describe_environment(device, dtype))
     session.info(
         f"[chiral_svd seed={seed}] E MAE full {row['e_mae_full']:.3e} | "
         f"spectrum MAE {row['spectrum_mae']:.3e} "

@@ -2,6 +2,7 @@
 
 from .callbacks import Callback
 from .config import TrainerConfig, TwoPhaseConfig
+from .environment import describe_environment
 from .history import TrainingHistory
 from .loss import Loss
 from .preset import LoaderConfig, Loaders, Preset, Run, train
@@ -19,6 +20,7 @@ __all__ = [
     "TrainingHistory",
     "TwoPhaseConfig",
     "UnifiedTrainer",
+    "describe_environment",
     "run_two_phase",
     "train",
 ]
