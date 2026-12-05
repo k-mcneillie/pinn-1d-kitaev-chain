@@ -13,6 +13,15 @@ from _harness import PRESETS, PROBLEM
 
 from kitaev import Problem
 
+_BAND_COLUMNS = [
+    "e_mae_topo_deep",
+    "e_mae_topo_shoulder",
+    "e_zero_mae_full",
+    "e_zero_mae_topological",
+    "e_zero_mae_topo_deep",
+    "e_zero_mae_topo_shoulder",
+]
+
 
 class _ExactAdapter(torch.nn.Module):
     """Return the exact lowest non-negative eigenpair of a chain."""
@@ -85,10 +94,35 @@ def test_ladder_columns_are_in_csv_order() -> None:
         "pair_density_mae_topo",
         "raw_density_mae_topo",
         "gauge_gap",
+        *_BAND_COLUMNS,
     ]
     assert columns["gauge_gap"] == (
         columns["raw_density_mae_topo"] - columns["pair_density_mae_topo"]
     )
+
+
+def test_ladder_columns_keep_their_values_beside_the_band_columns() -> None:
+    """A seeded model's pre-existing columns are pinned; the bands are appended."""
+    torch.manual_seed(0)
+    adapter = PRESETS["chiral"].adapt(PRESETS["chiral"].build_model())
+
+    columns = _scoring.ladder_columns(adapter, PROBLEM, "cpu")
+
+    pinned = {
+        "e_mae_topological": 0.3065266396954199,
+        "subspace_infidelity_mean": 0.837718963622613,
+        "subspace_infidelity_max": 0.9806736334243511,
+        "pair_density_mae_topo": 0.06963803861193156,
+        "raw_density_mae_topo": 0.07502699053726139,
+        "gauge_gap": 0.00538895192532983,
+    }
+    for key, value in pinned.items():
+        assert columns[key] == pytest.approx(value, rel=1e-4), key
+    assert columns["e_zero_mae_topo_deep"] == pytest.approx(6.08e-5, rel=1e-3)
+    pooled = (
+        108 * columns["e_mae_topo_deep"] + 12 * columns["e_mae_topo_shoulder"]
+    ) / 120
+    assert pooled == pytest.approx(columns["e_mae_topological"], rel=1e-12)
 
 
 def test_tail_decades_is_zero_for_short_flat_or_non_positive_series() -> None:
@@ -186,8 +220,13 @@ def test_comparison_columns_are_in_csv_order_and_read_the_final_probe() -> None:
         "epochs",
         "wall_seconds",
     ]
-    assert list(columns)[13:] == list(_scoring.provenance(run, "fsm"))
+    provenance = list(_scoring.provenance(run, "fsm"))
+    assert list(columns)[13:-6] == provenance
+    assert list(columns)[-6:] == _BAND_COLUMNS
     assert columns["e_mae_full"] == 0.5
+    assert columns["e_mae_topological"] == 0.5  # still the probe's, not the sweep's
+    assert columns["e_mae_topo_deep"] < 1e-6  # the exact adapter, in float32
+    assert columns["e_zero_mae_topo_deep"] == pytest.approx(6.08e-5, rel=1e-3)
     assert (columns["epochs"], columns["wall_seconds"]) == (2, 12.3)
     assert columns["reflection_residual"] < 1e-5
     assert columns["raw_density_mae_topo"] < 1e-6
