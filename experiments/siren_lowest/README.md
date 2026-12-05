@@ -55,6 +55,8 @@ python experiments/siren_lowest/four_model_comparison.py --float64 --models stru
 python experiments/siren_lowest/four_model_comparison.py --budget-sweep 12000 \
     --models chiral_symmetrised structural_nambu
 python experiments/siren_lowest/four_model_comparison.py --figures-only results/logs/<session>
+python experiments/siren_lowest/four_model_comparison.py --figures-only \
+    results/logs/<session> --journal prb
 
 python experiments/siren_lowest/chiral_n_sweep.py --float64
 python experiments/siren_lowest/chiral_n_sweep.py --n-values 10 20 40 --seeds 0 1 2
@@ -65,6 +67,13 @@ python experiments/siren_lowest/chiral_n_sweep.py --budget-sweep --float64
 
 pytest tests/experiments/siren_lowest
 ```
+
+Both scripts, and `experiments/siren_spectrum/chiral_svd_spectrum.py`, take
+`--journal {house,prb,ieee}`, which also applies to their `--figures-only`
+re-render paths. The default house style leaves the figures unchanged.
+`prb` and `ieee` size every figure to the journal's column width, set its
+text in 9 pt Times and write a vector PDF beside each PNG. See
+`src/analysis/visualisation/README.md`, Design notes: Journal styles.
 
 ## Design notes
 

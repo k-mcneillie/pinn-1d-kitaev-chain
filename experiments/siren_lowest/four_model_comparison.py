@@ -47,6 +47,7 @@ from _scoring import comparison_columns
 from _summaries import summarise_comparison, summarise_comparison_budgets
 from sesh import Session
 
+from analysis.visualisation import add_journal_flag, use_style
 from siren_lowest import EigenpairPreset
 from siren_lowest.presets.defaults import study_trainer
 
@@ -164,6 +165,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     parser.add_argument("--smoke", action="store_true", help="tiny-budget wiring check")
     add_float64_flag(parser)
+    add_journal_flag(parser)
     parser.add_argument(
         "--budget-sweep",
         nargs="*",
@@ -206,6 +208,7 @@ def main() -> list[dict]:
         One metric row per run; the CSV goes into the session directory by default.
     """
     args = _parser().parse_args()
+    use_style(args.journal)
     if args.figures_only is not None:
         runs = comparison_checkpoints(args.figures_only, args.models)
         for path in rerender_density_figures(runs):
