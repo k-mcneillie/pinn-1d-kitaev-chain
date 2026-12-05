@@ -5,6 +5,8 @@ Each compares a trained ``(E, psi)`` model with the same Hamiltonian, diagonalis
 See README.md, Design notes: Sweeps against exact diagonalisation.
 """
 
+from __future__ import annotations
+
 from .model import (
     LowSpectrumSweep,
     ModelErrorBand,

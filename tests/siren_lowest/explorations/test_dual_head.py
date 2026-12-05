@@ -1,4 +1,3 @@
-# tests/siren_lowest/explorations/test_dual_head.py
 from __future__ import annotations
 
 import math

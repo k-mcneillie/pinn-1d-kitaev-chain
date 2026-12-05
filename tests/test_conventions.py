@@ -1,4 +1,4 @@
-"""Check the package layout, README and docstring conventions of ``src/``.
+"""Check the package layout, module header, README and docstring conventions.
 
 The ``__main__`` demos are run by ``tests/test_demos.py``.
 """
@@ -85,6 +85,17 @@ def test_modules_stay_under_the_line_cap() -> None:
         if (n := len(f.read_text().splitlines())) > LINE_CAP
     ]
     assert long == []
+
+
+def test_no_module_starts_with_a_path_comment() -> None:
+    path_comment = re.compile(r"^#\s*[\w./-]+\.py\s*$")
+    tagged = [
+        str(f.relative_to(REPO))
+        for root in (SRC, REPO / "experiments", REPO / "tests")
+        for f in _python_files(root)
+        if path_comment.match(next(iter(f.read_text().splitlines()), ""))
+    ]
+    assert tagged == []
 
 
 def test_docstring_prose_is_short() -> None:

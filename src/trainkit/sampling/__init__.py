@@ -1,5 +1,7 @@
 """Samplers of training inputs and the loaders that batch them. See README.md."""
 
+from __future__ import annotations
+
 from .adaptive import AdaptiveSampler
 from .config import AdaptiveConfig
 from .curriculum import CurriculumSampler

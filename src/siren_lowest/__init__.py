@@ -1,5 +1,7 @@
 """The lowest-eigenpair SIREN thread: models, losses, probe, presets. See README.md."""
 
+from __future__ import annotations
+
 from .losses import ChiralFSMLoss, NambuFSMLoss, PinnedFSMLoss, SemiSupervisedFSMLoss
 from .models import (
     ChiralToBdGAdapter,

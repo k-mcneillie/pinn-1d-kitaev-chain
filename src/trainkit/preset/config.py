@@ -1,5 +1,7 @@
 """The loader settings a preset builds its training data from."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 

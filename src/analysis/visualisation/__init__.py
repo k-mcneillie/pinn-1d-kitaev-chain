@@ -3,6 +3,8 @@
 See README.md.
 """
 
+from __future__ import annotations
+
 from .animation import (
     MovieModel,
     WavefunctionMovie,

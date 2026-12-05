@@ -3,6 +3,8 @@
 See README.md, Design notes: The standard figures.
 """
 
+from __future__ import annotations
+
 from .comparison import plot_model_comparison
 from .scaling import plot_budget_plateau, plot_gauge_gap_scaling
 from .seeds import (

@@ -1,4 +1,3 @@
-# tests/siren_spectrum/test_siren_chiral_full.py
 from __future__ import annotations
 
 from unittest import TestCase

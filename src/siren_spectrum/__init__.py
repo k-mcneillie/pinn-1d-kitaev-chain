@@ -1,5 +1,7 @@
 """The full-spectrum SIREN thread: model, loss, probe and preset. See README.md."""
 
+from __future__ import annotations
+
 from .loss import ChiralSVDLoss
 from .presets import ChiralSVD
 from .probes import SpectrumEvaluationProbe

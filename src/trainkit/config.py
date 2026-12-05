@@ -1,5 +1,7 @@
 """The trainer's and the two-phase schedule's settings."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 

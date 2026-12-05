@@ -1,5 +1,7 @@
 """Neural operators for the Kitaev chain: (mu, pairing, N) to (u, v). See README.md."""
 
+from __future__ import annotations
+
 from .evaluation import (
     OperatorCase,
     OperatorCaseScore,

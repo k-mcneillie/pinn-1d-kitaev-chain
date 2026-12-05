@@ -1,4 +1,3 @@
-# tests/siren_lowest/models/test_siren_folded.py
 from __future__ import annotations
 
 from unittest import TestCase

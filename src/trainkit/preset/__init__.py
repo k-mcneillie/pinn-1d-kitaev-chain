@@ -1,5 +1,7 @@
 """Presets and the one generic ``train``. See README.md."""
 
+from __future__ import annotations
+
 from .config import LoaderConfig
 from .interface import Preset
 from .model import Loaders, Run

@@ -1,5 +1,7 @@
 """Put ``experiments/siren_lowest/`` on ``sys.path`` so its scripts import."""
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

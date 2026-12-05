@@ -1,5 +1,7 @@
 """The study's four models and their controls as ``trainkit`` presets. See README.md."""
 
+from __future__ import annotations
+
 from .chiral import Chiral
 from .chiral_symmetrised import ChiralSymmetrised
 from .interface import EigenpairPreset

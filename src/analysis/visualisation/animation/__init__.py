@@ -3,6 +3,8 @@
 See README.md, Design notes: Wavefunction animations.
 """
 
+from __future__ import annotations
+
 from .common import save_animation
 from .fans import animate_seed_fan, animate_spectrum
 from .movie import (

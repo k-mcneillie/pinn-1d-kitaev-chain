@@ -3,6 +3,8 @@
 See README.md, Design notes: The pipeline.
 """
 
+from __future__ import annotations
+
 from .conditioning import ConditioningSweep, sweep_conditioning
 from .dispersion import SeedDispersion, sweep_seed_dispersion
 from .figures import (

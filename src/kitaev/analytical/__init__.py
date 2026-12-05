@@ -1,5 +1,7 @@
 """The exact physics of the open Kitaev chain. See README.md."""
 
+from __future__ import annotations
+
 from .chiral import (
     chiral_block,
     chiral_block_batched,

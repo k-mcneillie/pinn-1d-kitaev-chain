@@ -1,5 +1,7 @@
 """What a run records: epoch averages, the history, the log line, early stopping."""
 
+from __future__ import annotations
+
 import copy
 from collections.abc import Mapping
 

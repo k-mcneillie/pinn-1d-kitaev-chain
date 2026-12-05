@@ -1,5 +1,7 @@
 """Generic ML and training building blocks, free of project imports. See README.md."""
 
+from __future__ import annotations
+
 from .callbacks import Callback
 from .config import TrainerConfig, TwoPhaseConfig
 from .environment import describe_environment

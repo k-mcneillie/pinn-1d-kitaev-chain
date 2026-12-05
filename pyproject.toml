@@ -104,14 +104,18 @@ select = [
 # N803/N806: the physics keeps its upper-case names (H_base, H_mu_diag, Xi).
 ignore = ["N806", "N803"]
 
+[tool.ruff.lint.isort]
+# One header rule for every module (I002 adds the import where it is missing).
+required-imports = ["from __future__ import annotations"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 # DOC is a separate rule family (pydoclint), so it is named beside D.
 "tests/**" = ["D", "DOC"]
-# Notebook helpers are cell-local; their docstrings are not checked.
-"notebooks/**" = ["D", "DOC"]
+# Notebook helpers are cell-local: no docstring checks, no required import.
+"notebooks/**" = ["D", "DOC", "I002"]
 
 [tool.ruff.lint.flake8-bugbear]
 # Problem is a frozen dataclass, so one shared default instance is safe.

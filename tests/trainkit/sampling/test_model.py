@@ -1,5 +1,7 @@
 """Tests for trainkit.sampling.model."""
 
+from __future__ import annotations
+
 import pytest
 
 from trainkit.sampling import SamplingRegion
