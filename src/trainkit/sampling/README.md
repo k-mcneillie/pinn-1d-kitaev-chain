@@ -132,6 +132,17 @@ path because `UnifiedTrainer` prepares its loaders through `accelerate`, and
 because changing how the loaders consume the random stream would change
 every seeded result.
 
+`frozen` keeps `DataLoader(shuffle=True)` but holds the pool in a private
+`_Pool` dataset rather than a `TensorDataset`. `_Pool.__getitems__` indexes
+each field once per batch (`field[rows]`), and the pass-through `collate_fn`
+returns that tuple as the batch. A `TensorDataset` was indexed row by row and
+then stacked, which made about 1.9 million Python calls in a 200-epoch chiral
+run and took roughly 16% of its wall time. The `RandomSampler` is unchanged,
+so the loader makes the same two draws from the global generator per epoch
+(the iterator's base seed and the permutation's seed). Every batch is
+`torch.equal` to the old one, so seeded results stay identical
+(`test_frozen_matches_the_tensor_dataset_loader_bit_for_bit`).
+
 The batch shape (`batch_size`, `steps_per_epoch`, `total_samples`) is an
 argument of the loader that uses it. The sampler configuration it replaced,
 one `SamplingConfig` whose `mode` string chose which of its fourteen fields
