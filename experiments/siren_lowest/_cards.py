@@ -202,7 +202,10 @@ def log_model_card(
             "seeds": seeds,
             "n_seeds": len(seeds),
             "smoke": smoke,
-            # The comparison trains at train()'s default dtype, float32.
-            "environment": describe_environment(Accelerator().device, torch.float32),
+            # The comparison trains at train()'s defaults: float32, and the best
+            # device unless the preset is CPU-only.
+            "environment": describe_environment(
+                "cpu" if preset.cpu_only else Accelerator().device, torch.float32
+            ),
         },
     )
