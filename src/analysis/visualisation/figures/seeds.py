@@ -17,11 +17,14 @@ from ..style import (
     CORAL,
     INK,
     TEAL,
+    figure_size,
+    finish_figure,
+    font_size,
     mark_transition,
     seed_colours,
-    use_house_style,
+    use_style,
 )
-from .common import _density_heatmap, _save
+from .common import _density_heatmap, _legend_below
 
 _DEFAULT_SLICE_MUS_IN_T = (0.0, 0.6, 1.4, 2.6)
 
@@ -43,12 +46,12 @@ def plot_seed_density_dispersion_maps(
             with two or more seeds.
         hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The ``(2, 1)``-panel figure.
     """
-    use_house_style()
+    use_style()
     mu = np.asarray(sweep.mu, dtype=float)
 
     raw_std = sweep.raw_density_std()
@@ -56,7 +59,12 @@ def plot_seed_density_dispersion_maps(
     vmax = float(np.percentile(np.concatenate([raw_std, pair_std]), 99.0)) or 1.0
 
     fig, axes = plt.subplots(
-        2, 1, figsize=(11, 6.4), sharex=True, sharey=True, layout="constrained"
+        2,
+        1,
+        figsize=figure_size((11, 6.4), columns=2),
+        sharex=True,
+        sharey=True,
+        layout="constrained",
     )
     panels = (
         (r"raw $|\psi^p_n|^2 + |\psi^h_n|^2$", raw_std),
@@ -82,10 +90,10 @@ def plot_seed_density_dispersion_maps(
     fig.suptitle(
         f"Cross-seed spread of the site density — {sweep.model_label} "
         f"({sweep.n_seeds} seeds)",
-        fontsize=13,
+        fontsize=font_size(13),
         weight="bold",
     )
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -108,12 +116,12 @@ def plot_seed_density_slices(
         mu_values_in_t: Slice positions in units of ``t``; the nearest
             available grid point is used for each.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The ``(3, len(mu_values_in_t))``-panel figure.
     """
-    use_house_style()
+    use_style()
     mu = np.asarray(sweep.mu, dtype=float)
     sites = np.asarray(sweep.sites)
     targets = [v * hopping for v in mu_values_in_t]
@@ -147,7 +155,7 @@ def plot_seed_density_slices(
     fig, axes = plt.subplots(
         3,
         len(idxs),
-        figsize=(3.3 * len(idxs), 8.2),
+        figsize=figure_size((3.3 * len(idxs), 8.2), columns=min(len(idxs), 2)),
         sharex=True,
         sharey="row",
         layout="constrained",
@@ -155,7 +163,9 @@ def plot_seed_density_slices(
     )
     for c, i in enumerate(idxs):
         phase = "topological" if topological[i] else "trivial"
-        axes[0, c].set_title(f"$\\mu = {mu[i]:+.2f}\\,t$\n({phase})", fontsize=10)
+        axes[0, c].set_title(
+            f"$\\mu = {mu[i]:+.2f}\\,t$\n({phase})", fontsize=font_size(10)
+        )
         for r, (_, per_seed, exact) in enumerate(rows):
             ax = axes[r, c]
             ax.fill_between(
@@ -176,26 +186,25 @@ def plot_seed_density_slices(
                 )
             ax.grid(True, alpha=0.3)
     for r, (label, _, _) in enumerate(rows):
-        axes[r, 0].set_ylabel(label, fontsize=9)
+        axes[r, 0].set_ylabel(label, fontsize=font_size(9))
     for c in range(len(idxs)):
         axes[-1, c].set_xlabel("site $n$")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(
         handles,
         labels,
-        loc="lower center",
         ncol=min(6, sweep.n_seeds + 1),
-        fontsize=8,
+        fontsize=font_size(8),
         frameon=False,
-        bbox_to_anchor=(0.5, -0.04),
+        **_legend_below(),
     )
     fig.suptitle(
         f"Per-seed site density at fixed $\\mu$ — {sweep.model_label} "
         f"({sweep.n_seeds} seeds)",
-        fontsize=13,
+        fontsize=font_size(13),
         weight="bold",
     )
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -218,12 +227,12 @@ def plot_seed_edge_weight_envelope(
         hopping: The hopping amplitude ``t``.
         n_edge_sites: Sites counted at the left end of the chain.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The figure, one panel per model.
     """
-    use_house_style()
+    use_style()
     sweeps = list(sweeps)
     n = len(sweeps)
     ncols = min(n, 2)
@@ -231,7 +240,7 @@ def plot_seed_edge_weight_envelope(
     fig, axes = plt.subplots(
         nrows,
         ncols,
-        figsize=(6.6 * ncols, 3.6 * nrows),
+        figsize=figure_size((6.6 * ncols, 3.6 * nrows), columns=ncols),
         sharex=True,
         sharey=True,
         layout="constrained",
@@ -264,7 +273,7 @@ def plot_seed_edge_weight_envelope(
         mark_transition(
             ax, hopping=hopping, mu_max=mu_max, two_sided=bool(mu.min() < 0)
         )
-        ax.set_title(sweep.model_label, fontsize=11)
+        ax.set_title(sweep.model_label, fontsize=font_size(11))
         ax.set_xlabel(r"$\mu / t$")
         ax.set_ylabel("left-end weight")
     for ax in flat[n:]:
@@ -273,17 +282,16 @@ def plot_seed_edge_weight_envelope(
     fig.legend(
         handles,
         labels,
-        loc="lower center",
         ncol=3,
-        fontsize=9,
+        fontsize=font_size(9),
         frameon=False,
-        bbox_to_anchor=(0.5, -0.04),
+        **_legend_below(),
     )
     fig.suptitle(
         "Cross-seed spread of the left-end weight — "
         "raw sectors vs gauge-invariant $\\rho_n/2$",
-        fontsize=13,
+        fontsize=font_size(13),
         weight="bold",
     )
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

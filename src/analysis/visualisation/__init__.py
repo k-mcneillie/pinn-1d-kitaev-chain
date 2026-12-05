@@ -65,11 +65,18 @@ from .figures import (
 from .report import rerender_wavefunctions, save_run_figures
 from .run_figures import FigurePreset, FigureRun, save_figures
 from .style import (
+    HOUSE,
+    IEEE,
     PALETTE,
+    PHYS_REV_B,
+    FigureStyle,
+    add_journal_flag,
     annotate_phases,
+    figure_size,
     mark_phase_split,
     mark_transition,
     use_house_style,
+    use_style,
 )
 
 __all__ = [
@@ -129,9 +136,16 @@ __all__ = [
     "FigurePreset",
     "FigureRun",
     "save_figures",
+    "FigureStyle",
+    "HOUSE",
+    "IEEE",
     "PALETTE",
+    "PHYS_REV_B",
+    "add_journal_flag",
     "annotate_phases",
+    "figure_size",
     "mark_phase_split",
     "mark_transition",
     "use_house_style",
+    "use_style",
 ]

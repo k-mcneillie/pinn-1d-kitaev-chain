@@ -1,90 +1,17 @@
-"""Shared house style for the project's standard figures.
+"""Axis decorations: the phase transition, the phase labels and the optimiser split.
 
-See README.md, Design notes: The house style.
+See ../README.md, Design notes: The house style.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import matplotlib.style as mpl_style
-from matplotlib import colormaps
 from matplotlib.axes import Axes
 from matplotlib.ticker import MultipleLocator
 
-#: Deep navy, used for the exact / ground-truth curve and primary text.
-INK = "#1b2a41"
-#: Warm red, used for the model / predicted curve.
-CORAL = "#e4572e"
-#: Teal, used for the topological phase and manifold-density overlays.
-TEAL = "#2a9d8f"
-#: Muted grey, used for gridlines, trivial-phase labels and secondary axes.
-SLATE = "#8d99ae"
-#: Gold, used to mark the chain's two edge sites.
-GOLD = "#e9c46a"
-
-#: Muted ramp for the lowest few exact spectral levels, E_1 darkest. Kept
-#: clear of CORAL so an overlaid model branch stands out against E_1.
-LEVEL_COLOURS = (INK, "#4a5a78", SLATE, "#b8c0d0", GOLD)
-
-#: Colour order for several models or sweeps drawn on one axis.
-SERIES_COLOURS = (INK, CORAL, TEAL, SLATE)
-
-#: The palette as a mapping, for callers that would rather look colours up
-#: by name than import the module-level constants.
-PALETTE = {"ink": INK, "coral": CORAL, "teal": TEAL, "slate": SLATE, "gold": GOLD}
-
-
-def seed_colours(n_seeds: int) -> list[Any]:
-    """Return distinct per-seed colours from viridis, shared by figures and animations.
-
-    Args:
-        n_seeds: Number of seeds to colour.
-
-    Returns:
-        ``n_seeds`` RGBA colours, evenly spaced along viridis.
-    """
-    ramp = colormaps["viridis"]
-    if n_seeds == 1:
-        return [ramp(0.25)]
-    return [ramp(0.08 + 0.84 * i / (n_seeds - 1)) for i in range(n_seeds)]
-
-
-_RC_PARAMS: dict[str, Any] = {
-    "figure.dpi": 120,
-    "savefig.dpi": 300,
-    "figure.facecolor": "white",
-    "axes.facecolor": "white",
-    "axes.edgecolor": SLATE,
-    "axes.linewidth": 0.8,
-    "axes.grid": True,
-    "grid.color": "#e6e8ec",
-    "grid.linewidth": 0.8,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
-    "axes.titlesize": 13,
-    "axes.titleweight": "bold",
-    "axes.titlepad": 12,
-    "axes.labelsize": 11,
-    "axes.labelcolor": INK,
-    "text.color": INK,
-    "xtick.color": SLATE,
-    "ytick.color": SLATE,
-    "font.family": "sans-serif",
-    "legend.frameon": False,
-    "legend.fontsize": 10,
-}
-
-
-def use_house_style() -> None:
-    """Apply the project's shared ``rcParams`` to the global ``matplotlib`` state.
-
-    Idempotent and safe to call more than once (each standard figure
-    function calls it). Mutates the global ``matplotlib`` rc state rather
-    than returning a context manager, matching how the notebooks have
-    always done it.
-    """
-    mpl_style.use(_RC_PARAMS)
+from .active import font_size
+from .palette import SLATE, TEAL
 
 
 def mark_transition(
@@ -142,7 +69,7 @@ def annotate_phases(
     common: dict[str, Any] = {
         "ha": "center",
         "va": "center",
-        "fontsize": 9,
+        "fontsize": font_size(9),
         "weight": "bold",
     }
     if two_sided:
@@ -172,6 +99,19 @@ def mark_phase_split(ax: Axes, split_epoch: int, *, top: bool = True) -> None:
         "  L-BFGS",
         ha="left",
         va="top" if top else "bottom",
-        fontsize=8,
+        fontsize=font_size(8),
         color=SLATE,
     )
+
+
+if __name__ == "__main__":
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.plot([-4.0, 4.0], [0.0, 1.0])
+    mark_transition(ax, hopping=1.0, mu_max=4.0)
+    annotate_phases(ax, hopping=1.0, y=0.9)
+    mark_phase_split(ax, 2)
+    assert ax.get_xlim() == (-4.0, 4.0)
+    assert [t.get_text() for t in ax.texts][:2] == ["topological", "trivial"]
+    print(f"{len(ax.lines)} lines, {len(ax.texts)} labels on the demo axes")

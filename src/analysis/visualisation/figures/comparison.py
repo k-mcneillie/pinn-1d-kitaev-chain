@@ -18,10 +18,13 @@ from ..style import (
     SERIES_COLOURS,
     SLATE,
     TEAL,
+    figure_size,
+    finish_figure,
+    font_size,
     mark_transition,
-    use_house_style,
+    use_style,
 )
-from .common import _rolling_median, _save
+from .common import _rolling_median
 
 
 def plot_model_comparison(
@@ -47,13 +50,13 @@ def plot_model_comparison(
         two_sided: Passed to
             :func:`analysis.visualisation.style.mark_transition`.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The two-panel figure (error vs ``mu``; MAE bars).
     """
-    use_house_style()
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6))
+    use_style()
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((13, 4.6), columns=2))
     colours = list(itertools.islice(itertools.cycle(SERIES_COLOURS), len(bands)))
 
     mu_max = max(float(np.abs(b.mu).max()) for b in bands)
@@ -86,7 +89,7 @@ def plot_model_comparison(
     )
     axes[0].set_xlabel(r"$\mu / t$")
     axes[0].set_ylabel("absolute energy error")
-    axes[0].legend(loc="upper center", fontsize=9)
+    axes[0].legend(loc="upper center", fontsize=font_size(9))
 
     x = np.arange(len(bands))
     width = 0.38
@@ -122,8 +125,8 @@ def plot_model_comparison(
     axes[1].set_xticklabels([b.label for b in bands], rotation=20, ha="right")
     axes[1].set_ylabel("energy MAE")
     axes[1].set_title("Energy MAE by phase (points are seeds)")
-    axes[1].legend(fontsize=9)
+    axes[1].legend(fontsize=font_size(9))
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig

@@ -13,8 +13,10 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `save_run_figures` | Writes the six standard figures of a finished run | `report.py` |
 | `rerender_wavefunctions` | Redraws the wavefunction grid from a saved run | `report.py` |
 | `save_comparison_figures` | Writes the cross-model figures of a multi-seed comparison | `comparison_report.py` |
-| `use_house_style`, `PALETTE` | The shared matplotlib style and colours | `style.py` |
-| `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style.py` |
+| `FigureStyle`, `HOUSE`, `PHYS_REV_B`, `IEEE` | The figure styles: the house style and the two journal styles | `style/model.py`, `style/profiles.py` |
+| `use_style`, `use_house_style`, `figure_size`, `add_journal_flag` | Activate a style; size a figure by it; the scripts' `--journal` flag | `style/active.py`, `style/profiles.py` |
+| `PALETTE` | The shared colours | `style/palette.py` |
+| `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style/decorations.py` |
 | `SpectralSweep`, `LowSpectrumSweep`, `ModelErrorBand`, `MuReflectionSweep` | The spectrum sweeps' results | `evaluation/model.py` |
 | `WavefunctionSweep`, `SeedDensitySweep` | The density sweeps' results | `evaluation/model.py` |
 | `sweep_spectrum`, `sweep_low_spectrum`, `sweep_mu_reflection` | The spectrum sweeps | `evaluation/spectral.py` |
@@ -35,10 +37,12 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `animate_seed_fan`, `animate_spectrum` | A seed ensemble's densities over `mu`; the lowest exact levels | `animation/fans.py` |
 | `save_animation` | Writes an animation as a gif | `animation/common.py` |
 
-The package root re-exports every public name of its three sub-packages.
+The package root re-exports every public name of its evaluation, figures
+and animation sub-packages, and the main names of `style`.
 Their design notes are in [evaluation/README.md](evaluation/README.md),
-[figures/README.md](figures/README.md) and
-[animation/README.md](animation/README.md).
+[figures/README.md](figures/README.md),
+[animation/README.md](animation/README.md) and
+[style/README.md](style/README.md).
 
 ## How it fits
 
@@ -46,7 +50,7 @@ Their design notes are in [evaluation/README.md](evaluation/README.md),
 evaluation (sweeps) ──> figures ──> report (save_run_figures) ──> run_figures (save_figures)
         │                  └──────> comparison_report (save_comparison_figures)
         └──────────────> animation
-style ──> figures, animation
+style ──> figures, animation, analysis.xai.figures
 ```
 
 - Imports: `torch`, `numpy`, `matplotlib`, `kitaev` (`Problem`, the
@@ -151,3 +155,90 @@ figure on top of it.
 
 Nothing here knows about a `Session` or a model; the functions
 take a bare `Axes` and draw onto it.
+
+### Journal styles
+
+Every static figure can be drawn in the house style (the default) or sized
+and lettered for Physical Review B or an IEEE journal or transactions.
+`style/` holds the three `FigureStyle` profiles, `HOUSE`, `PHYS_REV_B` and
+`IEEE`. `use_style(style)` activates one globally, as `use_house_style()`
+always has. The three experiment scripts take
+`--journal {house,prb,ieee}` (`add_journal_flag`), and the flag reaches
+their `--figures-only` re-render paths too. Animations always use the
+house style.
+
+The specifications, as published by each journal (read December 2026):
+
+| | Physical Review B (APS) | IEEE journals and transactions |
+|---|---|---|
+| Single column | 8.6 cm, 3 3/8 in (`3.375`) [1, 2] | 3.5 in, 88.9 mm, 21 pc [4] |
+| Double column | 1.5 or 2 columns "if the detail shown requires it" [1, 2]; 7.0 in (17.8 cm), within REVTeX's 42.5 pc text width [3] | 7.16 in, 182 mm, 43 pc [4] |
+| Lettering | Smallest capitals and numerals at least 2 mm high on the page [1, 2] | Type "approximately 9-10 point" at full size, consistent across figures [5] |
+| Fonts | Not specified; uncommon fonts must be embedded [6] | Helvetica, Times New Roman, Arial, Cambria or Symbol; embedded or outlined [5] |
+| Lines | At least 0.18 mm (0.5 pt) [1, 2] | Not specified |
+| Resolution | 600 dpi or higher [1, 2] | Line art above 600 dpi; colour and greyscale above 300 dpi [4] |
+| Formats | PostScript or EPS preferred; JPEG or PNG for photographs [2, 6] | PS, EPS, PDF, PNG or TIFF [5] |
+| Text | "Text should be placed in the caption, not on the figure"; label panels (a), (b) [1, 2] | Not specified |
+
+1. Physical Review B, Information for Contributors, <https://journals.aps.org/prb/info/infoB.html>.
+2. APS Style Basics, Figures, <https://journals.aps.org/authors/style-basics>, and the APS Journals Style Guide for Authors linked from <https://journals.aps.org/prb/authors> (both give the column as 8.5 cm, 3 3/8 in).
+3. REVTeX 4.2 `aps10pt4-2.rtx`: `\textwidth 42.5pc`, `\columnsep 1.5pc`.
+4. IEEE Author Center, Resolution and Size, <https://journals.ieeeauthorcenter.ieee.org/create-your-ieee-journal-article/create-graphics-for-your-article/resolution-and-size/>.
+5. IEEE Author Center, File Formatting, <https://journals.ieeeauthorcenter.ieee.org/create-your-ieee-journal-article/create-graphics-for-your-article/file-formatting/>.
+6. Physical Review B, Submission FAQ, <https://journals.aps.org/prb/authors/submission-faq>.
+
+What the profiles choose from these:
+
+- **Width.** `figure_size(default, columns)` returns `default` unchanged
+  under `HOUSE`, so default outputs are byte-identical to before. Under a
+  journal it returns the one- or two-column width and that width times
+  the house aspect ratio, kept between `MIN_HEIGHT` (2.2 in, so a wide
+  multi-panel strip keeps legible panels) and `MAX_HEIGHT` (8.5 in, inside
+  both journals' page height). Wide multi-panel figures span two columns,
+  single plots one. A figure with one panel per input (a `mu` or a model)
+  spans one column per panel, up to two. `plot_energy_sweep` spans two
+  because its error inset needs the room. The spectral fan's legend moves
+  above the axis, where a column-width plot still has room for it.
+- **Animations.** `use_house_style()` activates `HOUSE`, and every
+  animation calls it, so rendering an animation in a notebook switches
+  back to the house style. Call `use_style` again before drawing static
+  figures.
+- **Lettering.** All text is 9 pt Times New Roman (with Times-like serif
+  fallbacks) and STIX mathtext. 9 pt satisfies IEEE's 9-10 pt, and its
+  capital height (0.66 em, 2.1 mm) satisfies APS's 2 mm. Fixed sizes in
+  figure code go through `font_size(points)`, which returns `points` under
+  `HOUSE` and 9 under a journal, so one figure never mixes sizes.
+  Mathtext sub- and superscripts (log-axis exponents, `psi^p_n`) are drawn
+  at matplotlib's fixed 70 % script ratio, 6.3 pt. That is the same
+  convention as TeX body text, and no `rcParams` key changes it.
+- **Lines.** Each line's width is multiplied by 0.6, so the house widths
+  drawn for 9-16 in figures scale to column size, with a floor of 0.5 pt
+  (the APS minimum).
+- **Fonts and formats.** `pdf.fonttype` and `ps.fonttype` are 42, so fonts
+  are embedded as TrueType and never as Type 3. `text.usetex` is not used,
+  so there is no LaTeX dependency.
+- **Saving.** `finish_figure` saves the PNG at the given path at 600 dpi
+  (line-art resolution for both journals), uncropped so the width is
+  exact. A vector PDF with the same stem is written beside it, and that
+  PDF is the file to submit. APS lists EPS first, but it also accepts PDF
+  and matplotlib's EPS backend cannot draw transparency. `finish_figure`
+  returns every path it wrote. A journal render uses the house file names,
+  so `--figures-only <session> --journal prb` replaces that session's
+  re-rendered house PNGs. Running `--figures-only` again without the flag
+  restores them byte for byte and leaves the journal PDFs in place. The
+  house style still crops tight and writes only the PNG.
+- **Titles.** APS asks for text in the caption, so a journal figure
+  carries no suptitle, and a single-panel figure carries no title. The
+  removed text is kept in the saved files' `Title` metadata, ready for the
+  caption, since some titles carry information (whether the evenness in
+  `mu` of `plot_mu_reflection` is structural, the `Delta` of the scaling
+  figure). In a multi-panel figure every panel is lettered (a), (b), ... in
+  reading order, ahead of its own title where it has one, because those
+  titles name what each panel shows (`exact`, `mu = 0.30 t`). IEEE's
+  guidance is silent here; it gets the same treatment so that the two
+  styles differ only in width.
+- **Legends.** A journal legend gets a white, 85 % opaque box, because at
+  column width it often lies on the data. A figure legend below the panels
+  becomes a constrained-layout `outside lower center` legend
+  (`figures/common.py`, `_legend_below`), so it stays inside the fixed-size
+  canvas.

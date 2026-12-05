@@ -19,8 +19,11 @@ or a sweep dataclass, and returns a matplotlib `Figure`.
 | `plot_gauge_gap_scaling` | A seed ensemble's gauge gap against chain length `N`, with a fit and a predicted decay | `scaling.py` |
 | `plot_budget_plateau` | A seed ensemble's gauge gap against the AdamW budget at one `N` | `scaling.py` |
 
-`common.py` holds the private helpers the modules share: saving, the
-density heatmap and the rolling median.
+`common.py` holds the private helpers the modules share: the placement of
+a legend below the panels, the density heatmap and the rolling median.
+Every figure sizes itself with `style.figure_size` and ends with
+`style.finish_figure`, which lays it out and saves it in the active style
+(see ../README.md, Design notes: Journal styles).
 
 ## How it fits
 

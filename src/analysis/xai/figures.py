@@ -18,19 +18,17 @@ from analysis.visualisation.style import (
     SERIES_COLOURS,
     SLATE,
     TEAL,
+    figure_size,
+    finish_figure,
+    font_size,
     mark_transition,
-    use_house_style,
+    use_style,
 )
 
 from .conditioning import ConditioningSweep
 from .dispersion import SeedDispersion
 from .internalisation import InternalisationProfile
 from .residual_field import ResidualField
-
-
-def _save(fig: Figure, save_path: str | Path | None, dpi: int) -> None:
-    if save_path is not None:
-        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
 
 
 def plot_transparency_axis(
@@ -48,17 +46,17 @@ def plot_transparency_axis(
         errors: A mapping from model name to a mapping with at least the
             keys ``"topological"`` and ``"trivial"``, each an energy MAE.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-panel figure, trivial-phase and topological-phase energy
         error against the number of structural guarantees.
     """
-    use_house_style()
+    use_style()
     ordered = sorted(profiles, key=lambda p: p.n_structural)
     x = [p.n_structural for p in ordered]
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6))
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.6), columns=2))
     for ax, phase, title in (
         (axes[0], "trivial", "Trivial-phase energy MAE"),
         (axes[1], "topological", "Topological-phase energy MAE"),
@@ -72,7 +70,7 @@ def plot_transparency_axis(
                 (xi, yi),
                 textcoords="offset points",
                 xytext=(6, 6),
-                fontsize=9,
+                fontsize=font_size(9),
                 color=INK,
             )
         ax.set_yscale("log")
@@ -82,7 +80,7 @@ def plot_transparency_axis(
         ax.set_xticks(sorted(set(x)))
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -100,14 +98,14 @@ def plot_conditioning(
             basis.
         hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-panel figure, condition number and smallest gap against
         ``mu``.
     """
-    use_house_style()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.4))
+    use_style()
+    fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.4), columns=2))
     mu_max = max(float(np.abs(s.mu).max()) for s in sweeps)
 
     for ax, attr, title in (
@@ -129,7 +127,7 @@ def plot_conditioning(
         ax.legend()
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -155,14 +153,14 @@ def plot_seed_dispersion(
             magnitude, which auto-scaled axes hide. ``None`` lets
             matplotlib scale to this model's data.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A single-axis figure with the density, energy and edge-weight
         spreads overlaid on a log scale.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(9, 4.6))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=1))
     mu_max = float(np.abs(dispersion.mu).max())
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
 
@@ -207,7 +205,7 @@ def plot_seed_dispersion(
     ax.legend()
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
 
 
@@ -229,14 +227,14 @@ def plot_residual_field(
             model.
         hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
-        dpi: Resolution used when saving.
+        dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A single-axis figure with one residual curve per model on a log
         scale.
     """
-    use_house_style()
-    fig, ax = plt.subplots(figsize=(9, 4.6))
+    use_style()
+    fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=1))
     mu_max = max(float(np.abs(f.mu).max()) for f in fields)
     mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
 
@@ -262,5 +260,5 @@ def plot_residual_field(
     ax.legend()
 
     fig.tight_layout()
-    _save(fig, save_path, dpi)
+    finish_figure(fig, save_path, dpi)
     return fig
