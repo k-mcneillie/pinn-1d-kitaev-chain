@@ -10,6 +10,7 @@ import numpy.typing as npt
 import torch
 
 from kitaev import Problem
+from kitaev.analytical import exact_spectrum
 from trainkit import Callback, TrainingHistory
 
 if TYPE_CHECKING:
@@ -61,12 +62,7 @@ class SpectrumEvaluationProbe(Callback):
 
         n_sites = problem.n_sites
         hamiltonian = problem.hamiltonian()
-        grid_size = self.mu_grid.shape[0]
-        self._spectrum_exact = np.zeros((grid_size, 2 * n_sites))
-        for i, mu in enumerate(self.mu_grid):
-            self._spectrum_exact[i] = np.sort(
-                np.linalg.eigvalsh(hamiltonian.build(float(mu)))
-            )
+        self._spectrum_exact = exact_spectrum(hamiltonian, self.mu_grid)
 
         self._near_zero_cols = np.array([n_sites - 1, n_sites])
         self._bulk_cols = np.array(
@@ -139,7 +135,7 @@ if __name__ == "__main__":
     problem = Problem(n_sites=6)
     hamiltonian = problem.hamiltonian()
 
-    def exact_spectrum(model: torch.nn.Module, mu: torch.Tensor) -> torch.Tensor:
+    def exact_model(model: torch.nn.Module, mu: torch.Tensor) -> torch.Tensor:
         """Return the exact sorted ``2N`` spectrum per ``mu``, ignoring ``model``.
 
         Args:
@@ -150,14 +146,11 @@ if __name__ == "__main__":
             The spectra, shape ``(n_mu, 2N)``.
         """
         del model
-        rows = [
-            np.linalg.eigvalsh(hamiltonian.build(m)) for m in mu.reshape(-1).tolist()
-        ]
-        return torch.tensor(np.array(rows))
+        return torch.tensor(exact_spectrum(hamiltonian, mu.reshape(-1).tolist()))
 
     history = TrainingHistory()
     probe = SpectrumEvaluationProbe(
-        exact_spectrum, problem, mu_grid=np.linspace(0.1, 4, 20)
+        exact_model, problem, mu_grid=np.linspace(0.1, 4, 20)
     )
     probe.on_epoch_end(1, torch.nn.Linear(1, 1, dtype=torch.float64), history)
     print(f"probe_spectrum_mae = {history['probe_spectrum_mae'][-1]:.1e}")

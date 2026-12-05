@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from kitaev import Problem
-from kitaev.analytical import chiral_block
+from kitaev.analytical import chiral_block, exact_spectrum
 
 _VALID_BASES = ("nambu", "chiral")
 
@@ -38,27 +38,36 @@ class ConditioningSweep:
     transition: float
 
 
-def _nambu_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
+def _nambu_gaps(
+    mu_grid: npt.NDArray[np.float64], problem: Problem
+) -> npt.NDArray[np.float64]:
     """Absolute distances ``|E_k - E|`` from every BdG level to the target.
 
     Returns:
-        One distance per BdG level, shape ``(2 * n_sites,)``.
+        One distance per mu and BdG level, shape ``(n_mu, 2 * n_sites)``.
     """
-    eigenvalues = np.linalg.eigvalsh(problem.hamiltonian().build(mu))
-    target = eigenvalues[problem.n_sites]  # lowest non-negative eigenvalue
+    eigenvalues = exact_spectrum(problem.hamiltonian(), mu_grid)
+    target = eigenvalues[:, problem.n_sites, None]  # lowest non-negative level
     gaps: npt.NDArray[np.float64] = np.abs(eigenvalues - target)
     return gaps
 
 
-def _chiral_gaps(mu: float, problem: Problem) -> npt.NDArray[np.float64]:
+def _chiral_gaps(
+    mu_grid: npt.NDArray[np.float64], problem: Problem
+) -> npt.NDArray[np.float64]:
     """Absolute distances ``|sigma_k - sigma_1|`` between the singular values.
 
     Returns:
-        One distance per singular value, shape ``(n_sites,)``.
+        One distance per mu and singular value, shape ``(n_mu, n_sites)``.
     """
-    block = chiral_block(mu, problem.n_sites, problem.hopping, problem.pairing)
-    singular_values = np.linalg.svd(block, compute_uv=False)
-    gaps: npt.NDArray[np.float64] = np.abs(singular_values - singular_values.min())
+    rows = []
+    for mu in mu_grid:
+        block = chiral_block(
+            float(mu), problem.n_sites, problem.hopping, problem.pairing
+        )
+        singular_values = np.linalg.svd(block, compute_uv=False)
+        rows.append(np.abs(singular_values - singular_values.min()))
+    gaps: npt.NDArray[np.float64] = np.array(rows)
     return gaps
 
 
@@ -93,8 +102,7 @@ def sweep_conditioning(
 
     sigma_min = np.empty_like(mu_grid)
     sigma_max = np.empty_like(mu_grid)
-    for i, mu in enumerate(mu_grid):
-        gaps = gap_fn(float(mu), problem)
+    for i, gaps in enumerate(gap_fn(mu_grid, problem)):
         non_zero = gaps[gaps > tol]
         sigma_min[i] = non_zero.min() if non_zero.size else float("nan")
         sigma_max[i] = gaps.max()

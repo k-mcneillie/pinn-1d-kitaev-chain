@@ -22,7 +22,7 @@ from .majorana import (
     resolve_singular_branch,
     resolve_svd_sign,
 )
-from .reference import ExactReference, exact_reference
+from .reference import ExactReference, exact_reference, exact_spectrum
 
 __all__ = [
     "ExactReference",
@@ -36,6 +36,7 @@ __all__ = [
     "edge_sites",
     "edge_weight",
     "exact_reference",
+    "exact_spectrum",
     "fill_skew",
     "majorana_basis_change",
     "majorana_decay_rate",

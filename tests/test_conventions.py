@@ -47,14 +47,27 @@ def _is_main_guard(node: ast.stmt) -> bool:
     )
 
 
+def _is_overload(decorator: ast.expr) -> bool:
+    """Whether a decorator is ``overload`` or ``typing.overload``."""
+    if isinstance(decorator, ast.Attribute):
+        return decorator.attr == "overload"
+    return isinstance(decorator, ast.Name) and decorator.id == "overload"
+
+
 def _api_functions(
     tree: ast.Module,
 ) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef]:
-    """Yield every function and method outside the ``__main__`` demo."""
+    """Yield every function and method outside the ``__main__`` demo.
+
+    ``@overload`` stubs are skipped: they declare types only, and the
+    implementation that follows them carries the docstring (ruff D418).
+    """
     stack: list[ast.AST] = [n for n in tree.body if not _is_main_guard(n)]
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and not any(
+            _is_overload(d) for d in node.decorator_list
+        ):
             yield node
         stack.extend(ast.iter_child_nodes(node))
 

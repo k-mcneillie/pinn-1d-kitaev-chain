@@ -2,11 +2,65 @@
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import Literal, NamedTuple, overload
 
 import numpy as np
+import numpy.typing as npt
 
 from .hamiltonian import KitaevChainHamiltonian, edge_weight
+
+
+@overload
+def exact_spectrum(
+    hamiltonian: KitaevChainHamiltonian,
+    mu_grid: npt.ArrayLike,
+    *,
+    eigenvectors: Literal[False] = False,
+) -> np.ndarray: ...
+
+
+@overload
+def exact_spectrum(
+    hamiltonian: KitaevChainHamiltonian,
+    mu_grid: npt.ArrayLike,
+    *,
+    eigenvectors: Literal[True],
+) -> tuple[np.ndarray, np.ndarray]: ...
+
+
+def exact_spectrum(
+    hamiltonian: KitaevChainHamiltonian,
+    mu_grid: npt.ArrayLike,
+    *,
+    eigenvectors: bool = False,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
+    """Diagonalise ``H(mu)`` at every point of a mu grid.
+
+    See README.md, Design notes: The exact spectrum.
+
+    Args:
+        hamiltonian: The Hamiltonian to diagonalise.
+        mu_grid: Chemical-potential values, any shape; flattened to
+            ``(n_mu,)``.
+        eigenvectors: Also return the eigenvectors (``numpy.linalg.eigh``);
+            otherwise only the eigenvalues (``numpy.linalg.eigvalsh``).
+
+    Returns:
+        The eigenvalues in ascending order, shape ``(n_mu, 2N)``, float64.
+        With ``eigenvectors=True``, the pair ``(eigenvalues, eigenvectors)``,
+        the eigenvectors as columns, shape ``(n_mu, 2N, 2N)``.
+    """
+    mu = np.asarray(mu_grid, dtype=float).reshape(-1)
+    dim = hamiltonian.dim
+    values = np.empty((mu.size, dim))
+    if not eigenvectors:
+        for i, value in enumerate(mu):
+            values[i] = np.linalg.eigvalsh(hamiltonian.build(float(value)))
+        return values
+    vectors = np.empty((mu.size, dim, dim))
+    for i, value in enumerate(mu):
+        values[i], vectors[i] = np.linalg.eigh(hamiltonian.build(float(value)))
+    return values, vectors
 
 
 class ExactReference(NamedTuple):
@@ -41,22 +95,23 @@ def exact_reference(
         degenerate and ``eigh`` returns an arbitrary basis of it.
     """
     n_sites = hamiltonian.n_sites
-    n_mu = len(mu_grid)
-    energy = np.zeros(n_mu)
-    weight = np.zeros(n_mu)
-    near_zero = np.zeros((n_mu, 2 * n_sites, 2))
-    for i, mu in enumerate(mu_grid):
-        eigenvalues, eigenvectors = np.linalg.eigh(hamiltonian.build(float(mu)))
-        energy[i] = eigenvalues[n_sites]
-        weight[i] = edge_weight(eigenvectors[:, n_sites], n_edge_sites)
-        near_zero[i] = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
+    eigenvalues, eigenvectors = exact_spectrum(hamiltonian, mu_grid, eigenvectors=True)
+    energy = eigenvalues[:, n_sites]
+    weight = edge_weight(eigenvectors[:, :, n_sites], n_edge_sites)
+    nearest = np.argsort(np.abs(eigenvalues), axis=-1)[:, None, :2]
+    near_zero = np.take_along_axis(eigenvectors, nearest, axis=-1)
     return ExactReference(energy, weight, near_zero)
 
 
 if __name__ == "__main__":
+    hamiltonian = KitaevChainHamiltonian(n_sites=20)
     mu_grid = np.array([0.5, 3.0])  # one point in each phase
-    reference = exact_reference(KitaevChainHamiltonian(n_sites=20), mu_grid)
+    spectrum = exact_spectrum(hamiltonian, mu_grid)
+    reference = exact_reference(hamiltonian, mu_grid)
     print("lowest E:", reference.energy, "edge weight:", reference.edge_weight)
+    assert spectrum.shape == (2, 40)
+    assert np.allclose(spectrum, -spectrum[:, ::-1])  # the +-E pairing
+    assert np.all(np.diff(spectrum, axis=1) >= 0)  # ascending
     assert reference.energy[0] < 1e-3 < reference.energy[1]  # a zero mode for |mu| < 2t
     assert reference.edge_weight[0] > reference.edge_weight[1]  # on the chain's ends
     assert reference.near_zero.shape == (2, 40, 2)

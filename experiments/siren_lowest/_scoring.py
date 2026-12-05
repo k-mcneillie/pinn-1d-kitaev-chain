@@ -21,6 +21,7 @@ from analysis.visualisation import (
     sweep_spectrum,
 )
 from kitaev import EigenpairModel, Problem
+from kitaev.analytical import exact_spectrum
 from trainkit import Run
 
 __all__ = [
@@ -72,8 +73,8 @@ def topo_density_maes(
 
     raw_gap = np.empty((mu.size, n_sites))
     pair_gap = np.empty((mu.size, n_sites))
-    for i, m in enumerate(mu):
-        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
+    spectra, frames = exact_spectrum(hamiltonian, mu, eigenvectors=True)
+    for i, (w, vecs) in enumerate(zip(spectra, frames, strict=True)):
         # projector diagonal (particle sector) vs one eigh representative
         p_exact, _ = near_zero_pair_density(w, vecs, n_sites)
         ref = vecs[:, n_sites] ** 2

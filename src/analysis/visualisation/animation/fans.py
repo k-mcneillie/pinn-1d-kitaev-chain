@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 from matplotlib.animation import FuncAnimation
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
 from ..style import (
     CORAL,
@@ -162,10 +162,7 @@ def animate_spectrum(
     """
     mu_frames = np.asarray(mu_frames, dtype=float)
     split = hamiltonian.n_sites
-    levels = np.zeros((mu_frames.size, n_levels))
-    for i, mu in enumerate(mu_frames):
-        eigenvalues = np.linalg.eigvalsh(hamiltonian.build(float(mu)))
-        levels[i] = eigenvalues[split : split + n_levels]
+    levels = exact_spectrum(hamiltonian, mu_frames)[:, split : split + n_levels]
 
     fig, ax = _styled_figure(1, 1, figsize=(9, 4.6), dpi=dpi)
     transition = 2.0 * hamiltonian.hopping

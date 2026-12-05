@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
 from .spectral import model_dtype
 from .svd import SVDSpectrumSweep
@@ -70,9 +70,9 @@ def near_zero_criteria(
     sigma = sigma_t.cpu().numpy()
     half = hamiltonian.n_sites // 2
 
+    spectra, frames = exact_spectrum(hamiltonian, mu, eigenvectors=True)
     infids, ratios, locs = [], [], []
-    for i, m in enumerate(mu):
-        w, vecs = np.linalg.eigh(hamiltonian.build(float(m)))
+    for i, (w, vecs) in enumerate(zip(spectra, frames, strict=True)):
         near = vecs[:, np.argsort(np.abs(w))[:2]]
         infids.append(1.0 - float(np.linalg.norm(near.T @ psi[i])))
         ordered = np.sort(sigma[i])
@@ -105,8 +105,8 @@ if __name__ == "__main__":
 
     class _Exact(torch.nn.Module):
         def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            pairs = [np.linalg.eigh(ham.build(float(m))) for m in x.ravel()]
-            psi = [v[:, np.argsort(np.abs(w))[0]] for w, v in pairs]
+            w, v = exact_spectrum(ham, x.ravel(), eigenvectors=True)
+            psi = [v[i][:, np.argsort(np.abs(w[i]))[0]] for i in range(len(w))]
             return x.ravel(), torch.tensor(np.array(psi), dtype=x.dtype)
 
     scores = near_zero_criteria(_Exact(), _Frame(), ham, [0.3, 0.9, 1.5])
