@@ -13,13 +13,15 @@ preset per model, and the superseded dual-head exploration.
 | `SirenPINNNambuFolded` | `SirenPINN` with the `mu`-parity folded into the architecture (model 3) | `models/siren_folded.py` |
 | `SirenPINNChiral` | SIREN returning the smallest singular pair `(u, v)` of the chiral block (model 4) | `models/siren_chiral.py` |
 | `ChiralToBdGAdapter` | Presents a `SirenPINNChiral` as an `EigenpairModel` | `models/siren_chiral.py` |
+| `SirenPINNChiralSymmetrised` | `SirenPINNChiral` with `SirenPINNNambuFolded`'s symmetrised fold (ablation control, not a study model) | `models/siren_chiral_symmetrised.py` |
 | `SemiSupervisedFSMLoss` | Label-anchored folded-spectrum loss (model 1) | `losses/semi_supervised.py` |
 | `PinnedFSMLoss` | Folded-spectrum loss with a pinned-eigenstate term (model 2) | `losses/pinned.py` |
 | `NambuFSMLoss` | Minimal Nambu-basis folded-spectrum loss (model 3) | `losses/nambu.py` |
 | `ChiralFSMLoss` | Folded-spectrum loss on the chiral block `h(mu)` (model 4) | `losses/chiral.py` |
 | `BdGEvaluationProbe` | Callback scoring the lowest eigenpair against `eigh` | `probes.py` |
 | `SemiSupervised`, `Nambu`, `Structural`, `Chiral` | The four models as presets for `trainkit.train` (models 1 to 4) | `presets/` |
-| `EigenpairPreset` | Abstract base of the four presets | `presets/interface.py` |
+| `ChiralSymmetrised` | The fold-matched chiral control as a preset (not in the study) | `presets/chiral_symmetrised.py` |
+| `EigenpairPreset` | Abstract base of the four presets and the control | `presets/interface.py` |
 
 `siren_lowest.models`, `siren_lowest.losses` and `siren_lowest.presets`
 export the same models, losses and presets; their design notes are in

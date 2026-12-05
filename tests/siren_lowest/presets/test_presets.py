@@ -1,4 +1,4 @@
-"""Tests for siren_lowest.presets: the four study presets and their smoke copies."""
+"""Tests for siren_lowest.presets: the study presets, the control and smoke copies."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from siren_lowest import (
     BdGEvaluationProbe,
     Chiral,
     ChiralFSMLoss,
+    ChiralSymmetrised,
     ChiralToBdGAdapter,
     EigenpairPreset,
     Nambu,
@@ -21,11 +22,12 @@ from siren_lowest import (
     SemiSupervisedFSMLoss,
     SirenPINN,
     SirenPINNChiral,
+    SirenPINNChiralSymmetrised,
     SirenPINNNambuFolded,
     Structural,
 )
 from siren_lowest.presets.loaders import FULL_REGIONS, HALF_REGIONS
-from trainkit import LoaderConfig, TwoPhaseConfig
+from trainkit import LoaderConfig, TwoPhaseConfig, train
 
 #: (preset, name, model, outputs per site, loss, adapter, AdamW budget, batch)
 CASES = [
@@ -37,6 +39,8 @@ CASES = [
      9000, 2048),
     (SemiSupervised, "semi_supervised", SirenPINN, 2, SemiSupervisedFSMLoss,
      RayleighEnergyAdapter, 4000, 2048),
+    (ChiralSymmetrised, "chiral_symmetrised", SirenPINNChiralSymmetrised, 1,
+     ChiralFSMLoss, ChiralToBdGAdapter, 9000, 1024),
 ]  # fmt: skip
 
 
@@ -161,3 +165,24 @@ def test_the_figure_specs_match_the_recipes() -> None:
     assert Nambu().figures.weight_key == "pin_wt"
     assert SemiSupervised().figures.weight_key == "physics_wt"
     assert Structural().figures.structural_fold and not Nambu().figures.structural_fold
+
+
+def test_the_fold_matched_control_differs_from_structural_only_in_the_basis() -> None:
+    control, structural = ChiralSymmetrised(), Structural()
+    assert control.regions == structural.regions
+    assert control.two_phase == structural.two_phase
+    assert control.loaders == structural.loaders
+    assert (control.hidden_features, control.hidden_layers, control.input_scale) == (
+        structural.hidden_features,
+        structural.hidden_layers,
+        structural.input_scale,
+    )
+    assert control.figures.basis == "chiral" and control.figures.structural_fold
+
+
+def test_the_fold_matched_control_trains_two_epochs() -> None:
+    preset = ChiralSymmetrised(Problem(n_sites=4)).smoke()
+    run = train(preset, session=_Quiet(), cpu=True, adam_epochs=2, lbfgs_epochs=0)
+    loss = run.history["train_loss"]
+    assert len(loss) == 2 and all(np.isfinite(loss))
+    assert isinstance(run.model, SirenPINNChiralSymmetrised)

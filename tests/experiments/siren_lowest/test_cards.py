@@ -118,3 +118,20 @@ def test_optimiser_metadata_reads_the_schedule() -> None:
     assert meta["phase1_adamw"]["lr_scheduler"] == (
         f"CosineAnnealingLR(T_max={max(1, tp.adam_epochs)})"
     )
+
+
+def test_a_float64_model_card_records_the_run_dtype(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_cards, "Accelerator", lambda: SimpleNamespace(device="mps"))
+    session = _Recorder()
+    preset = PRESETS["chiral_symmetrised"]
+
+    for dtype in (torch.float32, torch.float64):
+        log_model_card(session, preset, [0], smoke=True, dtype=dtype)
+
+    params = [card["parameters"]["float_dtype"] for card in session.cards]
+    meta = [card["training_metadata"]["environment"] for card in session.cards]
+    assert params == ["torch.float32", "torch.float64"]
+    assert [env["device"] for env in meta] == ["mps", "cpu"]
+    assert torch.get_default_dtype() == torch.float32

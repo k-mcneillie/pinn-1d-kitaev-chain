@@ -12,7 +12,8 @@ shared parts and are imported by nothing else (the tests aside).
 |---|---|---|
 | `four_model_comparison.py` | The multi-seed comparison of the four models, its budget sweep and its re-render | `four_model_comparison.py` |
 | `chiral_n_sweep.py` | The system-size ladder, its budget-plateau control and its re-renders | `chiral_n_sweep.py` |
-| `PRESETS`, `PROBLEM`, `MU_GRID`, `N`, `T`, `DELTA`, `TRANSITION` | The four presets at the study's defaults and the study's chain | `_harness.py` |
+| `PRESETS`, `PROBLEM`, `MU_GRID`, `N`, `T`, `DELTA`, `TRANSITION` | The four presets and the ablation controls at the study's defaults, and the study's chain | `_harness.py` |
+| `add_float64_flag`, `run_dtype` | The shared `--float64` switch and the dtype it selects | `_harness.py` |
 | `study_presets`, `base_schedule` | The presets and the shared schedule, at the run-of-record or the smoke budget | `_harness.py` |
 | `open_session`, `train_and_save`, `save_checkpoint`, `load_adapter`, `write_csv` | Train a preset and write or reload its artefacts | `_harness.py` |
 | `comparison_columns`, `ladder_columns` | The metric columns of one comparison or ladder run | `_scoring.py` |
@@ -29,6 +30,7 @@ shared parts and are imported by nothing else (the tests aside).
 | `log_dataset_cards`, `log_model_card` | The comparison's `sesh` cards | `_cards.py` |
 | `sampling_metadata`, `frozen_pool_metadata`, `eval_grid_metadata`, `model_metadata`, `optimiser_metadata` | The computed blocks of those cards | `_card_payloads.py` |
 | `CARDS`, `ModelCard` | The hand-written prose of each model card | `_recipe_cards.py` |
+| `CONTROL_CARDS` | The hand-written prose of each ablation control's card | `_control_cards.py` |
 
 The analysis notebooks import `MODEL_ORDER`, `MU_GRID`, `PROBLEM`, `N`, `T`
 and `DELTA` from `four_model_comparison`, and `DELTA`, `MU_GRID`,
@@ -49,6 +51,9 @@ python experiments/siren_lowest/four_model_comparison.py --smoke
 python experiments/siren_lowest/four_model_comparison.py --seeds 0 1 2 3 4
 python experiments/siren_lowest/four_model_comparison.py --budget-sweep \
     --models chiral structural_nambu --seeds 0 1
+python experiments/siren_lowest/four_model_comparison.py --float64 --models structural_nambu
+python experiments/siren_lowest/four_model_comparison.py --budget-sweep 12000 \
+    --models chiral_symmetrised structural_nambu
 python experiments/siren_lowest/four_model_comparison.py --figures-only results/logs/<session>
 
 python experiments/siren_lowest/chiral_n_sweep.py --float64
@@ -136,6 +141,31 @@ path, so the loss curve and probe history at every budget can be inspected
 directly; the plain `<model>/seed_<seed>` layout of the comparison is the one
 the interpretability notebook expects. The sweep multiplies the run count by
 the number of budgets, so pair it with a reduced `--models` and `--seeds`.
+
+A single budget, `--budget-sweep 12000`, is the matched-budget comparison:
+the flat `adam_epochs` override replaces every chosen preset's own AdamW
+budget, so `chiral` and `structural_nambu` then share their whole schedule.
+
+### The ablation controls
+
+`PRESETS` also holds the ablation controls, which `--models` accepts but
+`MODEL_ORDER`, and so the default run, leaves out. `chiral_symmetrised`
+(`siren_lowest.ChiralSymmetrised`) is the chiral model with the structural
+model's symmetrised `mu`-fold and budget, so against `structural_nambu` the
+basis is the only difference (see `src/siren_lowest/presets/README.md`, The
+fold-matched chiral control). Its card prose is in `_control_cards.py`.
+
+### Double precision
+
+`--float64` (shared with the ladder through `add_float64_flag` and
+`run_dtype`) passes `dtype=torch.float64` to `trainkit.train`, which builds
+the model, the pools and every batch under that default dtype and trains on
+the CPU. The losses build their operators lazily in the dtype of the batch,
+and the model card is built in the run's dtype, so its `float_dtype` and
+`device` match the run. The session parameters record `float64`; the CSV
+columns are unchanged. It is the precision control for the topological
+phase, where the selecting term of `loss_var` ($E_0^2 \approx 10^{-10}$ to
+$10^{-16}$) falls below float32 resolution of the loss.
 
 ### The CSV columns
 

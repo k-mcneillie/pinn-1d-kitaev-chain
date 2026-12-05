@@ -5,6 +5,7 @@ See README.md; the presets are described in ``src/siren_lowest/presets/README.md
 
 from __future__ import annotations
 
+import argparse
 import csv
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +16,14 @@ from sesh import Session
 
 from analysis import save_figures
 from kitaev import EigenpairModel, Problem
-from siren_lowest import Chiral, EigenpairPreset, Nambu, SemiSupervised, Structural
+from siren_lowest import (
+    Chiral,
+    ChiralSymmetrised,
+    EigenpairPreset,
+    Nambu,
+    SemiSupervised,
+    Structural,
+)
 from siren_lowest.presets.defaults import MU_GRID, SMOKE_TWO_PHASE, study_two_phase
 from trainkit import Run, TwoPhaseConfig, train
 
@@ -27,9 +35,11 @@ __all__ = [
     "TRANSITION",
     "N",
     "T",
+    "add_float64_flag",
     "base_schedule",
     "load_adapter",
     "open_session",
+    "run_dtype",
     "save_checkpoint",
     "study_presets",
     "train_and_save",
@@ -43,10 +53,17 @@ T = PROBLEM.hopping
 DELTA = PROBLEM.pairing
 TRANSITION = PROBLEM.transition
 
-#: The four models at the study's defaults, keyed by name in the study's order.
+#: The four models at the study's defaults, keyed by name in the study's order,
+#: then the ablation controls, which ``--models`` accepts but no default runs.
 PRESETS: dict[str, EigenpairPreset] = {
     preset.name: preset
-    for preset in (SemiSupervised(), Nambu(), Structural(), Chiral())
+    for preset in (
+        SemiSupervised(),
+        Nambu(),
+        Structural(),
+        Chiral(),
+        ChiralSymmetrised(),
+    )
 }
 
 
@@ -73,6 +90,34 @@ def base_schedule(smoke: bool) -> TwoPhaseConfig:
     """
     tp = study_two_phase()
     return replace(tp, **SMOKE_TWO_PHASE) if smoke else tp
+
+
+def add_float64_flag(parser: argparse.ArgumentParser) -> None:
+    """Add the ``--float64`` switch both scripts share; read it with :func:`run_dtype`.
+
+    Args:
+        parser: The script's argument parser.
+    """
+    parser.add_argument(
+        "--float64",
+        action="store_true",
+        help=(
+            "train and evaluate in double precision, on the CPU; needed once "
+            "the selecting signal falls below the fp32 floor (N >~ 20)."
+        ),
+    )
+
+
+def run_dtype(float64: bool) -> torch.dtype:
+    """Return the training and evaluation dtype the ``--float64`` switch selects.
+
+    Args:
+        float64: The parsed ``--float64`` flag.
+
+    Returns:
+        ``torch.float64`` if set, else ``torch.float32``.
+    """
+    return torch.float64 if float64 else torch.float32
 
 
 def open_session(name: str) -> Session:

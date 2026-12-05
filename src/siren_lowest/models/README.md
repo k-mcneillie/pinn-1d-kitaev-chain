@@ -13,6 +13,7 @@ and the adapters that present them as `kitaev.EigenpairModel`s.
 | `SirenPINNNambuFolded` | `SirenPINN` with the `mu`-parity folded into the architecture (model 3) | `siren_folded.py` |
 | `SirenPINNChiral` | SIREN returning the smallest singular pair `(u, v)` of the chiral block (model 4) | `siren_chiral.py` |
 | `ChiralToBdGAdapter` | Presents a `SirenPINNChiral` as an `EigenpairModel` | `siren_chiral.py` |
+| `SirenPINNChiralSymmetrised` | `SirenPINNChiral` with the structural model's symmetrised fold; an ablation control, not a study model | `siren_chiral_symmetrised.py` |
 
 ## How it fits
 
@@ -29,6 +30,7 @@ and the adapters that present them as `kitaev.EigenpairModel`s.
 python -m siren_lowest.models.siren_single   # SirenPINN and its Rayleigh-quotient adapter
 python -m siren_lowest.models.siren_folded   # the structural fold: psi(-mu) from psi(mu)
 python -m siren_lowest.models.siren_chiral   # SirenPINNChiral and its BdG adapter
+python -m siren_lowest.models.siren_chiral_symmetrised  # the fold-matched chiral control
 ```
 
 ## Design notes
@@ -37,8 +39,9 @@ python -m siren_lowest.models.siren_chiral   # SirenPINNChiral and its BdG adapt
 
 `SirenPINN` and `SirenPINNNambuFolded` take `n_sites` as their output width,
 the full BdG dimension $2N$ (even, for the folded model). `SirenPINNChiral`
-takes the physical site count $N$, since its heads produce two $N$-vectors
-$(u, v)$. A `Problem`'s `n_sites` is always $N$.
+and `SirenPINNChiralSymmetrised` take the physical site count $N$, since
+their heads produce two $N$-vectors $(u, v)$. A `Problem`'s `n_sites` is
+always $N$.
 
 ### SirenPINN
 
@@ -407,3 +410,72 @@ existing sweeps work unchanged:
 - `psi_pred = ((u + v) / 2, (u - v) / 2)` (particle block, hole
   block), which is unit-norm by construction (see
   `kitaev.analytical.reconstruct_bdg_eigenvector`).
+
+### SirenPINNChiralSymmetrised
+
+An ablation control for the four-model study, not a study model. The
+structural Nambu model (`SirenPINNNambuFolded`) and the chiral model
+(`SirenPINNChiral`) differ in more than the basis: the chiral model folds
+`mu -> -mu` by feeding `|mu|` to the backbone and switching the output with
+`torch.where`, the structural model by a smooth symmetrised projection.
+This class keeps the chiral basis, heads, normalisation and loss
+(`ChiralFSMLoss`) and swaps in the structural model's fold, so a comparison
+against `SirenPINNNambuFolded` changes the basis alone. It subclasses
+`SirenPINNChiral` and overrides only `forward`, so `ChiralToBdGAdapter`
+presents it unchanged.
+
+#### The reflection and its sign
+The chiral block obeys $h(-\mu) = -D\,h(\mu)\,D$ with
+$D = \mathrm{diag}((-1)^n)$. If $h(\mu) v = \sigma u$, then
+$h(-\mu)(D v) = -D h(\mu) v = \sigma (-D u)$, so $(-D u, D v)$ is a singular
+pair of $h(-\mu)$ with the same non-negative $\sigma$. The reflection is
+therefore
+
+$$
+R(u, v) = (-D u,\ D v),
+$$
+
+the sign convention of `SirenPINNChiral`'s fold ($u(-\mu) = -D u(\mu)$,
+$v(-\mu) = D v(\mu)$). $R$ is real, orthogonal and involutory, and acts on
+each half separately. Under the Nambu reconstruction
+$\psi = ((u + v)/2,\ (u - v)/2)$ it is exactly the structural model's
+$\Gamma \psi = (-D h,\ -D p)$, $\Gamma = -(\tau_x \otimes D)$, so the two
+models impose the same reflection.
+
+#### The symmetrised forward pass
+With $g = (g_u, g_v)$ the raw backbone-plus-head map, evaluated at the
+signed $\mu / s$ ($s$ = `input_scale`),
+
+$$
+(u, v)(\mu) = \mathrm{normalise}_{u, v}\!\left( \tfrac12 \left[ g(\mu) + R\, g(-\mu) \right] \right),
+$$
+
+with each half L2-normalised on its own. Since $R^2 = I$ and $R$ commutes
+with the per-half normalisation, $(u, v)(-\mu) = R\,(u, v)(\mu)$ exactly,
+so the Rayleigh quotient $u^\top h(\mu) v$ is even in $\mu$. Unlike the
+`|mu|` fold, $u$ and $v$ are continuous through $\mu = 0$, where they are
+projected onto the $+1$ eigenspace of $R$: $u(0)$ onto the odd sites and
+$v(0)$ onto the even sites.
+
+#### Even `N` only
+At $\mu = 0$, $h(0)$ maps each sublattice onto the other. For even $N$ the
+true smallest singular pair lies in the $+1$ eigenspace of $R$ ($u$ on the
+odd sites, $v$ on the even ones; checked numerically for every even
+$N \le 58$ and $\Delta / t \in \{0.1, 0.3, 0.5, 0.8, 1.0, 1.5\}$), so the
+projection keeps it. For odd $N$, $\sigma_1(0) = 0$ and the pair has
+$D u = u$, $D v = v$, so $R(u, v) = (-u, v)$: the pair is in neither
+eigenspace, and the projection removes $u$ entirely, since $u$ sits on the
+even sites where $-D = -1$. The per-half normalisation then has nothing
+left to normalise, and $u(0)$ is forced onto the wrong sublattice. The
+structural model escapes through the $\Gamma$-even zero mode
+$(v, -v)/\sqrt{2}$, a mixture of the two degenerate zero modes, but in the
+chiral basis that mode has $u = 0$, which the per-half normalisation
+forbids. The constructor therefore rejects odd `n_sites`. The study and both
+experiment scripts run at even $N$.
+
+#### What still differs from `SirenPINNNambuFolded`
+The basis and what comes with it: two $N$-vector halves normalised
+separately ($\lVert u \rVert = \lVert v \rVert = 1$) against one normalised
+$2N$-vector, and `ChiralFSMLoss` against `NambuFSMLoss`. The SIREN width and
+depth, the sampling (`HALF_REGIONS`, from $0.01t$) and the schedule are
+shared; the preset `ChiralSymmetrised` takes `Structural`'s AdamW budget.

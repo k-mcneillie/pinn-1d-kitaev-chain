@@ -16,9 +16,12 @@ def test_the_notebook_imports_resolve() -> None:
         assert hasattr(fmc, name)
 
 
-def test_model_order_lists_every_preset_once() -> None:
-    assert list(fmc.MODEL_ORDER) == list(fmc.PRESETS)
-    assert all(fmc.PRESETS[name].name == name for name in fmc.MODEL_ORDER)
+def test_model_order_lists_the_study_presets_and_leaves_out_the_controls() -> None:
+    assert list(fmc.MODEL_ORDER) == list(fmc.PRESETS)[: len(fmc.MODEL_ORDER)]
+    assert all(fmc.PRESETS[name].name == name for name in fmc.PRESETS)
+    assert "chiral_symmetrised" in fmc.PRESETS
+    assert "chiral_symmetrised" not in fmc.MODEL_ORDER
+    assert fmc._parser().parse_args([]).models == list(fmc.MODEL_ORDER)
 
 
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
@@ -39,6 +42,7 @@ def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> No
         "nambu_baseline": 9000,
         "structural_nambu": 9000,
         "chiral": 12000,
+        "chiral_symmetrised": 9000,
     }
     assert all(
         p.two_phase == _harness.base_schedule(smoke=True) for p in smoke.values()
@@ -46,7 +50,7 @@ def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> No
     assert _harness.base_schedule(smoke=False).adam_epochs == 9000
 
 
-@pytest.mark.parametrize("name", fmc.MODEL_ORDER)
+@pytest.mark.parametrize("name", list(fmc.PRESETS))
 def test_preset_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> None:
     preset = fmc.PRESETS[name]
     torch.manual_seed(0)
@@ -59,7 +63,7 @@ def test_preset_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> Non
     assert torch.allclose(psi.norm(dim=1), torch.ones(5), atol=1e-5)
 
 
-@pytest.mark.parametrize("name", fmc.MODEL_ORDER)
+@pytest.mark.parametrize("name", list(fmc.PRESETS))
 def test_preset_loss_gives_a_finite_scalar_on_its_model(name: str) -> None:
     preset = fmc.PRESETS[name].smoke()
     torch.manual_seed(0)
@@ -89,6 +93,39 @@ def test_load_adapter_restores_the_weights_in_the_checkpoint_dtype(
     assert next(adapter.parameters()).dtype == dtype
     assert not any(m.training for m in adapter.children())
     assert torch.equal(adapter(mu)[1], preset.adapt(model)(mu)[1])
+
+
+def test_the_float64_flag_selects_double_precision() -> None:
+    assert fmc._parser().parse_args(["--float64"]).float64
+    assert _harness.run_dtype(fmc._parser().parse_args([]).float64) == torch.float32
+    assert _harness.run_dtype(True) == torch.float64
+
+
+def test_a_float64_smoke_run_trains_and_saves_in_float64(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from sesh import Session
+
+    from kitaev import Problem
+
+    args = fmc._parser().parse_args(["--smoke", "--float64", "--seeds", "0"])
+    preset = replace(fmc.PRESETS["structural_nambu"], problem=Problem(n_sites=4))
+    session = Session(name="float64", output_root=tmp_path, enable_mlflow=False)
+    run, adapter = _harness.train_and_save(
+        preset.smoke(),
+        0,
+        session=session,
+        path=(preset.name,),
+        dtype=_harness.run_dtype(args.float64),
+        adam_epochs=2,
+        lbfgs_epochs=1,
+    )
+
+    assert all(p.dtype == torch.float64 for p in run.model.parameters())
+    assert next(adapter.parameters()).dtype == torch.float64
+    (checkpoint,) = session.path("checkpoints", preset.name).glob("seed_0.pt")
+    state = torch.load(checkpoint, weights_only=True)
+    assert all(t.dtype == torch.float64 for t in state.values())
 
 
 def test_write_csv_keeps_the_column_order_of_the_first_row(tmp_path: Path) -> None:

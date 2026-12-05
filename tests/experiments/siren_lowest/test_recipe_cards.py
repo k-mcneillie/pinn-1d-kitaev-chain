@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import pytest
 import torch
+from _control_cards import CONTROL_CARDS
 from _harness import PRESETS
 from _recipe_cards import CARDS
 
 from analysis.xai.internalisation import KITAEV_PROFILES
 
+#: Every card, the study models' and the ablation controls'.
+ALL_CARDS = {**CARDS, **CONTROL_CARDS}
 
-def test_every_preset_has_one_card_and_one_profile() -> None:
-    assert set(CARDS) == set(PRESETS) == set(KITAEV_PROFILES)
+
+def test_every_preset_has_one_card_and_every_study_model_one_profile() -> None:
+    assert not set(CARDS) & set(CONTROL_CARDS)
+    assert set(ALL_CARDS) == set(PRESETS)
+    assert set(CARDS) == set(KITAEV_PROFILES)
 
 
 @pytest.mark.parametrize("name", sorted(PRESETS))
 def test_card_names_the_preset_loss_and_its_live_terms(name: str) -> None:
-    preset, card = PRESETS[name].smoke(), CARDS[name]
+    preset, card = PRESETS[name].smoke(), ALL_CARDS[name]
     torch.manual_seed(0)
     loss_fn = preset.build_loss(preset.two_phase)
     _, metrics = loss_fn(preset.build_model(), (torch.rand(8, 1) * 4.0,), 0)
@@ -27,7 +33,7 @@ def test_card_names_the_preset_loss_and_its_live_terms(name: str) -> None:
     assert (card.loss["schedule"] is None) == (preset.figures.weight_key is None)
 
 
-@pytest.mark.parametrize("name", sorted(PRESETS))
+@pytest.mark.parametrize("name", sorted(KITAEV_PROFILES))
 def test_profile_counts_match_the_preset_model_and_card(name: str) -> None:
     profile, preset, card = KITAEV_PROFILES[name], PRESETS[name], CARDS[name]
 
