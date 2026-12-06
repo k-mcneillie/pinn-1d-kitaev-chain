@@ -61,9 +61,9 @@ from kitaev import Problem
 from siren_lowest import Chiral  # or SemiSupervised, Nambu, Structural
 from trainkit import train
 
-run = train(Chiral())                                    # seed 0, study defaults
+run = train(Chiral())  # seed 0, study defaults
 run = train(Chiral(Problem(n_sites=40)), seed=3, adam_epochs=500)
-save_figures(run)                                        # the standard figures
+save_figures(run)  # the standard figures
 ```
 
 Reproduce the studies (each run logs to its own folder under `results/logs/`):
