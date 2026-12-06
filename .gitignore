@@ -62,3 +62,10 @@ data/processed/
 .DS_Store
 Thumbs.db
 docs/Bernd Meeting.key
+
+# ==========================================
+# 📄 Third-party papers (kept locally; cited in docs/papers/README.md)
+# ==========================================
+docs/papers/*.pdf
+!docs/papers/Numerical investigation of topological states near magnetic structures on a superconductor.pdf
+!docs/papers/Literature Review - Final.pdf
