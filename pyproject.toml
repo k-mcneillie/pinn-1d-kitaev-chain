@@ -8,11 +8,13 @@ version = "0.1.0"
 description = "This repo contains the code and experiments for solving the 1D Kitaev chain through semi-supervised and unsupervised methods."
 readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
 authors = [
     { name = "Konner McNeillie" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 

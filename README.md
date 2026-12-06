@@ -4,6 +4,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/downloads/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/types-mypy-blue)](https://mypy-lang.org/)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 A physics-informed neural network (PINN) [3, 4] learns the map from the chemical
 potential $\mu$ to the lowest Bogoliubov–de Gennes (BdG) eigenpair of the
@@ -111,6 +112,11 @@ walks through the exact solution and the phase diagram.
 Each package has its own README with the design rationale. `.importlinter`
 enforces the layering: the physics core imports nothing above it, and nothing
 imports `analysis`.
+
+## Licence
+
+The code is released under the [MIT licence](LICENSE). The write-up and the
+presentation in `docs/` are not covered by it; all rights reserved.
 
 ## Citation
 
