@@ -71,7 +71,7 @@ def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> No
 
 def test_total_loss_is_fsm_plus_var(model, loss_fn, mu_batch) -> None:
     total_loss, metrics = loss_fn(model, (mu_batch,), 0)
-    assert total_loss.item() == pytest.approx(metrics["fsm"] + metrics["var"])
+    assert total_loss.item() == pytest.approx(float(metrics["fsm"] + metrics["var"]))
 
 
 def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
@@ -120,8 +120,8 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
     loss_xi, m_xi = loss_fn(_Fixed(psi @ xi64.T), (mu_batch,), 0)
 
     assert loss_psi.item() == pytest.approx(loss_xi.item(), rel=1e-10, abs=1e-12)
-    assert m_psi["fsm"] == pytest.approx(m_xi["fsm"], rel=1e-10, abs=1e-12)
-    assert m_psi["var"] == pytest.approx(m_xi["var"], rel=1e-10, abs=1e-12)
+    assert m_psi["fsm"] == pytest.approx(float(m_xi["fsm"]), rel=1e-10, abs=1e-12)
+    assert m_psi["var"] == pytest.approx(float(m_xi["var"]), rel=1e-10, abs=1e-12)
 
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
@@ -143,7 +143,7 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     expected_fsm = lambda1_sq / (2 * N_SITES)
 
     assert metrics["var"] == pytest.approx(0.0, abs=1e-12)
-    assert metrics["fsm"] == pytest.approx(expected_fsm, rel=1e-6)
+    assert metrics["fsm"] == pytest.approx(float(expected_fsm), rel=1e-6)
     assert total_loss.item() == pytest.approx(expected_fsm, rel=1e-6)
     assert metrics["lam_mean"] > 0.0
 
@@ -159,9 +159,11 @@ def test_reflection_folded_model_makes_loss_even_in_mu(loss_fn) -> None:
     _, m_pos = loss_fn(folded, (mu,), 0)
     _, m_neg = loss_fn(folded, (-mu,), 0)
 
-    assert m_pos["fsm"] == pytest.approx(m_neg["fsm"], rel=1e-5, abs=1e-9)
-    assert m_pos["var"] == pytest.approx(m_neg["var"], rel=1e-5, abs=1e-9)
-    assert m_pos["lam_mean"] == pytest.approx(m_neg["lam_mean"], rel=1e-5, abs=1e-9)
+    assert m_pos["fsm"] == pytest.approx(float(m_neg["fsm"]), rel=1e-5, abs=1e-9)
+    assert m_pos["var"] == pytest.approx(float(m_neg["var"]), rel=1e-5, abs=1e-9)
+    assert m_pos["lam_mean"] == pytest.approx(
+        float(m_neg["lam_mean"]), rel=1e-5, abs=1e-9
+    )
 
 
 if __name__ == "__main__":

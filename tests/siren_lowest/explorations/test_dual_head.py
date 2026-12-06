@@ -157,7 +157,7 @@ def test_physics_weight_scales_res_and_ph_in_total_loss(
 
     # No labels given, so total_loss should be exactly physics_wt * (res + ph).
     expected = metrics["physics_wt"] * (metrics["res"] + metrics["ph"])
-    assert total_loss.item() == pytest.approx(expected, rel=1e-5)
+    assert total_loss.item() == pytest.approx(float(expected), rel=1e-5)
 
 
 def test_returns_finite_total_loss_and_all_metric_keys_when_labelled(
@@ -193,7 +193,7 @@ def test_loss_psi_is_invariant_to_psi_batch_sign(
     _, metrics_pos = loss_fn(dual_head_model, (mu_full, energy, psi), 0)
     _, metrics_neg = loss_fn(dual_head_model, (mu_full, energy, -psi), 0)
 
-    assert metrics_pos["psi"] == pytest.approx(metrics_neg["psi"])
+    assert metrics_pos["psi"] == pytest.approx(float(metrics_neg["psi"]))
 
 
 def test_data_terms_are_zero_without_labels(dual_head_model, mu_batch) -> None:

@@ -238,7 +238,7 @@ def test_reweighting_leaves_the_raw_residual_and_the_exact_case_untouched() -> N
     _l_rw, m_rw = reweighted(corrupt, (mu_batch,), 0)
 
     # The reported raw Frobenius residual is independent of the reweighting.
-    assert m_rw["svd"] == pytest.approx(m_plain["svd"], rel=1e-9)
+    assert m_rw["svd"] == pytest.approx(float(m_plain["svd"]), rel=1e-9)
     assert m_rw["reweight_eps"] == 1e-2
 
     # Exact frames still drive the weighted objective to zero.
@@ -308,13 +308,13 @@ def test_curriculum_excludes_and_then_readmits_the_smallest_triple() -> None:
     _l, m_hold_big = loss(big_bad, (mu_batch,), 0)
     _l, m_ref_big = ChiralSVDLoss(PROBLEM)(big_bad, (mu_batch,), 0)
     assert m_hold_big["svd_weighted"] == pytest.approx(
-        m_ref_big["svd_weighted"], rel=1e-9
+        float(m_ref_big["svd_weighted"]), rel=1e-9
     )
 
     # After the ramp every triple is back at full weight.
     _l, m_done = loss(small_bad, (mu_batch,), 10_000)
     assert m_done["curriculum_wt"] == 1.0
-    assert m_done["svd_weighted"] == pytest.approx(m_done["svd"], rel=1e-9)
+    assert m_done["svd_weighted"] == pytest.approx(float(m_done["svd"]), rel=1e-9)
 
 
 if __name__ == "__main__":
