@@ -12,7 +12,7 @@ the preset that trains them together.
 | `SirenPINNChiralFull` | SIREN returning the full SVD `(U, sigma, V)` of `h(mu)` | `siren_chiral_full.py` |
 | `ChiralFullToBdGAdapter` | Presents a `SirenPINNChiralFull` as an `EigenpairModel`, and returns its full spectrum | `siren_chiral_full.py` |
 | `ChiralSVDLoss` | Frobenius residual of the full SVD of `h(mu)` | `loss.py` |
-| `chiral_svd_pointwise_residual` | The full-SVD residual of each `mu`, unreduced | `residuals.py` |
+| `chiral_svd_pointwise_residual` | The full-SVD residual of each `mu`, unreduced and normalised by `N**2` | `residuals.py` |
 | `SpectrumEvaluationProbe` | Callback scoring the full predicted spectrum against `eigvalsh` | `probes.py` |
 | `ChiralSVD` | The preset: model, loss, loaders and spectrum probe, with the experiment's defaults | `presets/chiral_svd.py` |
 
@@ -84,6 +84,12 @@ experiment script and the notebook do.
 
 `chiral_svd_pointwise_residual` stays beside `ChiralSVDLoss` rather than in
 the core with the chiral and Nambu residuals, since only this model uses it.
+
+It is normalised by `N**2`, so its scale is comparable across chain lengths
+and its batch mean equals the unweighted reconstruction term of
+`ChiralSVDLoss`. It deliberately skips the loss's `reweight_eps`, curriculum
+and gauge options: adaptive sampling should follow the raw reconstruction
+error, not an objective that depends on the training schedule.
 
 ### The full-SVD model
 

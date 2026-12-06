@@ -204,6 +204,12 @@ def test_pointwise_residual_shape_and_exact_frames(loss_fn) -> None:
     assert torch.allclose(residual, torch.zeros(3, dtype=torch.float64), atol=1e-10)
 
 
+@pytest.mark.parametrize("shape", [(3,), (3, 2), (1, 3, 1)])
+def test_pointwise_residual_rejects_bad_mu_shape(shape: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError, match="batch_size, 1"):
+        chiral_svd_pointwise_residual(_ExactSVD(N_SITES), torch.zeros(shape), PROBLEM)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
