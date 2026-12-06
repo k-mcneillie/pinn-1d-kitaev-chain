@@ -42,7 +42,7 @@ from _scoring import ladder_columns
 from _summaries import summarise_ladder, summarise_ladder_budgets
 from sesh import Session
 
-from analysis.visualisation import add_journal_flag, use_style
+from analysis.visualisation import add_journal_flag, style_dir, use_style
 from kitaev import Problem
 from siren_lowest.presets.defaults import study_trainer, study_two_phase
 
@@ -206,7 +206,7 @@ def main() -> list[dict[str, Any]]:
         return []
     if args.scaling_figure is not None:
         fig_path = render_scaling_figure(
-            args.scaling_figure, args.scaling_figure.parent
+            args.scaling_figure, style_dir(args.scaling_figure.parent)
         )
         print(f"scaling figure  {fig_path}")
         return []
@@ -246,7 +246,7 @@ def main() -> list[dict[str, Any]]:
         write_csv(rows, out)
         session.info(f"wrote {out}")
         print("\n" + summarise_ladder_budgets(rows) + "\n")
-        fig_path = render_budget_plateau_figure(out, session.path("figures"))
+        fig_path = render_budget_plateau_figure(out, style_dir(session.path("figures")))
         print(f"budget-sweep rows: {out}")
         print(f"budget plateau figure: {fig_path}")
         return rows
@@ -278,7 +278,7 @@ def main() -> list[dict[str, Any]]:
     session.info(f"wrote {out}")
     print("\n" + summarise_ladder(rows) + "\n")
     print(f"n-sweep rows: {out}")
-    fig_path = render_scaling_figure(out, session.path("figures"))
+    fig_path = render_scaling_figure(out, style_dir(session.path("figures")))
     print(f"scaling figure: {fig_path}")
     return rows
 

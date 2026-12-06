@@ -103,6 +103,25 @@ def exact_reference(
     return ExactReference(energy, weight, near_zero)
 
 
+def subspace_fidelity(near_zero: np.ndarray, psi_unit: np.ndarray) -> np.ndarray:
+    """Return ``||P psi||``, the norm of each ``psi`` projected onto its subspace.
+
+    See README.md, Design notes: The exact reference.
+
+    Args:
+        near_zero: Orthonormal subspace bases, shape ``(n_mu, 2N, k)``, such as
+            :attr:`ExactReference.near_zero`.
+        psi_unit: Unit-norm predicted eigenvectors, shape ``(n_mu, 2N)``.
+
+    Returns:
+        The fidelity at each mu, clamped to ``[0, 1]``, shape ``(n_mu,)``;
+        ``1 -`` it is the subspace infidelity.
+    """
+    projection = np.einsum("gij,gi->gj", near_zero, psi_unit)
+    fidelity: np.ndarray = np.clip(np.linalg.norm(projection, axis=1), 0.0, 1.0)
+    return fidelity
+
+
 if __name__ == "__main__":
     hamiltonian = KitaevChainHamiltonian(n_sites=20)
     mu_grid = np.array([0.5, 3.0])  # one point in each phase
@@ -115,3 +134,7 @@ if __name__ == "__main__":
     assert reference.energy[0] < 1e-3 < reference.energy[1]  # a zero mode for |mu| < 2t
     assert reference.edge_weight[0] > reference.edge_weight[1]  # on the chain's ends
     assert reference.near_zero.shape == (2, 40, 2)
+    # A zero mode just past unit norm, as float32 rounding can leave a prediction.
+    long_psi = (1.0 + 1e-7) * reference.near_zero[..., 0]
+    fidelity = subspace_fidelity(reference.near_zero, long_psi)
+    assert np.all(fidelity == 1.0)  # clamped: the infidelity is 0, never negative

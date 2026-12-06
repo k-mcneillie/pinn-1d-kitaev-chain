@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 
-from analysis.visualisation import near_zero_criteria
+from analysis.visualisation import PHYS_REV_B, near_zero_criteria, style_context
 from siren_spectrum import ChiralSVD
 from trainkit import TrainingHistory
 
@@ -118,3 +118,18 @@ def test_render_figures_only_redraws_every_seed(
     ] * 2 + ["frame_reproducibility.png"]
     assert all(p.exists() for p in written)
     assert (tmp_path / "figures" / "chiral_svd" / "frame_reproducibility.csv").exists()
+
+
+def test_render_figures_only_under_a_journal_writes_to_its_directory(
+    tmp_path: Path, model: torch.nn.Module
+) -> None:
+    ckpt_dir = tmp_path / "checkpoints" / "chiral_svd"
+    ckpt_dir.mkdir(parents=True)
+    torch.save(model.state_dict(), ckpt_dir / "seed_0.pt")
+
+    with style_context(PHYS_REV_B):
+        written = _figures.render_figures_only(tmp_path)
+
+    journal_dir = tmp_path / "figures" / "prb" / "chiral_svd" / "seed_0"
+    assert [p.parent for p in written] == [journal_dir] * 3
+    assert not (tmp_path / "figures" / "chiral_svd").exists()

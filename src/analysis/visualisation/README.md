@@ -15,6 +15,7 @@ thread's results: a model is a callable returning `(E, psi)`.
 | `save_comparison_figures` | Writes the cross-model figures of a multi-seed comparison | `comparison_report.py` |
 | `FigureStyle`, `HOUSE`, `PHYS_REV_B`, `IEEE` | The figure styles: the house style and the two journal styles | `style/model.py`, `style/profiles.py` |
 | `use_style`, `use_house_style`, `figure_size`, `add_journal_flag` | Activate a style; size a figure by it; the scripts' `--journal` flag | `style/active.py`, `style/profiles.py` |
+| `style_context`, `style_dir` | Activate a style for a block, then reactivate the previous one; the active style's figure directory | `style/active.py` |
 | `PALETTE` | The shared colours | `style/palette.py` |
 | `mark_transition`, `annotate_phases`, `mark_phase_split` | Axis markers for the phase transition and the training phases | `style/decorations.py` |
 | `SpectralSweep`, `LowSpectrumSweep`, `ModelErrorBand`, `MuReflectionSweep` | The spectrum sweeps' results | `evaluation/model.py` |
@@ -90,7 +91,8 @@ factor is `None`.
 
 By default the figures go to `figures/<preset name>/seed_<seed>/` in the
 run's session, the layout the comparison script and the interpretability
-notebooks expect; `out_dir` and `model_label` override the directory and the
+notebooks expect (under a journal style, `figures/<journal>/<preset
+name>/seed_<seed>/`; see Design notes: Journal styles); `out_dir` and `model_label` override the directory and the
 legend label (the size sweep labels its rungs `chiral PINN (N=40)`).
 
 `analysis` imports no thread and a thread may not import `analysis`, so the
@@ -120,14 +122,18 @@ which knows the presets), it writes into one directory:
   gauge-dependent inside the topological phase and the pair density is not,
   which makes the second the fair cross-model view (see
   `figures/README.md`, Design notes: plot_pair_density_waterfall);
-- for every model with at least two seeds, `seed_density_maps_<label>.png`
-  and `seed_density_slices_<label>.png`, plus one shared
+- for every model with at least two seeds, `seed_density_maps_<model>.png`
+  and `seed_density_slices_<model>.png`, plus one shared
   `seed_edge_weight_envelope.png`: the static counterparts of the fan
   animation. They show the raw per-sector density scattering across seeds
   inside `|mu| < 2t` (the unresolved Majorana representative, a gauge
   degree of freedom) while the gauge-invariant pair density `rho_n/2`
-  collapses onto the exact curve. `<label>` is the legend label lower-cased,
-  with spaces and slashes replaced by underscores.
+  collapses onto the exact curve.
+
+`<model>` is the model's key in `adapters`, as for the waterfalls. Keys are
+unique, so no two models share a file; until phase 9 the seed-density
+stems came from the legend label, and two labels that lower-cased to the
+same stem overwrote each other's figures.
 
 The density figures use 160 points spanning the energy grid. No training
 is involved, so the comparison script's `--figures-only` path calls the
@@ -167,6 +173,12 @@ always has. The three experiment scripts take
 their `--figures-only` re-render paths too. Animations always use the
 house style.
 
+`style_context(style)` activates a style for a `with` block (or, as a
+decorator, for each call of a function) and then reactivates the style that
+was active before. `style_dir(root)` is where the active style's figures go
+under a figure directory `root`: `root` itself under `HOUSE`, `root/<name>`
+under any other style.
+
 The specifications, as published by each journal (read December 2026):
 
 | | Physical Review B (APS) | IEEE journals and transactions |
@@ -199,10 +211,12 @@ What the profiles choose from these:
   spans one column per panel, up to two. `plot_energy_sweep` spans two
   because its error inset needs the room. The spectral fan's legend moves
   above the axis, where a column-width plot still has room for it.
-- **Animations.** `use_house_style()` activates `HOUSE`, and every
-  animation calls it, so rendering an animation in a notebook switches
-  back to the house style. Call `use_style` again before drawing static
-  figures.
+- **Animations.** Every animation builder is drawn inside
+  `style_context(HOUSE)`, so it is drawn in the house style and the style
+  active before the call is reactivated when it returns: a journal run
+  that also renders animations keeps the journal style for its later
+  static figures. Until phase 9 the builders called `use_house_style()`
+  and left the house style active.
 - **Lettering.** All text is 9 pt Times New Roman (with Times-like serif
   fallbacks) and STIX mathtext. 9 pt satisfies IEEE's 9-10 pt, and its
   capital height (0.66 em, 2.1 mm) satisfies APS's 2 mm. Fixed sizes in
@@ -222,11 +236,16 @@ What the profiles choose from these:
   exact. A vector PDF with the same stem is written beside it, and that
   PDF is the file to submit. APS lists EPS first, but it also accepts PDF
   and matplotlib's EPS backend cannot draw transparency. `finish_figure`
-  returns every path it wrote. A journal render uses the house file names,
-  so `--figures-only <session> --journal prb` replaces that session's
-  re-rendered house PNGs. Running `--figures-only` again without the flag
-  restores them byte for byte and leaves the journal PDFs in place. The
-  house style still crops tight and writes only the PNG.
+  returns every path it wrote. The house style still crops tight and
+  writes only the PNG.
+- **Output directory.** A journal render keeps the house file names but
+  goes into its own subdirectory, `figures/<journal>/` (`figures/prb/` or
+  `figures/ieee/`), mirroring the house layout below it, for example
+  `figures/prb/comparison/energy_error.png` and
+  `figures/prb/<model>/seed_<seed>/wavefunctions.png`. Every path the
+  scripts build passes through `style_dir`, which leaves house paths as
+  they were, so `--figures-only <session> --journal prb` never overwrites a
+  house PNG. Until phase 9 a journal render wrote over the house files.
 - **Titles.** APS asks for text in the caption, so a journal figure
   carries no suptitle, and a single-panel figure carries no title. The
   removed text is kept in the saved files' `Title` metadata, ready for the

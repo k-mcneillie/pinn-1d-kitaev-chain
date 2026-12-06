@@ -22,7 +22,7 @@ from ..style import (
     SLATE,
     mark_transition,
 )
-from .common import _finish, _styled_figure
+from .common import _finish, _HouseAnimation, _in_house_style, _subplots
 
 _VALID_BASES = ("nambu", "chiral")
 
@@ -167,6 +167,7 @@ def build_wavefunction_movie(
     )
 
 
+@_in_house_style
 def animate_wavefunction_residual(
     movie: WavefunctionMovie,
     *,
@@ -181,6 +182,7 @@ def animate_wavefunction_residual(
     per-model pointwise residual with a playhead at the current ``mu``. A
     good Majorana end mode has the particle and hole panels agreeing site
     by site; a model that only gets the combined density right will not.
+    Drawn in the house style; the previous style is reactivated on return.
 
     Args:
         movie: The result of :func:`build_wavefunction_movie`.
@@ -195,7 +197,7 @@ def animate_wavefunction_residual(
         The :class:`~matplotlib.animation.FuncAnimation`. Keep a reference
         to it alive until it is rendered or saved.
     """
-    fig, (ax_p, ax_h, ax_r) = _styled_figure(1, 3, figsize=(16, 4.8), dpi=dpi)
+    fig, (ax_p, ax_h, ax_r) = _subplots(1, 3, figsize=(16, 4.8), dpi=dpi)
     fig.subplots_adjust(top=0.82, bottom=0.14, wspace=0.28)
     labels = list(movie.particle)
     colours = SERIES_COLOURS
@@ -274,7 +276,7 @@ def animate_wavefunction_residual(
         phase = "topological" if abs(mu) < movie.transition else "trivial"
         title.set_text(rf"$\mu = {mu:+.2f}\,t$  ({phase})")
 
-    anim = FuncAnimation(
+    anim = _HouseAnimation(
         fig, update, frames=movie.mu_frames.size, interval=1000 / fps, blit=False
     )
     _finish(anim, save_path, fps)

@@ -62,13 +62,33 @@ def test_writes_every_figure_in_plot_order(tmp_path: Path) -> None:
         "pair_density_solo",
         "waterfall_pair",
         "pair_density_pair",
-        "seed_density_maps_pair_model",
-        "seed_density_slices_pair_model",
+        "seed_density_maps_pair",
+        "seed_density_slices_pair",
         "seed_edge_weight_envelope",
     ]
     assert all(path.stat().st_size > 0 for path in paths.values())
     assert paths["comparison"] == tmp_path / "comparison" / "energy_error.png"
     assert plt.get_fignums() == open_before  # every figure it opened is closed
+
+
+def test_seed_density_files_are_named_by_model_key(tmp_path: Path) -> None:
+    # Both labels lower-case to "chiral_pinn": a label-derived stem collided.
+    paths = save_comparison_figures(
+        {"chiral": _seeds(0, 1), "chiral_sym": _seeds(2, 3)},
+        labels={"chiral": "Chiral PINN", "chiral_sym": "chiral pinn"},
+        hamiltonian=PROBLEM.hamiltonian(),
+        mu_grid=MU,
+        out_dir=tmp_path,
+    )
+
+    seed_files = sorted(p.name for p in tmp_path.glob("seed_density_*.png"))
+    assert seed_files == [
+        "seed_density_maps_chiral.png",
+        "seed_density_maps_chiral_sym.png",
+        "seed_density_slices_chiral.png",
+        "seed_density_slices_chiral_sym.png",
+    ]
+    assert paths["seed_density_maps_chiral_sym"].exists()
 
 
 def test_the_waterfall_legend_names_the_seed_itself(

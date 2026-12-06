@@ -34,6 +34,8 @@ from analysis.visualisation.style import (
     figure_size,
     finish_figure,
     font_size,
+    style_context,
+    style_dir,
     use_house_style,
     use_style,
 )
@@ -244,3 +246,33 @@ def test_add_journal_flag_parses_names_to_styles() -> None:
     assert parser.parse_args(["--journal", "ieee"]).journal is IEEE
     with pytest.raises(SystemExit):
         parser.parse_args(["--journal", "nature"])
+
+
+@pytest.mark.parametrize("style", JOURNALS)
+def test_style_dir_puts_a_journal_in_its_own_subdirectory(style: FigureStyle) -> None:
+    assert style_dir("run/figures") == Path("run/figures")  # house: unchanged
+    use_style(style)
+    assert style_dir("run/figures") == Path("run/figures") / style.name
+
+
+def test_style_context_reactivates_the_previous_style() -> None:
+    use_style(PHYS_REV_B)
+    journal_rc = {k: matplotlib.rcParams[k] for k in PHYS_REV_B.rc_params()}
+
+    with style_context(HOUSE) as inside:
+        assert inside is HOUSE and active_style() is HOUSE
+        assert matplotlib.rcParams["font.family"] == ["sans-serif"]
+
+    assert active_style() is PHYS_REV_B
+    assert {k: matplotlib.rcParams[k] for k in journal_rc} == journal_rc
+
+
+def test_style_context_reactivates_the_previous_style_after_an_error() -> None:
+    @style_context(IEEE)
+    def fail() -> None:
+        assert active_style() is IEEE
+        raise RuntimeError("drawing failed")
+
+    with pytest.raises(RuntimeError, match="drawing failed"):
+        fail()
+    assert active_style() is HOUSE

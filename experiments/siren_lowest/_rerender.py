@@ -11,7 +11,11 @@ from pathlib import Path
 
 from _harness import MU_GRID, PRESETS, PROBLEM, T, load_adapter
 
-from analysis.visualisation import rerender_wavefunctions, save_comparison_figures
+from analysis.visualisation import (
+    rerender_wavefunctions,
+    save_comparison_figures,
+    style_dir,
+)
 from kitaev import Problem
 from siren_lowest import EigenpairPreset
 
@@ -52,7 +56,7 @@ def rerender_density_figures(
 def comparison_checkpoints(
     session_dir: Path, models: list[str]
 ) -> Iterator[tuple[EigenpairPreset, Path, Path]]:
-    """Yield every per-seed figure directory of a comparison run that has a checkpoint.
+    """Yield every checkpoint of a comparison run with its figure directory.
 
     Args:
         session_dir: A ``four_model_comparison.py`` session directory.
@@ -60,23 +64,22 @@ def comparison_checkpoints(
 
     Yields:
         ``(preset, checkpoint, figure directory)`` for each
-        ``figures/<model>/**/seed_*`` directory, the budget sweep's included.
+        ``checkpoints/<model>/**/seed_*.pt``, the budget sweep's included; the
+        figure directory is the same path, without ``.pt``, under the active
+        style's ``figures/`` directory (``style_dir``).
     """
+    root = session_dir / "checkpoints"
+    figures = style_dir(session_dir / "figures")
     for name in models:
-        model_figs = session_dir / "figures" / name
-        if not model_figs.is_dir():
-            continue
-        for seed_dir in sorted(p for p in model_figs.glob("**/seed_*") if p.is_dir()):
-            rel = seed_dir.relative_to(session_dir / "figures")
-            checkpoint = (session_dir / "checkpoints" / rel).with_suffix(".pt")
-            if checkpoint.exists():
-                yield PRESETS[name], checkpoint, seed_dir
+        for checkpoint in sorted((root / name).glob("**/seed_*.pt")):
+            rel = checkpoint.relative_to(root).with_suffix("")
+            yield PRESETS[name], checkpoint, figures / rel
 
 
 def ladder_checkpoints(
     session_dir: Path, models: tuple[str, ...], delta: float
 ) -> Iterator[tuple[EigenpairPreset, Path, Path]]:
-    """Yield every checkpoint of a ladder run that has a figure directory.
+    """Yield every checkpoint of a ladder run with its figure directory.
 
     Args:
         session_dir: A ``chiral_n_sweep.py`` session directory.
@@ -86,16 +89,17 @@ def ladder_checkpoints(
 
     Yields:
         ``(preset at that N and delta, checkpoint, figure directory)`` for each
-        ``checkpoints/<model>/N<n>/**/seed_*.pt``, the budget sweep's included.
+        ``checkpoints/<model>/N<n>/**/seed_*.pt``, the budget sweep's included;
+        the figure directory is the same path, without ``.pt``, under the
+        active style's ``figures/`` directory (``style_dir``).
     """
+    figures = style_dir(session_dir / "figures")
     for kind in models:
         root = session_dir / "checkpoints" / kind
         for ckpt in sorted(root.glob("N*/**/seed_*.pt")):
             rel = ckpt.relative_to(root).with_suffix("")
-            out_dir = session_dir / "figures" / kind / rel
-            if out_dir.is_dir():
-                problem = Problem(int(rel.parts[0][1:]), T, delta)
-                yield replace(PRESETS[kind], problem=problem), ckpt, out_dir
+            problem = Problem(int(rel.parts[0][1:]), T, delta)
+            yield replace(PRESETS[kind], problem=problem), ckpt, figures / kind / rel
 
 
 def _seed_of(checkpoint: Path) -> int:
@@ -116,7 +120,8 @@ def render_comparison_figures(
 
     Returns:
         A mapping from figure name to the path written under
-        ``figures/comparison/``.
+        ``comparison/`` in the active style's ``figures/`` directory
+        (``style_dir``).
     """
     adapters = {}
     for name in models:
@@ -133,7 +138,7 @@ def render_comparison_figures(
         labels={name: PRESETS[name].figures.plot_label for name in adapters},
         hamiltonian=PROBLEM.hamiltonian(),
         mu_grid=MU_GRID,
-        out_dir=session_dir / "figures" / "comparison",
+        out_dir=style_dir(session_dir / "figures") / "comparison",
         fan_model="chiral",
         device=device,
     )

@@ -96,7 +96,7 @@ interpretable errors into the run's `TrainingHistory`:
 |---|---|
 | `probe_e_mae` (and `_topological`, `_trivial`) | Mean absolute error of the predicted lowest non-negative eigenvalue |
 | `probe_edge_mae` | Mean absolute error of the combined particle and hole probability weight on the outermost `n_edge_sites` sites at each end |
-| `probe_subspace_infidelity` (mean, and `_max`) | $1 - \lVert P \psi_\mathrm{pred} \rVert$, where $P$ projects onto the span of the two exact eigenvectors of smallest $\lvert E \rvert$. This is the well-defined eigenvector-accuracy measure even where the $\pm\lambda_1$ pair is degenerate (the topological phase). |
+| `probe_subspace_infidelity` (mean, and `_max`) | $1 - \lVert P \psi_\mathrm{pred} \rVert$, where $P$ projects onto the span of the two exact eigenvectors of smallest $\lvert E \rvert$. This is the well-defined eigenvector-accuracy measure even where the $\pm\lambda_1$ pair is degenerate (the topological phase). Clamped to $[0, 1]$ by `kitaev.analytical.subspace_fidelity`, so float32 rounding never makes it negative. |
 | `probe_psi_norm` | Mean Euclidean norm of $\psi_\mathrm{pred}$ (should be about 1), a sanity check when comparing architectures |
 | `probe_epoch` | The cumulative evaluation index |
 

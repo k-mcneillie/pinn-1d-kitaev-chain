@@ -19,9 +19,10 @@ from ..style import (
     mark_transition,
     seed_colours,
 )
-from .common import _finish, _styled_figure
+from .common import _finish, _HouseAnimation, _in_house_style, _subplots
 
 
+@_in_house_style
 def animate_seed_fan(
     particle_by_seed: Sequence[npt.NDArray[np.float64]],
     hole_by_seed: Sequence[npt.NDArray[np.float64]],
@@ -39,7 +40,8 @@ def animate_seed_fan(
 
     Two panels, particle and hole. Where the model is under-determined the
     seed curves fan apart and jitter between frames; where it is pinned
-    they collapse onto one line. Each seed has its own colour.
+    they collapse onto one line. Each seed has its own colour. Drawn in the
+    house style; the previous style is reactivated on return.
 
     Args:
         particle_by_seed: One ``(n_frames, n_sites)`` particle-sector
@@ -58,7 +60,7 @@ def animate_seed_fan(
     Returns:
         The :class:`~matplotlib.animation.FuncAnimation`.
     """
-    fig, axes = _styled_figure(1, 2, figsize=(13, 4.9), dpi=dpi)
+    fig, axes = _subplots(1, 2, figsize=(13, 4.9), dpi=dpi)
     fig.subplots_adjust(top=0.80, bottom=0.13, wspace=0.22)
     mu_frames = np.asarray(mu_frames, dtype=float)
     p_stack = np.stack([np.asarray(d, dtype=float) for d in particle_by_seed])
@@ -126,13 +128,14 @@ def animate_seed_fan(
             rf"{model_label}: {n_seeds} seeds, $\mu = {mu:+.2f}\,t$  ({phase})"
         )
 
-    anim = FuncAnimation(
+    anim = _HouseAnimation(
         fig, update, frames=mu_frames.size, interval=1000 / fps, blit=False
     )
     _finish(anim, save_path, fps)
     return anim
 
 
+@_in_house_style
 def animate_spectrum(
     hamiltonian: KitaevChainHamiltonian,
     mu_frames: npt.NDArray[np.float64],
@@ -147,7 +150,8 @@ def animate_spectrum(
     ``sigma_1`` collapsing towards zero for ``|mu| < 2t`` and the bulk gap
     closing at ``|mu| = 2t`` become something you watch happen. The
     ``+-`` pairing of the BdG spectrum is folded out, so each ``sigma_k``
-    is a distinct curve.
+    is a distinct curve. Drawn in the house style; the previous style is
+    reactivated on return.
 
     Args:
         hamiltonian: The exact Hamiltonian to diagonalise at each frame.
@@ -164,7 +168,7 @@ def animate_spectrum(
     split = hamiltonian.n_sites
     levels = exact_spectrum(hamiltonian, mu_frames)[:, split : split + n_levels]
 
-    fig, ax = _styled_figure(1, 1, figsize=(9, 4.6), dpi=dpi)
+    fig, ax = _subplots(1, 1, figsize=(9, 4.6), dpi=dpi)
     transition = 2.0 * hamiltonian.hopping
     mark_transition(
         ax,
@@ -204,7 +208,7 @@ def animate_spectrum(
         phase = "topological" if abs(mu) < transition else "trivial"
         title.set_text(rf"lowest $\sigma_k$,  $\mu = {mu:+.2f}\,t$  ({phase})")
 
-    anim = FuncAnimation(
+    anim = _HouseAnimation(
         fig, update, frames=mu_frames.size, interval=1000 / fps, blit=False
     )
     _finish(anim, save_path, fps)

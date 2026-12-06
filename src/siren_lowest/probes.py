@@ -13,7 +13,7 @@ import numpy.typing as npt
 import torch
 
 from kitaev import EigenpairModel, Problem
-from kitaev.analytical import edge_weight, exact_reference
+from kitaev.analytical import edge_weight, exact_reference, subspace_fidelity
 from trainkit import Callback, TrainingHistory
 
 if TYPE_CHECKING:
@@ -138,8 +138,7 @@ class BdGEvaluationProbe(Callback):
         edge_pred = edge_weight(psi_unit, self.n_edge_sites)
         edge_err = np.abs(edge_pred - self._edge_exact)
 
-        projection = np.einsum("gij,gi->gj", self._near_zero, psi_unit)
-        infidelity = 1.0 - np.linalg.norm(projection, axis=1)
+        infidelity = 1.0 - subspace_fidelity(self._near_zero, psi_unit)
 
         metrics = {
             "probe_epoch": float(self._calls),

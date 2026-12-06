@@ -16,6 +16,7 @@ from analysis.visualisation import (
     plot_frame_reproducibility,
     plot_full_spectrum,
     plot_majorana_densities,
+    style_dir,
     sweep_majorana_densities,
     sweep_svd_spectrum,
 )
@@ -125,20 +126,20 @@ def render_figures_only(session_dir: Path) -> list[Path]:
         session_dir: The run's session directory.
 
     Returns:
-        Every figure path written, with the reproducibility figure last when
-        two or more seeds have a figure directory.
+        Every figure path written, under ``chiral_svd/`` in the active style's
+        ``figures/`` directory (``style_dir``), with the reproducibility
+        figure last when there are two or more checkpoints.
     """
     written: list[Path] = []
     checkpoints = sorted((session_dir / "checkpoints" / "chiral_svd").glob("seed_*.pt"))
+    figures = style_dir(session_dir / "figures") / "chiral_svd"
     models: list[torch.nn.Module] = []
     for ckpt in checkpoints:
-        out_dir = session_dir / "figures" / "chiral_svd" / ckpt.stem
-        if not out_dir.is_dir():
-            continue
+        out_dir = figures / ckpt.stem
+        out_dir.mkdir(parents=True, exist_ok=True)
         model = load_checkpoint(ckpt)
         models.append(model)
         written.extend(save_svd_figures(model, out_dir))
     if len(models) >= 2:
-        repro_dir = session_dir / "figures" / "chiral_svd"
-        written.append(save_frame_reproducibility(models, repro_dir))
+        written.append(save_frame_reproducibility(models, figures))
     return written

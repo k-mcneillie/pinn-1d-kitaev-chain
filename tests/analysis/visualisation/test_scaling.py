@@ -83,3 +83,66 @@ def test_budget_plateau_draws_one_median_per_model() -> None:
     assert ax.get_title() == "Budget-plateau control at N=40"
     assert [line.get_label() for line in ax.get_lines()] == ["chiral", "nambu"]
     assert list(ax.get_lines()[0].get_ydata()) == [2e-3, 1e-3]
+
+
+def test_scaling_figure_omits_non_positive_values_from_the_log_axis() -> None:
+    gaps = _ladder()
+    gaps["nambu"][8] = {0: -1e-6, 1: -2e-6, 2: 3e-6}  # the median and Q1 are < 0
+    gaps["chiral"][8] = {0: -1e-6, 1: -2e-6, 2: -3e-6}  # so is everything
+
+    fig = plot_gauge_gap_scaling(
+        gaps,
+        predicted_slope=RATE,
+        pairing=0.5,
+        noise_floor=5e-13,
+        anchor_model="nambu",
+    )
+
+    ax = fig.axes[0]
+    for line in ax.get_lines():
+        assert not np.any(np.asarray(line.get_ydata(), dtype=float) <= 0)
+    median = next(ln for ln in ax.get_lines() if ln.get_label() == "nambu (median)")
+    assert np.isnan(median.get_ydata()[-1])
+    # nambu: its median; chiral: its median, worst seed and band. A band whose
+    # upper quartile is positive stays, running off the bottom of the axis.
+    assert ax.get_legend_handles_labels()[1][-1] == "4 non-positive points omitted"
+    bands = [c for c in ax.collections if c.get_label().endswith("IQR")]
+    nambu_band = next(b for b in bands if b.get_label() == "nambu IQR")
+    assert nambu_band.get_paths()[0].vertices[:, 0].max() == 8
+
+
+def test_scaling_figure_leaves_out_a_prediction_it_cannot_anchor() -> None:
+    gaps = _ladder()
+    gaps["nambu"][4] = {0: -1e-6, 1: -2e-6, 2: 3e-6}
+
+    fig = plot_gauge_gap_scaling(
+        gaps,
+        predicted_slope=RATE,
+        pairing=0.5,
+        noise_floor=5e-13,
+        anchor_model="nambu",
+    )
+
+    labels = [line.get_label() for line in fig.axes[0].get_lines()]
+    assert not any(label.startswith("parameter-free") for label in labels)
+
+
+def test_scaling_figure_adds_no_note_when_every_value_is_positive() -> None:
+    fig = plot_gauge_gap_scaling(
+        _ladder(),
+        predicted_slope=RATE,
+        pairing=0.5,
+        noise_floor=5e-13,
+        anchor_model="nambu",
+    )
+
+    labels = fig.axes[0].get_legend_handles_labels()[1]
+    assert not any("omitted" in label for label in labels)
+
+
+def test_budget_plateau_omits_non_positive_values_from_the_log_axis() -> None:
+    fig = plot_budget_plateau({"chiral": {3: [1e-3], 5: [-1e-4]}}, n_sites=40)
+
+    ax = fig.axes[0]
+    assert np.isnan(ax.get_lines()[0].get_ydata()[-1])
+    assert ax.get_legend_handles_labels()[1][-1] == "2 non-positive points omitted"

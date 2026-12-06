@@ -81,6 +81,23 @@ def test_load_seed_checkpoints_round_trips(tmp_path: Path) -> None:
     assert all(not model.training for model in models)
 
 
+def test_load_seed_checkpoints_orders_seeds_numerically(tmp_path: Path) -> None:
+    seeds = (10, 2, 1)
+    for seed in seeds:
+        torch.manual_seed(seed)
+        torch.save(_build().state_dict(), tmp_path / f"seed_{seed}.pt")
+    first_weight = {
+        seed: torch.load(tmp_path / f"seed_{seed}.pt")["net.0.linear.weight"]
+        for seed in seeds
+    }
+
+    models = load_seed_checkpoints(_build, tmp_path)
+
+    loaded = [model.state_dict()["net.0.linear.weight"] for model in models]
+    for seed, weight in zip(sorted(seeds), loaded, strict=True):
+        assert torch.equal(weight, first_weight[seed])
+
+
 def test_load_seed_checkpoints_missing_dir_is_empty(tmp_path: Path) -> None:
     assert load_seed_checkpoints(_build, tmp_path / "nothing_here") == []
 

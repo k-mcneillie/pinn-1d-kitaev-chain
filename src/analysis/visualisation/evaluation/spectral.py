@@ -13,6 +13,7 @@ from kitaev.analytical import (
     edge_weight,
     exact_reference,
     exact_spectrum,
+    subspace_fidelity,
 )
 
 from .model import (
@@ -84,9 +85,6 @@ def sweep_spectrum(
 
     edge_weight_pred = edge_weight(psi_unit, n_edge_sites)
 
-    projection = np.einsum("gij,gi->gj", near_zero, psi_unit)
-    subspace_fidelity = np.linalg.norm(projection, axis=1)
-
     return SpectralSweep(
         mu=mu_grid,
         energy_exact=energy_exact,
@@ -95,7 +93,7 @@ def sweep_spectrum(
         abs_error=abs_error,
         edge_weight_exact=edge_weight_exact,
         edge_weight_pred=edge_weight_pred,
-        subspace_fidelity=subspace_fidelity,
+        subspace_fidelity=subspace_fidelity(near_zero, psi_unit),
         transition=2.0 * hamiltonian.hopping,
         n_edge_sites=n_edge_sites,
     )

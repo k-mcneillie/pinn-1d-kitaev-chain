@@ -78,6 +78,26 @@ def test_a_vector_outside_the_near_zero_pair_scores_high_infidelity() -> None:
     assert scores["infidelity_topological"] > 0.1
 
 
+class Float32Pair(ExactPair):
+    """Return the exact near-zero pair, rounded to float32."""
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        energy, psi = super().forward(x)
+        return energy, psi.to(torch.float32)
+
+
+@pytest.mark.parametrize("angle", [0.0, 1.0, 2.5])
+def test_float32_rounding_never_gives_a_negative_infidelity(angle: float) -> None:
+    # Unclamped, these angles score between -5e-8 and -1e-8 (seen in phase 9).
+    scores = near_zero_criteria(
+        Float32Pair(angle=angle, scale=1.0),
+        ExactFrame(),
+        PROBLEM.hamiltonian(),
+        TOPOLOGICAL_MU,
+    )
+    assert 0.0 <= scores["infidelity_topological"] < 1e-7
+
+
 @pytest.mark.parametrize("mus", [0.5, np.array([])])
 def test_near_zero_criteria_rejects_a_scalar_or_empty_grid(mus: object) -> None:
     with pytest.raises(ValueError, match="non-empty 1-D"):

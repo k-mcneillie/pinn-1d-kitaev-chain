@@ -9,6 +9,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 from ..style import SLATE, TEAL, figure_size, finish_figure, font_size, use_style
@@ -20,6 +22,49 @@ def _iqr(values: Sequence[float]) -> tuple[float, float]:
         return values[0], values[0]
     q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
     return q1, q3
+
+
+def _positive(values: npt.ArrayLike) -> tuple[npt.NDArray[np.float64], int]:
+    """Return ``values`` with non-positive entries as NaN, and how many there were.
+
+    Args:
+        values: The values a log axis is to draw.
+
+    Returns:
+        ``(masked, count)``: the values as an array, NaN where not positive,
+        and the number of entries masked.
+    """
+    array = np.asarray(values, dtype=float)
+    keep = array > 0
+    return np.where(keep, array, np.nan), int(np.count_nonzero(~keep))
+
+
+def _band(
+    q1: npt.ArrayLike, q3: npt.ArrayLike
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], int]:
+    """Return an IQR band's edges for a log axis, and how many points were dropped.
+
+    See README.md, Design notes: plot_gauge_gap_scaling.
+
+    Args:
+        q1: The lower quartile at each x.
+        q3: The upper quartile at each x.
+
+    Returns:
+        ``(lower, upper, count)``: both edges NaN where ``q3`` is not
+        positive, ``q1`` and ``q3`` elsewhere, and the number of x dropped.
+    """
+    lower, upper = np.asarray(q1, dtype=float), np.asarray(q3, dtype=float)
+    drop = ~(upper > 0)
+    masked = (np.where(drop, np.nan, lower), np.where(drop, np.nan, upper))
+    return masked[0], masked[1], int(np.count_nonzero(drop))
+
+
+def _note_omitted(ax: Axes, count: int) -> None:
+    """Add a legend entry stating ``count`` omitted non-positive points, if any."""
+    if count:
+        noun = "point" if count == 1 else "points"
+        ax.plot([], [], " ", label=f"{count} non-positive {noun} omitted")
 
 
 def plot_gauge_gap_scaling(
@@ -50,16 +95,22 @@ def plot_gauge_gap_scaling(
     Returns:
         One log-scale panel: per model the median line, the IQR band, the
         worst-seed markers and a dashed log-linear fit, plus the prediction.
+        Non-positive medians and worst seeds, and the band where its upper
+        quartile is not positive, are left out, and a legend entry counts
+        them; the prediction is left out if its anchor median is not positive.
     """
     colours = colours or {}
     use_style()
     fig, ax = plt.subplots(figsize=figure_size((7, 5), columns=1))
+    omitted = 0
     for model, per_n in sorted(gaps.items()):
         ns = sorted(per_n)
         values = [list(per_n[n].values()) for n in ns]
-        medians = [statistics.median(v) for v in values]
-        worst = [max(v) for v in values]
-        lo, hi = zip(*(_iqr(v) for v in values), strict=True)
+        medians, n_medians = _positive([statistics.median(v) for v in values])
+        worst, n_worst = _positive([max(v) for v in values])
+        q1, q3 = zip(*(_iqr(v) for v in values), strict=True)
+        lo, hi, n_band = _band(q1, q3)
+        omitted += n_medians + n_worst + n_band
 
         colour = colours.get(model, SLATE)
         ax.plot(ns, medians, "o-", color=colour, label=f"{model} (median)")
@@ -83,21 +134,23 @@ def plot_gauge_gap_scaling(
     anchor_ns = sorted(gaps[anchor_model])
     anchor_n0 = anchor_ns[0]
     anchor_val = statistics.median(gaps[anchor_model][anchor_n0].values())
-    pred_ns = np.linspace(anchor_ns[0], anchor_ns[-1], 100)
-    pred_vals = anchor_val * np.exp(-predicted_slope * (pred_ns - anchor_n0))
-    ax.plot(
-        pred_ns,
-        pred_vals,
-        ":",
-        color=TEAL,
-        linewidth=2,
-        label=f"parameter-free 2/xi = {predicted_slope:.3f}",
-    )
+    if anchor_val > 0:
+        pred_ns = np.linspace(anchor_ns[0], anchor_ns[-1], 100)
+        pred_vals = anchor_val * np.exp(-predicted_slope * (pred_ns - anchor_n0))
+        ax.plot(
+            pred_ns,
+            pred_vals,
+            ":",
+            color=TEAL,
+            linewidth=2,
+            label=f"parameter-free 2/xi = {predicted_slope:.3f}",
+        )
 
     ax.set_yscale("log")
     ax.set_xlabel("N (chain length)")
     ax.set_ylabel("gauge_gap = raw - pair density MAE")
     ax.set_title(f"Selecting-signal decay vs system size (Delta = {pairing})")
+    _note_omitted(ax, omitted)
     ax.legend(fontsize=font_size(7), loc="best")
     fig.tight_layout()
     finish_figure(fig, save_path, dpi)
@@ -125,14 +178,21 @@ def plot_budget_plateau(
 
     Returns:
         One log-scale panel: per model the median line and the IQR band.
+        Non-positive medians, and the band where its upper quartile is not
+        positive, are left out, and a legend entry counts them.
     """
     colours = colours or {}
     use_style()
     fig, ax = plt.subplots(figsize=figure_size((7, 5), columns=1))
+    omitted = 0
     for model, per_budget in sorted(gaps.items()):
         budgets = sorted(per_budget)
-        medians = [statistics.median(per_budget[b]) for b in budgets]
-        lo, hi = zip(*(_iqr(per_budget[b]) for b in budgets), strict=True)
+        medians, n_medians = _positive(
+            [statistics.median(per_budget[b]) for b in budgets]
+        )
+        q1, q3 = zip(*(_iqr(per_budget[b]) for b in budgets), strict=True)
+        lo, hi, n_band = _band(q1, q3)
+        omitted += n_medians + n_band
         colour = colours.get(model, SLATE)
         ax.plot(budgets, medians, "o-", color=colour, label=model)
         ax.fill_between(budgets, lo, hi, color=colour, alpha=0.15)
@@ -141,6 +201,7 @@ def plot_budget_plateau(
     ax.set_xlabel("AdamW epochs")
     ax.set_ylabel("gauge_gap")
     ax.set_title(f"Budget-plateau control at N={n_sites}")
+    _note_omitted(ax, omitted)
     ax.legend(fontsize=font_size(8))
     fig.tight_layout()
     finish_figure(fig, save_path, dpi)
@@ -165,6 +226,9 @@ if __name__ == "__main__":
     lines = fig.axes[0].get_lines()
     print(f"scaling panel: {len(lines)} lines")
     assert len(lines) == 5  # two medians, two fits, one prediction
-    plateau = plot_budget_plateau({"flat": {10: [1e-3, 2e-3], 20: [1e-3]}}, n_sites=8)
+    plateau = plot_budget_plateau({"flat": {10: [1e-3, 2e-3], 20: [-1e-3]}}, n_sites=8)
     assert plateau.axes[0].get_title() == "Budget-plateau control at N=8"
+    labels = plateau.axes[0].get_legend_handles_labels()[1]
+    print(f"plateau legend: {labels}")
+    assert labels[-1] == "2 non-positive points omitted"  # the median and band at 20
     plt.close("all")

@@ -59,7 +59,7 @@ from _metrics import (
 from sesh import Session
 
 from analysis import save_figures
-from analysis.visualisation import add_journal_flag, use_style
+from analysis.visualisation import add_journal_flag, style_dir, use_style
 from siren_lowest import BdGEvaluationProbe
 from siren_spectrum import ChiralSVD
 from trainkit import describe_environment, train
@@ -285,7 +285,7 @@ def main() -> list[dict[str, Any]]:
     session.info(f"wrote {out}")
 
     if len(rows) >= 2:
-        repro_dir = session.path("figures", preset.name)
+        repro_dir = style_dir(session.path("figures")) / preset.name
         device = next(models[0].parameters()).device
         save_frame_reproducibility(models, repro_dir, preset.mu_grid, device)
 
