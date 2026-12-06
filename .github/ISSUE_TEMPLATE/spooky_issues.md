@@ -10,10 +10,10 @@ assignees: ""
 A concise description of the software failure, computational crash, or unexpected scientific output.
 
 ### 🔄 Reproducibility Steps
-Please provide the exact steps, parameters, or seed values needed to reproduce this behavior:
+Please provide the exact steps, parameters, or seed values needed to reproduce this behaviour:
 1. Load dataset / input vector '...'
 2. Execute function/script '...' with arguments '...'
-3. Observe unexpected behavior or crash.
+3. Observe unexpected behaviour or crash.
 
 ### 📊 Observed vs. Expected Results
 * **Observed Output:** (e.g., NaN values, matrix mismatch, segmentation fault, or divergent loss)

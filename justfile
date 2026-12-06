@@ -1,62 +1,53 @@
-# Default recipe to list all available commands
+# List all available recipes
 default:
     @just --list
 
-# Run all quality gates (Lint, Format, Types, Tests)
-check-all: lint format-check type-check test
+# Run all quality gates (lint, format, types, import contracts, tests)
+check-all: lint format-check type-check lint-imports test
 
-# Run the pytest suite with code coverage tracking
+# Run the pytest suite with coverage
 test:
     pytest
 
-# Run ruff linter and automatically fix safe code violations
+# Lint with ruff, applying safe fixes
 lint:
     ruff check . --fix
 
-# 🔍 Check formatting rules without changing files
+# Check formatting without changing files
 format-check:
     ruff format --check .
 
-# Automatically format all source files using ruff
+# Format all files with ruff
 format:
     ruff format .
 
-# Run static type checking across the source directory
+# Type-check the package with mypy
 type-check:
     mypy src/
 
-# Clean up temporary cache directories and build artifacts, including
-# __pycache__/.ipynb_checkpoints/*.pyc nested anywhere in the repo, not
-# just the top level
+# Check the package layering contracts in .importlinter
+lint-imports:
+    lint-imports
+
+# Remove caches, build artefacts and coverage reports, repo-wide
 clean:
-    rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov dist build src/*.egg-info coverage.xml
+    rm -rf .import_linter_cache .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov dist build src/*.egg-info coverage.xml
     find . -name .git -prune -o -type d -name "__pycache__" -exec rm -rf {} +
     find . -name .git -prune -o -type d -name ".ipynb_checkpoints" -exec rm -rf {} +
     find . -name .git -prune -o -type f -name "*.py[co]" -exec rm -f {} +
 
+# Build the local manuscript into docs/write-up/build/main.pdf
 latex-build:
-    @if [ "$$(basename $$(pwd))" = "write_up" ]; then \
-        pdflatex main.tex && \
-        bibtex main && \
-        pdflatex main.tex && \
-        pdflatex main.tex; \
-    else \
-        (cd docs/write_up && pdflatex main.tex && bibtex main && pdflatex main.tex && pdflatex main.tex); \
-    fi
-    just latex-clean
+    cd docs/write-up && latexmk main.tex
 
+# Remove manuscript build auxiliaries and keep the PDF
 latex-clean:
-    @if [ "$$(basename $$(pwd))" = "write_up" ]; then \
-        rm -f *.{aux,log,bbl,blg,out,toc,bib,fls,fdb_latexmk}; \
-        rm -f texput.pdf; \
-    else \
-        rm -f docs/write_up/*.{aux,log,bbl,blg,out,toc,bib,fls,fdb_latexmk}; \
-        rm -f docs/write_up/texput.pdf; \
-        rm -f main.log; \
-    fi
+    cd docs/write-up && latexmk -c main.tex
 
+# Delete local branches already merged into main (never main or dev)
 git-clean-merged:
-    git branch --merged | grep -v "\*" | xargs git branch -d
+    git branch --merged main --format='%(refname:short)' | grep -vxE 'main|dev' | xargs -r -n1 git branch -d
 
+# Drop remote-tracking refs for branches deleted on origin
 git-prune:
     git fetch --prune
