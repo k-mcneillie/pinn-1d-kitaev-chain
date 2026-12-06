@@ -153,7 +153,7 @@ from the ends.
 
 The smallest singular pair of `h` is exactly a sum of four
 exponentials `z^n` at every `N`, and the exponentials come in two
-kinds (FINDINGS Section 12, post-v2 analysis):
+kinds (post-v2 analysis in the findings record, a local note, not published):
 
 - **site scale:** the Majorana end modes, and the sub-site boundary
   layers of the trivial phase, decay from each end over a fixed number

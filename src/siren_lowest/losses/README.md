@@ -88,8 +88,8 @@ Dropped relative to `PinnedFSMLoss`:
 
 - `loss_ph`: $\Xi H \Xi = -H$ with $\Xi$ orthogonal makes the particle-hole
   residual numerically equal to $L_\mathrm{var}$ term by term, so it carries
-  no independent gradient (see `FINDINGS.md`, Section 2: The particle–hole
-  penalty is redundant).
+  no independent gradient (see the findings record, a local note, not
+  published).
 - `loss_pin`: $L_\mathrm{fsm} + L_\mathrm{var}$ is exactly invariant under
   $\psi \to \Xi\psi$ (which sends $E_R \to -E_R$), so the $\pm E$ branch is an
   unbroken global gauge. It is resolved at *evaluation* time by
@@ -146,8 +146,8 @@ Dropped relative to `SemiSupervisedLoss`:
   head output.
 - `loss_ph`: with $\Xi$ orthogonal and $\Xi H \Xi = -H$ the particle-hole
   residual is numerically equal to $L_\mathrm{var}$ term by term, so it
-  carries no independent gradient (see `FINDINGS.md`, Section 2: The
-  particle–hole penalty is redundant).
+  carries no independent gradient (see the findings record, a local note, not
+  published).
 
 ### ChiralFSMLoss
 

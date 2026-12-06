@@ -258,4 +258,4 @@ about $1.29 \times 10^{-2}$ (half-domain Nambu), $1.20 \times 10^{-2}$
 (full-domain Nambu) and $5.15 \times 10^{-2}$ (chiral), in line with the
 observed plateaus. Before 27 November 2026 the line was drawn as
 `factor * <E_1^2>` over the uniform evaluation grid, a factor of about 55
-(Nambu) and 28 (chiral) too high (FINDINGS.md, Section 13, item 8).
+(Nambu) and 28 (chiral) too high (findings record, a local note, not published).
