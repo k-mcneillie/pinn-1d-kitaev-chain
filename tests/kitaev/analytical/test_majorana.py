@@ -31,8 +31,8 @@ def _staggered_signs(n_sites: int) -> np.ndarray:
 class TestChiralBlock(TestCase):
     """Tests for the reduced chiral block h(mu)."""
 
-    def test_bidiagonal_entries(self):
-        """h(mu) is bidiagonal with the documented entries."""
+    def test_tridiagonal_entries(self):
+        """h(mu) is tridiagonal with the documented entries."""
         n_sites = 5
         mu = 0.7
         h = chiral_block(mu, n_sites, T, DELTA)

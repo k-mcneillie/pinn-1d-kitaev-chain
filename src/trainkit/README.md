@@ -185,9 +185,9 @@ floats, for schedule weights). `EpochAccumulator` sums them where they are
 and reads them back once per epoch with a single `tolist`, so a training
 step costs no host synchronisation. Before phase 3 every loss called
 `.item()` on each metric, about twelve synchronisations per batch; on the
-MPS profile of a short chiral run (`docs/markdown/plans/profile-chiral.py`,
-200 AdamW and 5 L-BFGS epochs) removing them cut the wall time from 8.1 s to
-7.4 s. The per-epoch averages of the training metrics now accumulate in
+MPS profile of a short chiral run (script *profile chiral*, local note, not
+published; 200 AdamW and 5 L-BFGS epochs) removing them cut the wall time
+from 8.1 s to 7.4 s. The per-epoch averages of the training metrics now accumulate in
 float32 and differ from the former float64 sums by about $10^{-7}$
 relative; the training itself is unchanged.
 

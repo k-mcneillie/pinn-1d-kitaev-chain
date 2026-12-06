@@ -153,7 +153,7 @@ Dropped relative to `SemiSupervisedLoss`:
 
 Intended for `SirenPINNChiral`, which returns the left and right singular
 vectors $(u, v)$ of the smallest singular value of the real $N \times N$
-bidiagonal operator $h(\mu)$ (see `kitaev.analytical.chiral_block`). Since the
+tridiagonal operator $h(\mu)$ (see `kitaev.analytical.chiral_block`). Since the
 singular values of $h(\mu)$ are exactly the non-negative BdG eigenvalues,
 and the model normalises $u$ and $v$ by construction, this loss needs
 neither a normalisation term, an energy-non-negativity term, nor a

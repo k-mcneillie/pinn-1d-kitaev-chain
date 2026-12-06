@@ -25,8 +25,8 @@ __all__ = [
     "render_scaling_figure",
 ]
 
-#: Below this, a measured ``gauge_gap`` is round-off, not signal (see
-#: ``docs/markdown/derivations/under-determination-and-n-scaling.md`` §4).
+#: Below this, a measured ``gauge_gap`` is round-off, not signal (see §4 of the
+#: derivation *under-determination and N scaling*, local note, not published).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
 #: Line colour per model on both figures.
 COLOURS = {"chiral": PALETTE["coral"], "structural_nambu": PALETTE["ink"]}

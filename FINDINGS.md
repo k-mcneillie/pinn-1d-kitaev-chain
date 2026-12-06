@@ -119,8 +119,8 @@ folded-spectrum term. It requires `Ξ H Ξ = −H` to machine precision, which
 holds when the pairing block of the assembled `H` is exactly antisymmetric; a
 unit test guards this.
 
-*Proof:* the display above, using `HΞ = −ΞH` and `‖Ξx‖ = ‖x‖`. Long form in
-`docs/markdown/derivations/particle-hole-redundancy.md`.
+*Proof:* the display above, using `HΞ = −ΞH` and `‖Ξx‖ = ‖x‖`. Long form in the
+derivation *particle-hole redundancy* (local note, not published).
 
 *Empirical signature:* in `nambu_baseline` the logged `ph` and `var` terms
 coincide for the whole run, to `|ph − var| ~ 2×10⁻⁹`.
@@ -183,8 +183,8 @@ with a depth tied to a physical length scale and a predicted dependence on
 `N`.
 
 *Proof:* expand `H φ(θ) = λ₁ (cos θ · ψ₊ − sin θ · ψ₋)`. Long form in
-`docs/markdown/derivations/topological-eigenvector-ambiguity.md` and
-`docs/markdown/derivations/under-determination-and-n-scaling.md`.
+the derivations *topological eigenvector ambiguity* and
+*under-determination and N scaling* (local notes, not published).
 
 **The flatness belongs to the representation.** Every label-free objective
 built on `H` in the Nambu basis inherits it. Variational energy minimisation
@@ -196,7 +196,8 @@ way. The folded-spectrum choice is otherwise sound: at spectral shift
 smallest-`|E|` eigenvector, an extremal eigenpair of `H²` with an `O(t²)`
 curvature gap, so the interior-eigenvalue difficulty of general folded
 spectrum does not arise
-(`docs/markdown/derivations/folded-spectrum-vs-vmc-and-deflation.md`).
+(derivation *folded spectrum vs VMC and deflation*, local note, not
+published).
 
 ---
 
@@ -227,7 +228,7 @@ the internal angle `θ`. Among unit vectors in `M`, the energy eigenstates
 
 with `γ_L`, `γ_R` the left- and right-localised Majorana profiles.
 
-*Proof:* `docs/markdown/derivations/manifold-density-rho.md`.
+*Proof:* the derivation *manifold density rho* (local note, not published).
 
 **Reporting rule.** Where the spectrum is degenerate, report the subspace:
 `‖P_M ψ‖`, `W_edge`, `ρ(n)`. Topological-phase figures compare against
@@ -244,14 +245,14 @@ sublattice-ordered Majorana basis, `Ω H(μ) Ω† = i M(μ)`, with `M` real
 antisymmetric. The chiral symmetry `S = diag(+I_N, −I_N)` forces
 
 ```
-M(μ) = [[0, h(μ)], [−h(μ)ᵀ, 0]],   h(μ) real N × N bidiagonal,
+M(μ) = [[0, h(μ)], [−h(μ)ᵀ, 0]],   h(μ) real N × N tridiagonal,
 h_{nn} = −μ,  h_{n,n+1} = −(t+Δ),  h_{n+1,n} = −(t−Δ).
 ```
 
 The non-negative BdG spectrum is the singular-value spectrum of `h(μ)`. The
 `2N × 2N` eigenproblem becomes the singular value decomposition (SVD) of one
-real bidiagonal `N × N` matrix that is linear in `μ`
-(`docs/markdown/derivations/nambu-to-chiral-derivation.md`).
+real tridiagonal `N × N` matrix that is linear in `μ` (derivation
+*Nambu to chiral*, local note, not published).
 
 Consequences of the change of basis:
 
@@ -267,7 +268,8 @@ Consequences of the change of basis:
    `‖u‖ = ‖v‖ = 1` is an identity. The Nambu models normalise the stacked
    `2N` vector jointly, because normalising its halves separately would
    impose the false constraint `‖particle‖ = ‖hole‖`
-   (`docs/markdown/derivations/eigenvector-normalisation-convention.md`).
+   (derivation *eigenvector normalisation convention*, local note, not
+   published).
 5. **`μ → −μ` is a fold of a single vector.** `h(−μ) = −D h(μ) D` with
    `D = diag((−1)ⁿ)`, so `u₁(−μ) = −D u₁(μ)`, `v₁(−μ) = +D v₁(μ)` and
    `σ_k(−μ) = σ_k(μ)`. Feeding `|μ|` to the backbone makes `E(−μ) = E(μ)`
@@ -330,8 +332,8 @@ basis. If such a model also recovers the per-site eigenvector, the
 attribution belongs to the constraint, with the chiral basis as one way of
 imposing it (Section 14).
 
-Supporting notes: `docs/markdown/derivations/chiral-basis-what-it-buys.md`,
-`docs/markdown/derivations/parity-vs-energy-eigenstate.md`.
+Supporting notes: the derivations *chiral basis: what it buys* and
+*parity vs energy eigenstate* (local notes, not published).
 
 The failure of `nambu_baseline` and `structural_nambu` to recover the
 per-site topological eigenvector is treated as settled: it is proved in
@@ -342,10 +344,11 @@ its own.
 
 ## 6. Four-model comparison (run of record)
 
-Run of record: `results/logs/20260830_canonical_four-model-comparison/`. Five
-seeds per model, final-epoch state (`restore_best = False`), no early
-stopping. All four recipes share the backbone, the Rayleigh-quotient energy,
-the probe, the metric set and the 240-point `μ` grid.
+Run of record: session `20260830_canonical_four-model-comparison` (local run,
+not published). Five seeds per model, final-epoch state
+(`restore_best = False`), no early stopping. All four recipes share the
+backbone, the Rayleigh-quotient energy, the probe, the metric set and the
+240-point `μ` grid.
 
 *Provenance.* The CSV is assembled from two runs, as recorded in the
 session's `PROVENANCE.md`. The `nambu_baseline`, `structural_nambu` and
@@ -489,8 +492,9 @@ the same protocol as the label-free ones.
 ## 7. Budget sensitivity
 
 Single-seed (seed 0) sweeps over 3300, 6300, 9300 and 12 300 total epochs:
-`results/logs/20260829_081741_four-model-comparison-budget-sweep/` and
-`results/logs/20260829_145835_four-model-comparison-budget-sweep/`.
+sessions `20260829_081741_four-model-comparison-budget-sweep` and
+`20260829_145835_four-model-comparison-budget-sweep` (local runs, not
+published).
 
 | model | full-domain energy MAE, 3300 → 12 300 epochs | behaviour |
 |---|---|---|
@@ -572,17 +576,18 @@ find it stated as a general recipe for PINN eigensolvers.
    0.866, 1.08, 1.27, 1.43, 1.56, 1.66` and `1.71 t`, while `σ₁(0) =
    2.26×10⁻⁵` is a local maximum. *Corrected 5 December 2026:* this item
    previously named `μ = 0` as a second instance without the parity
-   condition (`docs/markdown/notes/more-info.md`); that holds only for
-   odd `N`.
+   condition (note *more info*, local note, not published); that holds
+   only for odd `N`.
 
 ---
 
 ## 10. System-size behaviour of the chiral model (provisional)
 
 Experiment `experiments/siren_lowest/chiral_n_sweep.py`, session
-`results/logs/20260829_144145_chiral-n-sweep/`: `N ∈ {5, 10, 25, 50, 75,
-100}`, three seeds, `chiral` (9000 + 300 epochs) and `structural_nambu`
-(6000 + 300, trained for provenance; the analysis concerns the chiral model).
+`20260829_144145_chiral-n-sweep` (local run, not published):
+`N ∈ {5, 10, 25, 50, 75, 100}`, three seeds, `chiral` (9000 + 300 epochs)
+and `structural_nambu` (6000 + 300, trained for provenance; the analysis
+concerns the chiral model).
 
 **Status.** These numbers are provisional. Every run of this session was
 scored at a best-validation state instead of the final epoch (Section 13,
@@ -627,8 +632,8 @@ Observations from the existing session (median over seeds):
 One caveat applies to the `structural_nambu` rows. The per-site density MAE
 averaged over all `N` sites depends on length, because the edge modes occupy
 about `2ξ` sites at every `N`, so no monotonicity claim should be read from
-those rows directly
-(`docs/markdown/derivations/under-determination-and-n-scaling.md`).
+those rows directly (derivation *under-determination and N scaling*,
+local note, not published).
 
 ---
 
@@ -645,8 +650,8 @@ wavefunction in the degenerate phase. The variant `SirenPINNChiralFull` with
 skew generator, `Σ ≥ 0` from a softplus, and a single Frobenius residual
 `⟨‖hV − UΣ‖_F²⟩`.
 
-Analytical results
-(`docs/markdown/derivations/chiral-svd-determinant-and-fold.md`):
+Analytical results (derivation *chiral-SVD determinant and fold*, local note,
+not published):
 
 - `det h(μ) = gᴺ U_N(−μ/2g)` with `g = √(t²−Δ²)` and `U_N` the Chebyshev
   polynomial of the second kind, so `det h` changes sign `N` times for
@@ -680,12 +685,12 @@ stiffer optimisation than fitting one singular triple.
 
 Branch `feat/neural-operators`; notebook
 `notebooks/operators/chiral-neural-operator.ipynb`; session
-`results/logs/20261015_213105_chiral-neural-operator/` (one seed, final-epoch
-state). The single-chain models of Sections 6–10 fix `N` and `Δ`. Here one
-network learns the map `(μ, Δ, N) ↦ (u, v)` to the smallest singular pair of
-`h(μ; Δ, N)` over `Δ ∈ [0.2, 0.8] t` and a set of chain lengths, with `ψ`
-and `E` reconstructed as in the chiral model. Two operator families are
-compared:
+`20261015_213105_chiral-neural-operator` (local run, not published; one seed,
+final-epoch state). The single-chain models of Sections 6–10 fix `N` and
+`Δ`. Here one network learns the map `(μ, Δ, N) ↦ (u, v)` to the smallest
+singular pair of `h(μ; Δ, N)` over `Δ ∈ [0.2, 0.8] t` and a set of chain
+lengths, with `ψ` and `E` reconstructed as in the chiral model. Two operator
+families are compared:
 
 - a DeepONet, which takes `N` as an input;
 - a Fourier neural operator (FNO), whose grid is the site axis.
@@ -740,7 +745,7 @@ Readings:
 3. **The DeepONet does not fit the training lengths**, with or without
    labels.
 
-Diagnosis (`docs/markdown/plans/neural-operator-v2-plan.md`):
+Diagnosis (plan *neural-operator v2*, local note, not published):
 
 - **The solutions learned are high-frequency.** The bulk symbol
   `ε(k) = −μ − 2t cos k − 2iΔ sin k` of `h` has its minimum modulus at
@@ -768,7 +773,8 @@ Diagnosis (`docs/markdown/plans/neural-operator-v2-plan.md`):
 
 ### Version 2
 
-Session `results/logs/20261016_032449_chiral-neural-operator/` (one seed).
+Session `20261016_032449_chiral-neural-operator` (local run, not published; one
+seed).
 
 Changes from version 1:
 - the operators represent the smooth `μ ≤ 0` half and obtain `μ > 0` by the
@@ -780,7 +786,7 @@ Changes from version 1:
   wavenumbers in `[0, π]` and which has no grid coordinate.
 
 Same budget as version 1 (2000 epochs × 8 steps). Acceptance criteria were
-fixed in advance (`docs/markdown/plans/neural-operator-v2-plan.md`).
+fixed in advance (plan *neural-operator v2*, local note, not published).
 
 | run | parameters | rel. L², training N | held-out N | held-out / training | beyond the range | energy MAE, held-out N |
 |---|---|---|---|---|---|---|
@@ -853,8 +859,9 @@ Status: provisional (single seed). Open next:
 ### Post-v2 analysis (no new training)
 
 These results come from exact linear algebra and from re-scoring the v2
-weights. Scripts: `docs/markdown/plans/neural-operator-v3-checks/`. Review
-and v3 proposal: `docs/markdown/plans/neural-operator-v3-review.md`.
+weights. Scripts: *neural-operator v3 checks* (local scripts, not published).
+Review and v3 proposal: *neural-operator v3 review* (local note, not
+published).
 
 1. **Exact reflection symmetry.** `R h R = hᵀ` with `R : n ↦ N−1−n`, so
    `u = ±R v` for the simple pair. Verified to `10⁻⁸` for `Δ ∈ {0.2, 0.5,
@@ -975,7 +982,12 @@ what was affected.
    three non-zero diagonals, and it is bidiagonal only at `Δ = ±t`. The
    error is one of terminology. The entries, the code and every result are
    unaffected, and the Chebyshev form of `det h` in Section 11 is that of a
-   tridiagonal matrix. Not yet corrected.
+   tridiagonal matrix. Corrected on 6 December 2026 in Section 5, the
+   README, the three chiral notebooks, the recipe cards, the package
+   READMEs, the chiral entry of the XAI internalisation table and the
+   name of the test of the block's entries. Model cards written from
+   that date call `h(μ)` tridiagonal; cards written earlier keep the
+   old word.
 10. **The sampler re-organisation of November 2026 leaves the results
     unchanged.** Phase 2 of the package re-organisation moved the samplers
     into `trainkit.sampling` and replaced `build_sampling` and its `mode`
@@ -1097,7 +1109,7 @@ what was affected.
 - **Second system.** Repeat the comparison on the SSH chain, or on a Kitaev
   chain with next-nearest-neighbour hopping, to test the general prescription
   of Section 8 outside a single example
-  (`docs/markdown/plans/ssh-second-system-plan.md`).
+  (plan *SSH second system*, local note, not published).
 - **Baselines.** Add an `eigh` spline through the diagnostic grid and a
   label-trained regressor to the comparison table, to isolate the
   contribution of the physics residual.
@@ -1115,8 +1127,8 @@ what was affected.
   - a longer budget;
   - a seed ensemble.
 
-  See `docs/markdown/plans/neural-operator-v2-plan.md` §7, revised by
-  `docs/markdown/plans/neural-operator-v3-review.md` §5. The revision
+  See the plan *neural-operator v2* §7, revised by the *neural-operator
+  v3 review* §5 (local notes, not published). The revision
   proposes:
   - a two-coordinate FNO;
   - the exact reflection symmetry;

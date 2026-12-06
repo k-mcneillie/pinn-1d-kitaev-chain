@@ -7,9 +7,14 @@ from __future__ import annotations
 
 import ast
 import importlib
+import posixpath
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
@@ -70,6 +75,23 @@ def _api_functions(
         ):
             yield node
         stack.extend(ast.iter_child_nodes(node))
+
+
+def _tracked_files() -> list[str]:
+    """Return the repository's tracked paths, relative to its root.
+
+    Skips the calling test when there is no git checkout to ask.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO), "ls-files", "-z"],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("needs a git checkout")
+    return [p for p in out.split("\0") if p]
 
 
 def test_every_package_has_a_readme() -> None:
@@ -146,3 +168,33 @@ def test_public_functions_with_parameters_have_an_args_section() -> None:
             if params and "Args:" not in (ast.get_docstring(node) or ""):
                 missing.append(f"{f.relative_to(SRC)}:{node.name}")
     assert missing == []
+
+
+def test_relative_markdown_links_resolve_to_tracked_paths() -> None:
+    link = re.compile(r"\]\((?:<([^>]+)>|([^)\s]+))(?:\s+[\"'][^\"']*[\"'])?\)")
+    code = re.compile(r"^\s*```.*?^\s*```|`[^`\n]*`", re.MULTILINE | re.DOTALL)
+    tracked = set(_tracked_files())
+    folders = {posixpath.dirname(p) for p in tracked}
+    folders |= {f for d in list(folders) for f in _ancestors(d)}
+    broken = []
+    for doc in sorted(p for p in tracked if p.endswith(".md")):
+        if not (REPO / doc).exists():  # deleted but not yet staged
+            continue
+        text = code.sub("", (REPO / doc).read_text(encoding="utf-8"))
+        for angled, bare in link.findall(text):
+            target = angled or bare
+            if re.match(r"(https?:|mailto:|#)", target):
+                continue
+            path = unquote(target.split("#", 1)[0])
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path))
+            resolved = "" if resolved == "." else resolved
+            if resolved not in tracked and resolved not in folders:
+                broken.append(f"{doc}: {target}")
+    assert broken == []
+
+
+def _ancestors(folder: str) -> Iterator[str]:
+    """Yield every parent folder of a repository-relative folder."""
+    while folder:
+        folder = posixpath.dirname(folder)
+        yield folder

@@ -117,6 +117,6 @@ KITAEV_PROFILES: dict[str, InternalisationProfile] = {
         n_loss_terms=2,  # fsm, var
         n_tunable_weights=0,
         raw_output_dim=40,
-        effective_target="one singular pair of a known N x N bidiagonal operator",
+        effective_target="one singular pair of a known N x N tridiagonal operator",
     ),
 }
