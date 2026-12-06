@@ -1087,9 +1087,12 @@ what was affected.
     loss differentiates with respect to `μ`, and the reason is now given as
     spectral bias and smoothness in `μ`. The `0.01 t` lower sampling edge,
     the code and every result are unchanged; cards written by earlier runs
-    retain the old text, as do the notebooks `chiral-pinn-experiment`,
-    `structural-nambu` and `dual-head-experiement`. The same review prompted the two protocol notes of
-    Section 6 (optimiser footing, trivial-phase alignment).
+    retain the old text. The `μ = 0` text of the notebooks
+    `chiral-pinn-experiment`, `structural-nambu` and `n-sweep-analysis` was
+    corrected on 6 December 2026, as was the SIREN wording of
+    `chiral-pinn-experiment`, `dual-head-experiement`, `semi-supervised-fsm`
+    and `nambu-fsm-baseline`. The same review prompted the two protocol notes
+    of Section 6 (optimiser footing, trivial-phase alignment).
 
 ---
 
