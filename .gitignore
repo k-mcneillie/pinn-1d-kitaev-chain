@@ -69,3 +69,5 @@ docs/Bernd Meeting.key
 docs/papers/*.pdf
 !docs/papers/Numerical investigation of topological states near magnetic structures on a superconductor.pdf
 !docs/papers/Literature Review - Final.pdf
+
+AGENTS.md
