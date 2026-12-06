@@ -224,9 +224,10 @@ individual Majorana localises on one end.
   halves split at `N // 2`, so for odd `N` the middle site counts towards
   the right end.
 
-`infidelity_topological` is not clamped: in float32 the projected norm can
-round just above 1, so a model that has the pair right can report a value of
-order `-1e-9`. The script's CSV keeps the unclamped value, as it always has.
+`infidelity_topological` is clamped to `[0, 1]` by
+`kitaev.analytical.subspace_fidelity`, as is every subspace infidelity: in
+float32 the projected norm can round just above 1, and until phase 9 a model
+that had the pair right could report a value of order `-1e-9` here.
 
 The caller chooses the `mu` (the experiment script passes the grid points
 with `|mu|` below the transition). Inputs take the model's dtype, as in the

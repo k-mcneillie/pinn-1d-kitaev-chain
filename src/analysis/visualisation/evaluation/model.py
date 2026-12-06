@@ -79,7 +79,8 @@ class SpectralSweep:
         subspace_fidelity: ``||P psi_pred||`` at each mu, where ``P``
             projects onto the span of the two exact eigenvectors of
             smallest ``|E|`` -- the eigenvector-accuracy measure that stays
-            well defined where the ``+-lambda_1`` pair is degenerate.
+            well defined where the ``+-lambda_1`` pair is degenerate; in
+            ``[0, 1]``.
         transition: The topological transition, ``2 * hopping``.
         n_edge_sites: Sites counted at each end for the edge weight.
     """

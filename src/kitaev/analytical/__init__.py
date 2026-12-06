@@ -24,7 +24,12 @@ from .majorana import (
     resolve_singular_branch,
     resolve_svd_sign,
 )
-from .reference import ExactReference, exact_reference, exact_spectrum
+from .reference import (
+    ExactReference,
+    exact_reference,
+    exact_spectrum,
+    subspace_fidelity,
+)
 
 __all__ = [
     "ExactReference",
@@ -46,4 +51,5 @@ __all__ = [
     "reconstruct_bdg_eigenvectors",
     "resolve_singular_branch",
     "resolve_svd_sign",
+    "subspace_fidelity",
 ]

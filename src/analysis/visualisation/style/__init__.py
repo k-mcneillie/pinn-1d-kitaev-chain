@@ -12,6 +12,8 @@ from .active import (
     figure_size,
     finish_figure,
     font_size,
+    style_context,
+    style_dir,
     use_house_style,
     use_style,
 )
@@ -44,6 +46,8 @@ __all__ = [
     "figure_size",
     "finish_figure",
     "font_size",
+    "style_context",
+    "style_dir",
     "use_house_style",
     "use_style",
     "annotate_phases",

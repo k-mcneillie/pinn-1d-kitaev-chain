@@ -19,6 +19,7 @@ from trainkit.sampling import SamplingRegion
 
 from .evaluation import fsm_convergence_floor
 from .report import save_run_figures
+from .style import style_dir
 
 #: Midpoints per region when averaging over the training mixture.
 _POINTS_PER_REGION = 200
@@ -133,7 +134,8 @@ def save_figures(
         run: The run, as returned by ``trainkit.train`` for a preset that
             carries ``problem``, ``figures``, ``mu_grid`` and ``adapt``.
         out_dir: Directory for the PNGs. Defaults to
-            ``figures/<preset name>/seed_<seed>`` in the run's session.
+            ``<preset name>/seed_<seed>`` in the active style's directory
+            (:func:`style_dir`) of the session's ``figures/``.
         model_label: Legend label. Defaults to ``run.preset.figures.plot_label``.
 
     Returns:
@@ -142,7 +144,8 @@ def save_figures(
     preset = run.preset
     spec = preset.figures
     if out_dir is None:
-        out_dir = run.session.path("figures", preset.name, f"seed_{run.seed}")
+        figures = style_dir(run.session.path("figures"))
+        out_dir = figures / preset.name / f"seed_{run.seed}"
     hamiltonian = preset.problem.hamiltonian()
     floor = None
     if spec.fsm_floor_factor is not None:

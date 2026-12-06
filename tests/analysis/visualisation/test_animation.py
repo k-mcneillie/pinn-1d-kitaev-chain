@@ -7,8 +7,14 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 import pytest
-from matplotlib.animation import FuncAnimation
+from matplotlib.animation import FuncAnimation, PillowWriter
 
+from analysis.visualisation import (
+    HOUSE,
+    PHYS_REV_B,
+    use_house_style,
+    use_style,
+)
 from analysis.visualisation.animation import (
     MovieModel,
     animate_seed_fan,
@@ -17,6 +23,7 @@ from analysis.visualisation.animation import (
     build_wavefunction_movie,
     save_animation,
 )
+from analysis.visualisation.style import active_style
 from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import (
@@ -160,3 +167,40 @@ def test_save_animation_rejects_non_gif(hamiltonian, mu_frames, tmp_path: Path) 
     anim = animate_spectrum(hamiltonian, mu_frames, n_levels=3)
     with pytest.raises(ValueError, match="must be a .gif"):
         save_animation(anim, tmp_path / "spectrum.mp4")
+
+
+def test_an_animation_reactivates_the_style_active_before_it(
+    hamiltonian, mu_frames
+) -> None:
+    use_style(PHYS_REV_B)
+    try:
+        animate_spectrum(hamiltonian, mu_frames, n_levels=3)
+        # Drawn in the house style ...
+        title = plt.gcf().axes[0].title
+        assert title.get_fontweight() == HOUSE.rc["axes.titleweight"]
+        # ... and the journal style is active again for later static figures.
+        assert active_style() is PHYS_REV_B
+        assert matplotlib.rcParams["font.family"] == ["serif"]
+        assert matplotlib.rcParams["savefig.dpi"] == PHYS_REV_B.dpi
+    finally:
+        use_house_style()
+
+
+def test_an_animation_rendered_later_is_rendered_in_the_house_style(
+    hamiltonian, mu_frames, tmp_path: Path
+) -> None:
+    styles = []
+
+    class Recording(PillowWriter):
+        def grab_frame(self, **savefig_kwargs) -> None:
+            styles.append(active_style())
+            super().grab_frame(**savefig_kwargs)
+
+    use_style(PHYS_REV_B)
+    try:
+        anim = animate_spectrum(hamiltonian, mu_frames, n_levels=3)
+        anim.save(tmp_path / "later.gif", writer=Recording(fps=5))
+        assert styles and all(style is HOUSE for style in styles)
+        assert active_style() is PHYS_REV_B
+    finally:
+        use_house_style()

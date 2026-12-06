@@ -75,6 +75,8 @@ from .style import (
     figure_size,
     mark_phase_split,
     mark_transition,
+    style_context,
+    style_dir,
     use_house_style,
     use_style,
 )
@@ -146,6 +148,8 @@ __all__ = [
     "figure_size",
     "mark_phase_split",
     "mark_transition",
+    "style_context",
+    "style_dir",
     "use_house_style",
     "use_style",
 ]

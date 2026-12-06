@@ -72,7 +72,9 @@ Both scripts, and `experiments/siren_spectrum/chiral_svd_spectrum.py`, take
 `--journal {house,prb,ieee}`, which also applies to their `--figures-only`
 re-render paths. The default house style leaves the figures unchanged.
 `prb` and `ieee` size every figure to the journal's column width, set its
-text in 9 pt Times and write a vector PDF beside each PNG. See
+text in 9 pt Times and write a vector PDF beside each PNG. Their figures
+go under `figures/<journal>/` (for example `figures/prb/comparison/`), in
+the house layout, so a journal render never overwrites a house PNG. See
 `src/analysis/visualisation/README.md`, Design notes: Journal styles.
 
 ## Design notes
@@ -304,11 +306,15 @@ documents it can each be read without the other.
 Only `wavefunctions.png` of the per-seed set can be refreshed from a
 checkpoint: it is the one that consumes `sweep_wavefunction_grid`, and the
 training history the other five need is not checkpointed. The comparison
-walks every `figures/<model>/**/seed_*` directory (the plain layout and the
-budget sweep's `adam_<budget>/seed_*` one) and reloads the matching
-checkpoint; the ladder walks every `checkpoints/<model>/N<n>/**/seed_*.pt`
-(its budget sweep's `adam_<budget>` level included) with a matching figure
-directory. The ladder's `--delta` must match the value the run was trained
+walks every `checkpoints/<model>/**/seed_*.pt` (the plain layout and the
+budget sweep's `adam_<budget>/seed_*.pt` one) and the ladder every
+`checkpoints/<model>/N<n>/**/seed_*.pt` (its budget sweep's `adam_<budget>`
+level included). Each figure is written to the checkpoint's path under the
+active style's figure directory (`style_dir`): the run's own
+`figures/<model>/.../seed_*` in the house style, `figures/<journal>/...`
+under a journal. Until phase 9 both walks also required the house figure
+directory to exist, so a run trained with `--journal` could not be
+re-rendered. The ladder's `--delta` must match the value the run was trained
 with, since it is not recoverable from the weights. Checkpoints are reloaded
 in their own dtype (`load_adapter`), so a float64 run is redrawn in float64,
 and the comparison's seeds are read in numeric order, so the seed named in a

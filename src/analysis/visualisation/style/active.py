@@ -6,6 +6,8 @@ See README.md, and ../README.md, Design notes: Journal styles.
 from __future__ import annotations
 
 import string
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -59,6 +61,42 @@ def use_style(style: FigureStyle | None = None) -> None:
 def use_house_style() -> None:
     """Activate the house style, :data:`HOUSE`; see :func:`use_style`."""
     use_style(HOUSE)
+
+
+@contextmanager
+def style_context(style: FigureStyle) -> Iterator[FigureStyle]:
+    """Activate ``style`` for a ``with`` block, then reactivate the previous style.
+
+    Also usable as a decorator, which activates ``style`` for each call.
+
+    Args:
+        style: The style to activate inside the block.
+
+    Yields:
+        ``style``, active until the block exits, normally or by an exception.
+    """
+    previous = active_style()
+    use_style(style)
+    try:
+        yield style
+    finally:
+        use_style(previous)
+
+
+def style_dir(root: str | Path) -> Path:
+    """Return the directory under ``root`` that the active style's figures go in.
+
+    See ../README.md, Design notes: Journal styles.
+
+    Args:
+        root: A figure directory, such as a session's ``figures/``.
+
+    Returns:
+        ``root`` under :data:`HOUSE`; ``root / <style name>`` under any
+        other style, so a journal render never overwrites a house figure.
+    """
+    style = active_style()
+    return Path(root) if style == HOUSE else Path(root) / style.name
 
 
 def figure_size(default: tuple[float, float], columns: int = 1) -> tuple[float, float]:
@@ -186,6 +224,10 @@ if __name__ == "__main__":
         ax.set_title(title)
     finish_figure(fig, None, dpi=300)
     assert [ax.get_title() for ax in axes] == ["(a) left", "(b) right"]
+    assert style_dir("figures") == Path("figures", "prb")
+    with style_context(HOUSE):
+        assert style_dir("figures") == Path("figures")
+    assert active_style() is PHYS_REV_B
     use_house_style()
     assert figure_size((12.0, 4.0), columns=2) == (12.0, 4.0) and font_size(9) == 9
     print(f"prb two-column figure: {tuple(fig.get_size_inches())} in")

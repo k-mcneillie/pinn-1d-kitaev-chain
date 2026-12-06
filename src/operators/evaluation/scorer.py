@@ -16,6 +16,7 @@ from kitaev.analytical import (
     chiral_block_batched,
     edge_weight,
     exact_reference,
+    subspace_fidelity,
 )
 
 from ..models import OperatorToBdGAdapter
@@ -167,7 +168,6 @@ class OperatorScorer:
 
         rel_l2 = _pair_rel_l2(u, v, ref)
         refined = self._refined_metrics(case, ref, u, v)
-        projection = np.einsum("gij,gi->gj", ref.near_zero, psi_np)
         return OperatorCaseScore(
             case=case,
             mu_grid=self.mu_grid,
@@ -175,7 +175,7 @@ class OperatorScorer:
             # below its tolerance, and E and -E are the same physical state.
             e_pred=np.abs(energy.detach().cpu().double().numpy().reshape(-1)),
             e_exact=ref.energy,
-            infidelity=1.0 - np.linalg.norm(projection, axis=1),
+            infidelity=1.0 - subspace_fidelity(ref.near_zero, psi_np),
             rel_l2=rel_l2,
             edge_pred=edge_weight(psi_np, self.n_edge_sites),
             edge_exact=ref.edge_weight,

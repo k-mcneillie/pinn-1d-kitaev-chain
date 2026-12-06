@@ -39,7 +39,7 @@ class OperatorCaseScore:
         mu_grid: The ``mu`` values, shape ``(n_mu,)``.
         e_pred: Predicted energy.
         e_exact: Exact lowest non-negative eigenvalue.
-        infidelity: ``1 - ||P psi_pred||``.
+        infidelity: ``1 - ||P psi_pred||``, in ``[0, 1]``.
         rel_l2: Sign-free relative L2 error of ``(u, v)``.
         edge_pred: Predicted edge weight.
         edge_exact: Exact edge weight.

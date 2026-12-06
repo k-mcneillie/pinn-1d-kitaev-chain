@@ -45,6 +45,11 @@ def read_comparison_errors(csv_path: str | Path) -> dict[str, dict[str, float]]:
     }
 
 
+def _seed_of(checkpoint: Path) -> int:
+    """Return the seed of a ``seed_<s>.pt`` checkpoint."""
+    return int(checkpoint.stem.removeprefix("seed_"))
+
+
 def load_seed_checkpoints(
     build_model: Callable[[], torch.nn.Module],
     checkpoint_dir: str | Path,
@@ -60,11 +65,16 @@ def load_seed_checkpoints(
         device: Device to place the rebuilt models on.
 
     Returns:
-        One eval-mode model per checkpoint, in seed order. Empty if the
-        directory holds no matching files.
+        One eval-mode model per checkpoint, in ascending numeric seed order
+        (``seed_2`` before ``seed_10``). Empty if the directory holds no
+        matching files.
+
+    Raises:
+        ValueError: If a ``seed_*.pt`` file's seed is not an integer.
     """
+    checkpoints = Path(checkpoint_dir).glob("seed_*.pt")
     models: list[torch.nn.Module] = []
-    for checkpoint in sorted(Path(checkpoint_dir).glob("seed_*.pt")):
+    for checkpoint in sorted(checkpoints, key=_seed_of):
         model = build_model()
         model.load_state_dict(
             torch.load(checkpoint, map_location=device, weights_only=True)

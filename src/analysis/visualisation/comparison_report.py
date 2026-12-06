@@ -117,8 +117,8 @@ def save_comparison_figures(
                 plot(wf, hopping=hopping, model_label=label, save_path=paths[key])
             )
 
-    seed_fans = [
-        sweep_seed_densities(
+    seed_fans = {
+        name: sweep_seed_densities(
             list(seeds.values()),
             hamiltonian,
             dense_mu,
@@ -127,11 +127,10 @@ def save_comparison_figures(
         )
         for name, seeds in models.items()
         if len(seeds) >= 2
-    ]
-    for fan_sweep in seed_fans:
-        stem = fan_sweep.model_label.lower().replace(" ", "_").replace("/", "_")
-        maps_key = f"seed_density_maps_{stem}"
-        slices_key = f"seed_density_slices_{stem}"
+    }
+    for name, fan_sweep in seed_fans.items():
+        maps_key = f"seed_density_maps_{name}"
+        slices_key = f"seed_density_slices_{name}"
         paths[maps_key] = out_dir / f"{maps_key}.png"
         paths[slices_key] = out_dir / f"{slices_key}.png"
         figures += [
@@ -146,7 +145,9 @@ def save_comparison_figures(
         paths["seed_edge_weight_envelope"] = out_dir / "seed_edge_weight_envelope.png"
         figures.append(
             plot_seed_edge_weight_envelope(
-                seed_fans, hopping=hopping, save_path=paths["seed_edge_weight_envelope"]
+                list(seed_fans.values()),
+                hopping=hopping,
+                save_path=paths["seed_edge_weight_envelope"],
             )
         )
     for fig in figures:

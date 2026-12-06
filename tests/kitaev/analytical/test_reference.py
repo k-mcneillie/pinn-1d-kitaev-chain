@@ -10,6 +10,7 @@ from kitaev.analytical import (
     edge_weight,
     exact_reference,
     exact_spectrum,
+    subspace_fidelity,
 )
 
 N_SITES = 6
@@ -87,3 +88,25 @@ def test_exact_spectrum_flattens_the_grid_and_accepts_an_empty_one(
 
     assert np.array_equal(column, exact_spectrum(hamiltonian, [0.5, 1.5]))
     assert exact_spectrum(hamiltonian, []).shape == (0, 2 * N_SITES)
+
+
+def test_subspace_fidelity_is_the_projected_norm(hamiltonian) -> None:
+    near_zero = exact_reference(hamiltonian, np.array([0.5, 3.0])).near_zero
+    rng = np.random.default_rng(0)
+    psi = rng.standard_normal((2, 2 * N_SITES))
+    psi /= np.linalg.norm(psi, axis=1, keepdims=True)
+
+    fidelity = subspace_fidelity(near_zero, psi)
+
+    expected = [np.linalg.norm(near_zero[g].T @ psi[g]) for g in range(2)]
+    assert fidelity.shape == (2,)
+    assert np.allclose(fidelity, expected, rtol=0, atol=1e-15)
+
+
+def test_subspace_fidelity_clamps_rounding_past_one(hamiltonian) -> None:
+    near_zero = exact_reference(hamiltonian, np.array([0.5, 1.0])).near_zero
+    long_psi = (1.0 + 1e-7) * near_zero[..., 1]  # float32-sized rounding excess
+
+    infidelity = 1.0 - subspace_fidelity(near_zero, long_psi)
+
+    assert np.all(infidelity == 0.0)

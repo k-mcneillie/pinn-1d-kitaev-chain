@@ -13,7 +13,11 @@ import torch
 
 import analysis.visualisation.run_figures as run_figures
 from analysis import save_figures
-from analysis.visualisation import fsm_convergence_floor
+from analysis.visualisation import (
+    IEEE,
+    fsm_convergence_floor,
+    style_context,
+)
 from kitaev import FigureSpec, Problem
 from siren_lowest import Chiral, SemiSupervised
 from trainkit import TrainingHistory, TwoPhaseConfig
@@ -102,6 +106,21 @@ def test_save_figures_passes_the_spec_and_floor(
     assert second["floor_value"] is None and second["model_label"] == "no floor"
     assert second["weight_key"] is None
     assert second["out_dir"] == tmp_path / "figures" / "semi_supervised" / "seed_3"
+
+
+def test_save_figures_under_a_journal_defaults_to_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        run_figures, "save_run_figures", lambda **kwargs: calls.append(kwargs) or {}
+    )
+    chiral = Chiral(Problem(n_sites=4), mu_grid=np.linspace(0.1, 4.0, 6))
+
+    with style_context(IEEE):
+        save_figures(_run(chiral, tmp_path))
+
+    assert calls[0]["out_dir"] == tmp_path / "figures" / "ieee" / "chiral" / "seed_3"
 
 
 def test_save_figures_floor_is_per_component_over_the_training_mixture(

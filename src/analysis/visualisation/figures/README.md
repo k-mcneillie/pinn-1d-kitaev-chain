@@ -157,6 +157,20 @@ or below the run's numerical noise floor (float32 or float64) are left out
 of that fit: the signal vanishing there, exactly where predicted, is itself
 part of the result, and fitting it would only add a spurious flat tail.
 
+The gauge gap is a difference of two MAEs, so a seed can score it at or
+below zero, and a log axis cannot place such a value. A non-positive median
+or worst seed is left out of its series, so the line breaks there rather
+than diving off the axis. A band whose upper quartile is not positive is
+left out at that `N`. A band whose lower quartile alone is not positive is
+kept: its lower edge runs off the bottom of the axis, which is how the log
+scale shows a spread reaching zero. A legend entry, "k non-positive points
+omitted", counts every median, worst-seed marker and band point left out;
+it is absent when every value is positive, and the figure is then
+byte-identical to the one drawn before phase 9. If the anchoring median is
+not positive the prediction cannot be anchored and is not drawn.
+`plot_budget_plateau` treats its medians and band the same way. Until
+phase 9 these values were passed to the log axis unmasked.
+
 ### plot_budget_plateau
 
 The plateau control for the scaling figure: the seed-median gauge gap

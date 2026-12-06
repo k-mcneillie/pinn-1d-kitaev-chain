@@ -6,7 +6,11 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
+from kitaev.analytical import (
+    KitaevChainHamiltonian,
+    exact_reference,
+    subspace_fidelity,
+)
 
 from .spectral import model_dtype
 from .svd import SVDSpectrumSweep
@@ -51,9 +55,10 @@ def near_zero_criteria(
 
     Returns:
         ``infidelity_topological`` (mean of ``1 - ||P psi||`` with ``P`` the
-        exact two-dimensional near-zero subspace), ``sigma_gap_ratio`` (median
-        of ``sigma_1 / sigma_2``) and ``majorana_localisation`` (mean one-end
-        weight of ``u_1^2`` and ``v_1^2``, in ``[0.5, 1]``).
+        exact two-dimensional near-zero subspace, in ``[0, 1]``),
+        ``sigma_gap_ratio`` (median of ``sigma_1 / sigma_2``) and
+        ``majorana_localisation`` (mean one-end weight of ``u_1^2`` and
+        ``v_1^2``, in ``[0.5, 1]``).
 
     Raises:
         ValueError: If ``mus`` is not a non-empty one-dimensional array.
@@ -70,11 +75,10 @@ def near_zero_criteria(
     sigma = sigma_t.cpu().numpy()
     half = hamiltonian.n_sites // 2
 
-    spectra, frames = exact_spectrum(hamiltonian, mu, eigenvectors=True)
-    infids, ratios, locs = [], [], []
-    for i, (w, vecs) in enumerate(zip(spectra, frames, strict=True)):
-        near = vecs[:, np.argsort(np.abs(w))[:2]]
-        infids.append(1.0 - float(np.linalg.norm(near.T @ psi[i])))
+    near_zero = exact_reference(hamiltonian, mu).near_zero
+    infidelity = 1.0 - subspace_fidelity(near_zero, psi)
+    ratios, locs = [], []
+    for i in range(mu.size):
         ordered = np.sort(sigma[i])
         ratios.append(ordered[0] / max(ordered[1], 1e-30))
         k = int(sigma[i].argmin())
@@ -85,7 +89,7 @@ def near_zero_criteria(
             + 0.5 * max(v_sq[:half].sum(), v_sq[half:].sum())
         )
     return {
-        "infidelity_topological": float(np.mean(infids)),
+        "infidelity_topological": float(np.mean(infidelity)),
         "sigma_gap_ratio": float(np.median(ratios)),
         "majorana_localisation": float(np.mean(locs)),
     }
@@ -93,7 +97,7 @@ def near_zero_criteria(
 
 if __name__ == "__main__":
     from kitaev import Problem
-    from kitaev.analytical import chiral_block_batched
+    from kitaev.analytical import chiral_block_batched, exact_spectrum
 
     problem = Problem(n_sites=8)
     ham = problem.hamiltonian()

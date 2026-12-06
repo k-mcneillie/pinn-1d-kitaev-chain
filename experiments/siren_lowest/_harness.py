@@ -15,6 +15,7 @@ import torch
 from sesh import Session
 
 from analysis import save_figures
+from analysis.visualisation import style_dir
 from kitaev import EigenpairModel, Problem
 from siren_lowest import (
     Chiral,
@@ -163,7 +164,8 @@ def train_and_save(
         preset: The model to train.
         seed: Random seed for the run.
         session: The session the run logs to.
-        path: Segments under ``checkpoints/`` and ``figures/`` for this run's
+        path: Segments under ``checkpoints/`` and the active style's
+            ``figures/`` directory (:func:`style_dir`) for this run's
             artefacts; the figures go one level further, into ``seed_<seed>``.
         model_label: Legend label of the figures; the preset's by default.
         **train_kwargs: Passed on to :func:`trainkit.train`.
@@ -173,7 +175,7 @@ def train_and_save(
     """
     run = train(preset, seed=seed, session=session, **train_kwargs)
     save_checkpoint(run, *path)
-    out_dir = session.path("figures", *path, f"seed_{seed}")
+    out_dir = style_dir(session.path("figures")).joinpath(*path, f"seed_{seed}")
     save_figures(run, out_dir, model_label=model_label)
     return run, preset.adapt(run.model).to(run.device)
 

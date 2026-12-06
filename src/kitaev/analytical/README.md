@@ -23,6 +23,7 @@ model predictions are scored against.
 | `fill_skew` | Free parameters mapped to real skew-symmetric generators | `majorana.py` |
 | `exact_spectrum` | The eigenvalues (and optionally eigenvectors) of `H(mu)` over a `mu` grid | `reference.py` |
 | `ExactReference`, `exact_reference` | The exact low-energy reference over a `mu` grid | `reference.py` |
+| `subspace_fidelity` | The norm of a unit eigenvector projected onto a subspace, clamped to `[0, 1]` | `reference.py` |
 
 ## How it fits
 
@@ -414,3 +415,14 @@ the spectral sweep, so both score a model against the same quantities. It
 keeps the two eigenvectors of smallest $|E|$ as well as the lowest
 non-negative eigenpair: their span is well defined even where the pair is
 degenerate and `eigh` returns an arbitrary basis of it.
+
+`subspace_fidelity` scores a prediction against that span: `||P psi||`, with
+`P` the projector onto the near-zero pair, so `1 - ||P psi||` is the
+subspace infidelity every probe, sweep and scorer reports. For a unit `psi`
+and an orthonormal basis the norm lies in `[0, 1]`, but rounding can push it
+just past 1: in float32 a prediction that has the pair right reports an
+infidelity of order `-1e-9`. The function clamps the norm to `[0, 1]`, so
+no infidelity is negative. Before phase 9 each caller projected on its own
+and none clamped: a per-`mu` value that was negative then is 0 now, so a
+mean over a grid with such points rises by their magnitude over the grid
+size, and nothing else changes.

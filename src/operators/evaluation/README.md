@@ -40,8 +40,9 @@ and per `mu` the scorer records:
 - the energy, the branch-resolved Rayleigh quotient, against the lowest
   non-negative BdG eigenvalue;
 - the subspace infidelity `1 - ||P psi||`, with `P` the projector on the
-  two exact eigenvectors of smallest `|E|` (as
-  `siren_lowest.BdGEvaluationProbe` defines it);
+  two exact eigenvectors of smallest `|E|`, clamped to `[0, 1]` by
+  `kitaev.analytical.subspace_fidelity` (the computation
+  `siren_lowest.BdGEvaluationProbe` shares);
 - the relative L2 error of the singular pair,
   $\sqrt{\tfrac12 \left( \min_s \lVert u - s u^* \rVert^2 + \min_s \lVert v - s v^* \rVert^2 \right)}$, the standard
   neural-operator metric, made sign-free over the chiral gauges;
