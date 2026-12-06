@@ -131,6 +131,32 @@ def test_train_returns_a_run_with_the_resolved_configs() -> None:
     assert run.device.type == "cpu" and run.wall_seconds > 0
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Validated(_Square):
+    """``_Square`` with a validation pool, so ``patience`` can stop a phase."""
+
+    def build_loaders(self, config: LoaderConfig) -> Loaders:
+        train_loaders = super().build_loaders(config)
+        pool = TensorDataset(torch.rand(config.batch_size, 1))
+        val = DataLoader(pool, batch_size=config.batch_size)
+        return Loaders(train=train_loaders.train, val=val)
+
+
+def test_split_epoch_is_where_an_early_stopped_adamw_phase_ended() -> None:
+    # adam_lr=0 leaves the weights, so the validation loss, fixed: patience=2
+    # stops AdamW after epoch 3 of 10, and L-BFGS is numbered from epoch 11.
+    run = _train(_Validated(), adam_epochs=10, adam_lr=0.0, lbfgs_epochs=2, patience=2)
+    assert run.history["epoch"][:4] == [1.0, 2.0, 3.0, 11.0]
+    assert run.split_epoch == 3
+    assert len(run.history["train_loss"]) == 3 + len(run.history["epoch"][3:])
+
+
+def test_split_epoch_is_the_planned_budget_without_early_stopping() -> None:
+    run = _train(_Validated(), adam_epochs=4, lbfgs_epochs=2, patience=None)
+    assert run.history["epoch"] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert run.split_epoch == 4
+
+
 def test_the_same_seed_reproduces_the_run() -> None:
     a = _train(_Square(), seed=3)
     b = _train(_Square(), seed=3)
@@ -191,6 +217,12 @@ def test_train_creates_a_session_under_output_root(tmp_path: Path) -> None:
     (session_dir,) = tmp_path.iterdir()
     assert session_dir.name.endswith("_square")
     assert run.session.path() == session_dir.resolve()
+
+
+def test_output_root_with_a_session_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="output_root"):
+        train(_Square(), session=_Quiet(), output_root=tmp_path, cpu=True)
+    assert not any(tmp_path.iterdir())
 
 
 def test_default_output_root_is_under_the_nearest_project(

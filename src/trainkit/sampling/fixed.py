@@ -41,6 +41,14 @@ class MuSampler(Sampler):
         self.regions = tuple(regions)
         self._total_weight = total_weight
 
+    @property
+    def span(self) -> tuple[float, float]:
+        """The mixture's bounds: the least region ``low`` and greatest ``high``."""
+        return (
+            min(region.low for region in self.regions),
+            max(region.high for region in self.regions),
+        )
+
     def sample(self, n: int) -> Tensor:
         """Draw a shuffled batch from the mixture.
 
@@ -81,6 +89,6 @@ if __name__ == "__main__":
     in_window = ((mu >= 1.8) & (mu < 2.2)).float().mean().item()
     print(f"shape {tuple(mu.shape)}, range [{mu.min():.2f}, {mu.max():.2f})")
     print(f"share in [1.8, 2.2): {in_window:.3f} (expected 0.525)")
-    assert mu.shape == (1000, 1)
+    assert mu.shape == (1000, 1) and sampler.span == (-4.0, 4.0)
     assert mu.min() >= -4.0 and mu.max() < 4.0
     assert 0.5 < in_window < 0.55  # half the batch, plus 0.4 / 8 of the other half

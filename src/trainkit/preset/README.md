@@ -109,7 +109,12 @@ Everything a script or notebook needs after training, without retraining
 or re-deriving: the final-epoch model, the concatenated history, the preset
 (so `save_figures` reads its figure metadata and adapter), the session (so
 artefacts land beside the log), and the three configs after overrides. The
-AdamW-to-L-BFGS hand-over, `split_epoch`, is `two_phase.adam_epochs`.
+AdamW-to-L-BFGS hand-over, `split_epoch`, is the number of AdamW epochs that
+ran: `two_phase.adam_epochs`, or fewer if `patience` stopped the phase early.
+It is read off the history's `epoch` series (the rows numbered at most
+`adam_epochs`), since the L-BFGS phase is numbered from `adam_epochs + 1`
+either way, and the figures plot against the history's position, on which
+the hand-over sits after the last AdamW row that ran.
 
 `Run` is generic in its preset: `train(Chiral())` returns a `Run[Chiral]`,
 so a type checker knows `run.preset.problem` exists and accepts the run
@@ -174,6 +179,12 @@ with the repository root, and both resolve to the repository's
 `results/logs`; a git worktree resolves to its own. Outside any project it
 is `results/logs` under the working directory. The experiment scripts pass
 their own session, so several runs share one session directory.
+
+`output_root` only places the session `train` creates. A `sesh.Session`
+makes its timestamped directory in its constructor, under its own
+`output_root`, so a passed session cannot be moved; `train` raises
+`ValueError` when given both rather than ignoring `output_root`. To put a
+shared session elsewhere, build it with `Session(name, output_root=...)`.
 
 ### default_dtype
 

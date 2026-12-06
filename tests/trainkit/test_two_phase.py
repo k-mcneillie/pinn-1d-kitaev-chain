@@ -204,6 +204,34 @@ def test_run_two_phase_continues_epoch_numbering_into_lbfgs(
     assert spy.epochs == [1, 2, 3, 4, 5, 6, 7]
 
 
+def test_an_early_stopped_adamw_phase_leaves_a_gap_in_the_epoch_series(
+    accelerator, make_session, streaming_loader
+) -> None:
+    """Patience cuts AdamW short; L-BFGS still counts from adam_epochs + 1."""
+    torch.manual_seed(0)
+    val_loader = frozen(MuSampler(HALF_REGIONS), total_samples=64, batch_size=64)
+
+    _, history = run_two_phase(
+        session=make_session(),
+        accelerator=accelerator,
+        model=_model(),
+        loss_fn=ChiralFSMLoss(PROBLEM),
+        train_loader=streaming_loader,
+        two_phase=TwoPhaseConfig(
+            adam_epochs=10,
+            adam_lr=0.0,  # a constant validation loss: stop after `patience`
+            lbfgs_epochs=2,
+            lbfgs_max_iter=4,
+            lbfgs_history_size=8,
+        ),
+        base_config=TrainerConfig(epochs=1, print_freq=100, patience=2),
+        val_loader=val_loader,
+    )
+
+    assert history["epoch"] == [1.0, 2.0, 3.0, 11.0, 12.0]
+    assert len(history["train_loss"]) == 5
+
+
 def test_run_two_phase_semi_supervised_uses_dedicated_lbfgs_unlabeled_loader(
     accelerator, make_session
 ) -> None:

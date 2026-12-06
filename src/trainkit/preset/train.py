@@ -115,25 +115,26 @@ def train[P: Preset](
         trainer: Replaces ``preset.trainer``.
         two_phase: Replaces ``preset.two_phase``.
         loaders: Replaces ``preset.loaders``.
-        output_root: Where a new session is created. Defaults to
-            :func:`default_output_root`.
+        output_root: Where the new session is created when ``session`` is
+            not given. Defaults to :func:`default_output_root`.
         **overrides: Flat config fields, for example ``adam_epochs=500`` or
             ``batch_size=512``.
 
     Returns:
-        The trained model with its history, preset, session and the
-        resolved configs.
+        The trained model with its history, preset, session and configs.
 
     Raises:
         TypeError: If a keyword names no field of the three configs, or
             names ``epochs``.
-        ValueError: If the run needs the CPU (``cpu``, float64 or a
-            ``cpu_only`` preset) and ``accelerator`` is on another device.
+        ValueError: If both ``session`` and ``output_root`` are given, or if
+            the run needs the CPU (``cpu``, float64 or a ``cpu_only`` preset)
+            and ``accelerator`` is on another device.
     """
-    configs = _resolve_configs(
+    if session is not None and output_root is not None:
+        raise ValueError("Pass train() a session or an output_root, not both.")
+    trainer, two_phase, loaders = _resolve_configs(
         preset, trainer=trainer, two_phase=two_phase, loaders=loaders, **overrides
     )
-    trainer, two_phase, loaders = configs
     needs_cpu = cpu or preset.cpu_only or dtype == torch.float64
     if accelerator is None:
         accelerator = _make_accelerator(cpu=needs_cpu)

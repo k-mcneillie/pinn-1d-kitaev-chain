@@ -290,7 +290,10 @@ and an instantiated model rather than hand-typed: `sampling_metadata`
 splits a batch over regions exactly as `MuSampler` does (floor by weight,
 remainder to the last region), so it records how many `mu` values each
 region contributes to every batch, and `optimiser_metadata` takes the
-model's own schedule, so its per-model AdamW budget is the one it ran. The
+model's own schedule, so its per-model AdamW budget is the one it ran. A
+collocation card's `domain` is the mixture's `MuSampler.span` (`[0.01, 4] t`
+for `HALF_REGIONS`, `[-4, 4] t` for `FULL_REGIONS`), so it follows a change
+to the regions; the note after it and the card's description are prose. The
 free-text fields of each model card are in `_recipe_cards.py`, read only by
 `_cards.log_model_card`. They are kept apart from the presets in
 `siren_lowest.presets` so the behaviour of each model and the prose that

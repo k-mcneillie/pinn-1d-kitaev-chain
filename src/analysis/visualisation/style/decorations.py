@@ -86,8 +86,8 @@ def mark_phase_split(ax: Axes, split_epoch: int, *, top: bool = True) -> None:
 
     Args:
         ax: A loss- or metric-vs-epoch axes.
-        split_epoch: The epoch at which the optimiser switches (the AdamW
-            epoch count, i.e. the first L-BFGS epoch minus one).
+        split_epoch: The number of AdamW epochs that ran, the position of
+            the switch on the history's epoch axis.
         top: Anchor the ``L-BFGS`` caption to the top of the axis when
             ``True``, otherwise to the bottom. Call after the series are
             plotted so the axis limits are already final.

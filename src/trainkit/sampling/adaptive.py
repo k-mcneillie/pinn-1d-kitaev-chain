@@ -28,6 +28,8 @@ class AdaptiveSampler(Sampler, Callback):
         residual_fn: Pointwise residual, ``(model, mu) -> residual`` with
             ``mu`` of shape ``(n, 1)`` and ``residual`` of shape ``(n,)``.
         config: Refinement settings.
+        domain: The ``(low, high)`` clamp of the jittered hot points:
+            ``config.domain``, or the span of ``regions`` when that is ``None``.
     """
 
     def __init__(
@@ -48,6 +50,9 @@ class AdaptiveSampler(Sampler, Callback):
         self.base = MuSampler(regions)
         self.residual_fn = residual_fn
         self.config = config or AdaptiveConfig()
+        self.domain = (
+            self.base.span if self.config.domain is None else self.config.domain
+        )
         self._hot: Tensor | None = None
 
     def sample(self, n: int) -> Tensor:
@@ -69,7 +74,7 @@ class AdaptiveSampler(Sampler, Callback):
         picks = torch.randint(0, self._hot.shape[0], (n_adaptive,))
         hot = self._hot[picks].unsqueeze(-1)
         hot = hot + cfg.jitter * torch.randn(n_adaptive, 1)
-        hot = hot.clamp(cfg.domain[0], cfg.domain[1])
+        hot = hot.clamp(*self.domain)
 
         parts = [hot]
         if n_base > 0:
@@ -118,14 +123,16 @@ class AdaptiveSampler(Sampler, Callback):
 if __name__ == "__main__":
     torch.manual_seed(0)
     # A stand-in residual that grows with mu, so refinement should pull the
-    # batch towards mu = 4.
+    # batch towards mu = 4; the clamp defaults to the regions' span, [0, 4].
     sampler = AdaptiveSampler(
         [SamplingRegion(0.0, 4.0, 1.0)],
         residual_fn=lambda _model, mu: mu.squeeze(-1) ** 2,
-        config=AdaptiveConfig(refine_every=1, candidate_pool=400, domain=(0.0, 4.0)),
+        config=AdaptiveConfig(refine_every=1, candidate_pool=400),
     )
     before = sampler.sample(1000).mean().item()
     sampler.on_epoch_end(1, torch.nn.Linear(1, 1), TrainingHistory())
-    after = sampler.sample(1000).mean().item()
+    batch = sampler.sample(1000)
+    after = batch.mean().item()
     print(f"mean mu before refinement {before:.2f}, after {after:.2f}")
     assert after > before + 0.5  # half the batch now sits near mu in [3, 4]
+    assert sampler.domain == (0.0, 4.0) and batch.max() <= 4.0

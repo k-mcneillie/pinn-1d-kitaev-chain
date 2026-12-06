@@ -14,7 +14,7 @@ def test_adaptive_config_defaults() -> None:
     assert config.keep_fraction == 0.25
     assert config.adaptive_fraction == 0.5
     assert config.jitter == 0.05
-    assert config.domain == (0.05, 4.0)
+    assert config.domain is None  # the sampler's regions' span
 
 
 @pytest.mark.parametrize(

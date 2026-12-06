@@ -301,6 +301,8 @@ def test_fit_start_epoch_offsets_the_loop_and_final_epoch_log(
     log_text = _read_log(session)
     assert "Epoch 0012" in log_text
     assert "Epoch 0003" not in log_text
+    # The history numbers each row it records with the epoch that ran.
+    assert trainer.history["epoch"] == [10.0, 11.0, 12.0]
 
 
 def test_fit_early_stopping_triggers_and_breaks(
