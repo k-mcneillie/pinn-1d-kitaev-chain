@@ -1,0 +1,96 @@
+"""Tests for siren_spectrum.presets: the full-SVD preset and its smoke copy."""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+
+from kitaev import EigenpairModel, FigureSpec, Problem
+from siren_spectrum import (
+    ChiralFullToBdGAdapter,
+    ChiralSVD,
+    ChiralSVDLoss,
+    SirenPINNChiralFull,
+    SpectrumEvaluationProbe,
+)
+from trainkit import LoaderConfig, Preset, TwoPhaseConfig
+
+
+class _Quiet:
+    def info(self, message: str) -> None:
+        del message
+
+
+def test_the_preset_builds_its_matched_parts() -> None:
+    problem = Problem(n_sites=6)
+    preset = ChiralSVD(problem, sigma_source="rayleigh", hidden_features=16)
+    assert isinstance(preset, Preset) and preset.name == "chiral_svd"
+    assert preset.problem is problem and isinstance(preset.figures, FigureSpec)
+    model = preset.build_model()
+    assert isinstance(model, SirenPINNChiralFull) and model.n_sites == 6
+    assert model.sigma_source == "rayleigh" and model.head_s is None
+    adapter = preset.adapt(model)
+    assert isinstance(adapter, ChiralFullToBdGAdapter)
+    assert isinstance(adapter, EigenpairModel)
+    energy, psi = adapter(torch.linspace(0.1, 3.0, 5)[:, None])
+    assert energy.shape == (5, 1) and psi.shape == (5, 12)
+
+
+def test_the_defaults_are_the_scripts() -> None:
+    preset = ChiralSVD()
+    two_phase, trainer = preset.two_phase, preset.trainer
+    assert (two_phase.adam_epochs, two_phase.lbfgs_epochs) == (3000, 300)
+    assert (two_phase.lbfgs_max_iter, two_phase.lbfgs_history_size) == (25, 20)
+    assert two_phase.adam_lr == 8e-4 and two_phase.adam_weight_decay == 1e-6
+    assert trainer.restore_best and trainer.patience is None
+    assert trainer.print_freq == 2000 and trainer.grad_clip_norm == 1.0
+    assert preset.loaders == LoaderConfig()
+    assert preset.regions[0].low == 0.05 and preset.probe_every == 50
+    assert preset.figures.component_keys == ("svd",)
+    assert preset.figures.fsm_floor_factor == 0.0 and preset.figures.structural_fold
+
+
+def test_the_loss_carries_the_presets_options() -> None:
+    preset = ChiralSVD(
+        gauge_weight=1e-3,
+        reweight_eps=1e-2,
+        curriculum_triples=2,
+        curriculum_hold=7,
+        curriculum_ramp=9,
+    )
+    loss = preset.build_loss(TwoPhaseConfig())
+    assert isinstance(loss, ChiralSVDLoss) and loss.problem is preset.problem
+    assert (loss.gauge_weight, loss.reweight_eps) == (1e-3, 1e-2)
+    assert (loss.curriculum_triples, loss.curriculum_hold) == (2, 7)
+    assert loss.curriculum_ramp == 9
+
+
+def test_the_loaders_sample_from_five_hundredths_of_t() -> None:
+    config = LoaderConfig(batch_size=32, steps_per_epoch=3, val_size=16, lbfgs_size=64)
+    loaders = ChiralSVD().build_loaders(config)
+    batches = list(loaders.train)
+    assert len(batches) == 3 and batches[0][0].shape == (32, 1)
+    assert next(iter(loaders.val))[0].shape == (16, 1)
+    lbfgs = next(iter(loaders.lbfgs_train))[0]
+    assert lbfgs.shape == (64, 1) and float(lbfgs.min()) >= 0.05
+    assert loaders.unlabeled is None
+
+
+def test_the_probe_scores_the_whole_spectrum_on_the_presets_grid() -> None:
+    preset = ChiralSVD(Problem(n_sites=4), probe_every=7)
+    (probe,) = preset.build_callbacks(_Quiet())
+    assert isinstance(probe, SpectrumEvaluationProbe)
+    assert probe.every == 7 and probe.problem is preset.problem
+    np.testing.assert_array_equal(probe.mu_grid, preset.mu_grid)
+    spectrum = probe.spectrum(preset.build_model(), torch.zeros(3, 1))
+    assert spectrum.shape == (3, 8)
+
+
+def test_smoke_matches_the_scripts_smoke_budget() -> None:
+    full = ChiralSVD(gauge_weight=1e-3)
+    smoke = full.smoke()
+    assert (smoke.two_phase.adam_epochs, smoke.two_phase.lbfgs_epochs) == (40, 5)
+    assert smoke.two_phase.lbfgs_max_iter == 25
+    assert (smoke.curriculum_hold, smoke.curriculum_ramp) == (5, 10)
+    assert smoke.probe_every == 2 and smoke.gauge_weight == 1e-3
+    assert smoke.loaders == full.loaders and full.two_phase.adam_epochs == 3000

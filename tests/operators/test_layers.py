@@ -7,13 +7,7 @@ import math
 import pytest
 import torch
 
-from kitaev.operators import (
-    ChannelMLP,
-    FNOBlock1d,
-    FNOStack1d,
-    SoftGating,
-    SpectralConv1d,
-)
+from operators import ChannelMLP, FNOBlock1d, FNOStack1d, SoftGating, SpectralConv1d
 
 
 def _dense_spectral_reference(layer: SpectralConv1d, x: torch.Tensor) -> torch.Tensor:

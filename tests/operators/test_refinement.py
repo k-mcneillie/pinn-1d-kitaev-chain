@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from kitaev.analytical import chiral_block_batched
-from kitaev.operators import (
+from operators import (
     augmented_block,
     exact_singular_pair,
     folded_energy,
@@ -16,8 +16,8 @@ from kitaev.operators import (
 )
 
 
-def _exact(mu: float, delta: float, n_sites: int):
-    params = make_params(torch.tensor([mu], dtype=torch.float64), delta, n_sites)
+def _exact(mu: float, pairing: float, n_sites: int):
+    params = make_params(torch.tensor([mu], dtype=torch.float64), pairing, n_sites)
     sigma, uv = exact_singular_pair(params)
     h_batch = chiral_block_batched(params[:, :1], n_sites, 1.0, params[:, 1:2])
     return params, sigma, uv[:, :n_sites], uv[:, n_sites:], h_batch

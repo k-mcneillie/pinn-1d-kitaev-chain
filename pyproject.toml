@@ -8,11 +8,13 @@ version = "0.1.0"
 description = "This repo contains the code and experiments for solving the 1D Kitaev chain through semi-supervised and unsupervised methods."
 readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
 authors = [
-    { name = "Konner McNeillie", email = "john.doe@example.com" }
+    { name = "Konner McNeillie" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 
@@ -35,6 +37,7 @@ dev = [
     "pytest-cov>=5.0.0",
     "ruff>=0.3.0",
     "mypy>=1.9.0",
+    "import-linter>=2",
 ]
 
 [tool.setuptools.packages.find]
@@ -80,6 +83,9 @@ line-length = 88
 target-version = "py312"
 
 [tool.ruff.lint]
+preview = true
+# Preview rules apply only when named, so the stable rules do not change.
+explicit-preview-rules = true
 select = [
     "E",   # Error
     "F",   # Pyflakes
@@ -91,9 +97,31 @@ select = [
     "N",   # PEP 8 naming
     "SIM", # Flake8-simplify
     "ARG", # Unused arguments
+    "D",   # pydocstyle, Google convention
+    "D401", # imperative summary
+    "DOC201", # Returns: section present
+    "DOC402", # Yields: section present
+    "DOC501", # Raises: section names each raised exception
 ]
 # N803/N806: the physics keeps its upper-case names (H_base, H_mu_diag, Xi).
 ignore = ["N806", "N803"]
+
+[tool.ruff.lint.isort]
+# One header rule for every module (I002 adds the import where it is missing).
+required-imports = ["from __future__ import annotations"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# DOC is a separate rule family (pydoclint), so it is named beside D.
+"tests/**" = ["D", "DOC"]
+# Notebook helpers are cell-local: no docstring checks, no required import.
+"notebooks/**" = ["D", "DOC", "I002"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Problem is a frozen dataclass, so one shared default instance is safe.
+extend-immutable-calls = ["kitaev.Problem", "kitaev.problem.Problem"]
 
 [tool.ruff.format]
 quote-style = "double"

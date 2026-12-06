@@ -10,10 +10,9 @@ import torch
 from accelerate import Accelerator
 from sesh import Session
 
-from kitaev.analytical import bdg_operator_split, chiral_block_batched
-from kitaev.data.sampling_region import SamplingRegion
-from kitaev.models import SirenPINNChiral
-from kitaev.operators import (
+from kitaev import Problem
+from kitaev.analytical import chiral_block_batched
+from operators import (
     ChiralDeepONet,
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
@@ -24,13 +23,12 @@ from kitaev.operators import (
     OperatorScorer,
     exact_singular_pair,
     make_params,
-    operator_dataloader,
     split_params,
     summarise_by_band,
 )
-from kitaev.training import TrainerConfig, UnifiedTrainer
-from kitaev.training.loss import ChiralFSMLoss
-from kitaev.training.utils import TrainingHistory
+from siren_lowest import ChiralFSMLoss, SirenPINNChiral
+from trainkit import TrainerConfig, TrainingHistory, UnifiedTrainer
+from trainkit.sampling import SamplingRegion, stream
 
 
 class _ExactOperator(torch.nn.Module):
@@ -73,9 +71,9 @@ class _MixedOperator(torch.nn.Module):
         self.dummy = torch.nn.Parameter(torch.zeros(1))
 
     def forward(self, params: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        mu, delta, n_sites = split_params(params)
+        mu, pairing, n_sites = split_params(params)
         left, _, right_t = torch.linalg.svd(
-            chiral_block_batched(mu, n_sites, 1.0, delta)
+            chiral_block_batched(mu, n_sites, 1.0, pairing)
         )
         u = 0.6 * left[:, :, -1] + 0.8 * left[:, :, -2]
         v = 0.6 * right_t[:, -1] + 0.8 * right_t[:, -2]
@@ -83,28 +81,28 @@ class _MixedOperator(torch.nn.Module):
 
 
 class _FixedChainAdapter(torch.nn.Module):
-    """Presents a fixed-N chiral PINN as an operator on its own (N, delta)."""
+    """Presents a fixed-N chiral PINN as an operator on its own (N, pairing)."""
 
     def __init__(self, model: SirenPINNChiral) -> None:
         super().__init__()
         self.model = model
 
     def forward(self, params: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        mu, _delta, _n = split_params(params)
+        mu, _pairing, _n = split_params(params)
         return self.model(mu)
 
 
 def test_physics_loss_matches_chiral_fsm_loss_up_to_n():
-    """At fixed (N, delta) the operator loss is N times ChiralFSMLoss."""
+    """At fixed (N, pairing) the operator loss is N times ChiralFSMLoss."""
     torch.manual_seed(0)
-    n_sites, delta = 7, 0.5
+    n_sites, pairing = 7, 0.5
     model = SirenPINNChiral(n_sites=n_sites)
     mu = torch.rand(32, 1) * 4.0
-    reference, _ = ChiralFSMLoss(n_sites=n_sites, pairing=delta)(
-        model, mu, None, None, None, 1
+    reference, _ = ChiralFSMLoss(Problem(n_sites=n_sites, pairing=pairing))(
+        model, (mu,), 1
     )
     operator, metrics = ChiralOperatorFSMLoss()(
-        _FixedChainAdapter(model), make_params(mu, delta, n_sites), None, None, None, 1
+        _FixedChainAdapter(model), (make_params(mu, pairing, n_sites),), 1
     )
     assert operator.item() == pytest.approx(n_sites * reference.item(), rel=1e-5)
     assert set(metrics) == {"fsm", "var", "lam_mean"}
@@ -114,7 +112,7 @@ def test_physics_loss_floor_is_twice_sigma_squared():
     """At the exact pair loss_var vanishes and loss_fsm = 2 <sigma_1^2>."""
     params = make_params(torch.linspace(0.1, 3.9, 16), 0.35, 9)
     sigma, _ = exact_singular_pair(params)
-    _, metrics = ChiralOperatorFSMLoss()(_ExactOperator(), params, None, None, None, 1)
+    _, metrics = ChiralOperatorFSMLoss()(_ExactOperator(), (params,), 1)
     assert metrics["var"] < 1e-10
     assert metrics["fsm"] == pytest.approx(2.0 * (sigma**2).mean().item(), rel=1e-5)
 
@@ -125,14 +123,7 @@ def test_supervised_loss_vanishes_at_labels_under_both_gauges(branch):
     params = make_params(torch.linspace(0.1, 3.9, 12), 0.6, 8)
     sigma, uv = exact_singular_pair(params)
     loss, metrics = ChiralOperatorSupervisedLoss()(
-        _ExactOperator(branch),
-        params,
-        None,
-        None,
-        None,
-        1,
-        energy_batch=sigma,
-        psi_batch=-uv,
+        _ExactOperator(branch), (params, sigma, -uv), 1
     )
     assert loss.item() < 1e-10
     assert metrics["sigma_mae"] < 1e-5
@@ -142,7 +133,7 @@ def test_supervised_loss_requires_labels():
     """Calling the supervised loss without labels is an error."""
     params = make_params(torch.tensor([1.0]), 0.5, 4)
     with pytest.raises(ValueError):
-        ChiralOperatorSupervisedLoss()(_ExactOperator(), params, None, None, None, 1)
+        ChiralOperatorSupervisedLoss()(_ExactOperator(), (params,), 1)
 
 
 def test_scorer_is_exact_on_the_exact_operator():
@@ -190,7 +181,7 @@ def test_operator_trains_through_unified_trainer(tmp_path: Path, supervised: boo
         labels=supervised,
         label_pool_size=64,
     )
-    loader = operator_dataloader(sampler, batch_size=16, steps_per_epoch=2)
+    loader = stream(sampler, batch_size=16, steps_per_epoch=2)
     model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
     loss_fn = ChiralOperatorSupervisedLoss() if supervised else ChiralOperatorFSMLoss()
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3)
@@ -202,8 +193,7 @@ def test_operator_trains_through_unified_trainer(tmp_path: Path, supervised: boo
         optimiser,
         config=TrainerConfig(epochs=2, print_freq=1, restore_best=False),
     )
-    operators = [op.to(accelerator.device) for op in bdg_operator_split(5, 1.0, 0.5)]
-    trainer.fit(loader, *operators)
+    trainer.fit(loader)
     series = trainer.history.as_dict()
     assert len(series["train_loss"]) == 2
     assert ("train_data" in series) is supervised
@@ -236,9 +226,9 @@ def test_refinement_loss_is_the_functional_during_warm_up():
     torch.manual_seed(0)
     model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
     params = make_params(torch.linspace(0.1, 3.9, 16), 0.5, 9)
-    functional, _ = ChiralOperatorFSMLoss()(model, params, None, None, None, 1)
+    functional, _ = ChiralOperatorFSMLoss()(model, (params,), 1)
     loss_fn = ChiralOperatorRefinementLoss(warmup_epochs=3)
-    total, metrics = loss_fn(model, params, None, None, None, 3)
+    total, metrics = loss_fn(model, (params,), 3)
     assert total.item() == pytest.approx(functional.item())
     assert metrics["ref"] == 0.0 and metrics["ref_accepted"] == 0.0
 
@@ -246,9 +236,7 @@ def test_refinement_loss_is_the_functional_during_warm_up():
 def test_refinement_loss_vanishes_at_the_exact_pair():
     """At the exact pair the refined target is the pair itself."""
     params = make_params(torch.linspace(0.1, 3.9, 16, dtype=torch.float64), 0.5, 9)
-    _, metrics = ChiralOperatorRefinementLoss()(
-        _ExactOperator(), params, None, None, None, 1
-    )
+    _, metrics = ChiralOperatorRefinementLoss()(_ExactOperator(), (params,), 1)
     assert metrics["ref"] < 1e-20
     assert metrics["ref_accepted"] == 1.0
 
@@ -258,9 +246,7 @@ def test_refinement_loss_gives_a_gradient():
     torch.manual_seed(0)
     model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
     params = make_params(torch.linspace(0.1, 3.9, 16), 0.5, 9)
-    total, metrics = ChiralOperatorRefinementLoss(weight=1.0)(
-        model, params, None, None, None, 1
-    )
+    total, metrics = ChiralOperatorRefinementLoss(weight=1.0)(model, (params,), 1)
     total.backward()
     grads = [p.grad for p in model.parameters() if p.grad is not None]
     assert metrics["ref"] > 0.0
@@ -270,11 +256,9 @@ def test_refinement_loss_gives_a_gradient():
 def test_refinement_guard_rejects_a_jump_to_a_larger_pair():
     """A prediction refined onto sigma_2 raises the folded energy and is dropped."""
     params = make_params(torch.tensor([3.0, 3.5], dtype=torch.float64), 0.5, 8)
-    functional, _ = ChiralOperatorFSMLoss()(
-        _MixedOperator(), params, None, None, None, 1
-    )
+    functional, _ = ChiralOperatorFSMLoss()(_MixedOperator(), (params,), 1)
     total, metrics = ChiralOperatorRefinementLoss(steps=3)(
-        _MixedOperator(), params, None, None, None, 1
+        _MixedOperator(), (params,), 1
     )
     assert metrics["ref_accepted"] == 0.0
     assert total.item() == pytest.approx(functional.item())

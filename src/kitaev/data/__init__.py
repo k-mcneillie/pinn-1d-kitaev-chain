@@ -1,8 +1,7 @@
-# src/kitaev/data/__init__.py
-from .generators.supervised import SupervisedKitaevDataset
-from .generators.unsupervised import UnsupervisedMuGenerator
+"""Labelled datasets from exact diagonalisation."""
 
-__all__ = [
-    "SupervisedKitaevDataset",
-    "UnsupervisedMuGenerator",
-]
+from __future__ import annotations
+
+from .supervised import SupervisedKitaevDataset
+
+__all__ = ["SupervisedKitaevDataset"]

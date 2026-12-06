@@ -1,0 +1,50 @@
+[importlinter]
+root_packages =
+    kitaev
+    trainkit
+    siren_lowest
+    siren_spectrum
+    operators
+    analysis
+
+[importlinter:contract:core-imports-nothing-above-it]
+name = kitaev imports no trainer, thread or analysis
+type = forbidden
+source_modules = kitaev
+forbidden_modules =
+    trainkit
+    siren_lowest
+    siren_spectrum
+    operators
+    analysis
+
+[importlinter:contract:trainkit-is-generic]
+name = trainkit imports nothing from the project
+type = forbidden
+source_modules = trainkit
+forbidden_modules =
+    kitaev
+    siren_lowest
+    siren_spectrum
+    operators
+    analysis
+
+[importlinter:contract:threads-are-independent]
+name = threads do not import each other
+type = independence
+modules =
+    siren_lowest
+    siren_spectrum
+    operators
+
+[importlinter:contract:nothing-imports-analysis]
+name = analysis sits on top
+type = forbidden
+source_modules =
+    kitaev
+    trainkit
+    siren_lowest
+    siren_spectrum
+    operators
+forbidden_modules =
+    analysis

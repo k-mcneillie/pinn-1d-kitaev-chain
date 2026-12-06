@@ -1,0 +1,115 @@
+"""Cross-seed dispersion of a model's predictions, as a function of ``mu``.
+
+See README.md, Design notes: Seed dispersion.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+import numpy.typing as npt
+import torch
+
+from analysis.visualisation.evaluation import model_dtype
+from kitaev.analytical import KitaevChainHamiltonian, edge_weight
+
+
+@dataclass
+class SeedDispersion:
+    """Standard deviation of a model's predictions across seeds, vs ``mu``.
+
+    The energy and edge-weight spreads are gauge-invariant; the raw
+    per-site ``density_std`` is not, inside the topological phase (see the
+    module docstring).
+
+    Attributes:
+        mu: The chemical-potential grid, shape ``(n_points,)``.
+        energy_std: Std across seeds of ``|E_pred(mu)|`` at each ``mu``.
+        density_std_mean: Std across seeds of the raw per-site probability
+            density, averaged over sites, at each ``mu``. Gauge-dependent
+            for ``|mu| < 2t``.
+        density_std_max: The same std, taken at the site where it is
+            largest, at each ``mu``.
+        edge_weight_std: Std across seeds of the combined edge weight at
+            each ``mu``.
+        n_seeds: Number of seeds the statistics were taken over.
+        transition: The topological transition, ``2 * hopping``.
+    """
+
+    mu: npt.NDArray[np.float64]
+    energy_std: npt.NDArray[np.float64]
+    density_std_mean: npt.NDArray[np.float64]
+    density_std_max: npt.NDArray[np.float64]
+    edge_weight_std: npt.NDArray[np.float64]
+    n_seeds: int
+    transition: float
+
+
+def sweep_seed_dispersion(
+    adapters: Sequence[torch.nn.Module],
+    hamiltonian: KitaevChainHamiltonian,
+    mu_grid: npt.NDArray[np.float64],
+    *,
+    device: torch.device | str = "cpu",
+    n_edge_sites: int = 2,
+) -> SeedDispersion:
+    """Measure how far one model's predictions move across seeds.
+
+    Each adapter is evaluated once over ``mu_grid``. The gauge-invariant
+    observables are stacked over seeds and their per-``mu`` standard
+    deviation is returned.
+
+    Args:
+        adapters: One trained ``(E, psi)`` model (or adapter) per seed,
+            all of the same architecture. At least two are needed for a
+            meaningful spread.
+        hamiltonian: The Hamiltonian the models were trained against, used
+            only for its site count and hopping.
+        mu_grid: 1D array of chemical-potential values.
+        device: Device for the forward passes.
+        n_edge_sites: Sites counted at each end of the chain for the edge
+            weight.
+
+    Returns:
+        The populated :class:`SeedDispersion`.
+
+    Raises:
+        ValueError: If fewer than two adapters are supplied.
+    """
+    if len(adapters) < 2:
+        raise ValueError("need at least two seeds to measure dispersion")
+
+    mu_grid = np.asarray(mu_grid, dtype=float)
+
+    energies = []
+    densities = []
+    edge_weights = []
+    for adapter in adapters:
+        adapter.to(device).eval()
+        mu_tensor = torch.tensor(
+            mu_grid[:, None], dtype=model_dtype(adapter), device=device
+        )
+        with torch.no_grad():
+            e_pred, psi_pred = adapter(mu_tensor)
+        psi = psi_pred.detach().cpu().numpy()  # (n_mu, 2N)
+        energies.append(np.abs(e_pred.detach().cpu().numpy().reshape(-1)))
+        densities.append(psi**2)
+        edge_weights.append(edge_weight(psi, n_edge_sites))
+
+    energy_stack = np.stack(energies)  # (n_seed, n_mu)
+    density_stack = np.stack(densities)  # (n_seed, n_mu, 2N)
+    edge_stack = np.stack(edge_weights)  # (n_seed, n_mu)
+
+    density_std = density_stack.std(axis=0)  # (n_mu, 2N)
+
+    return SeedDispersion(
+        mu=mu_grid,
+        energy_std=energy_stack.std(axis=0),
+        density_std_mean=density_std.mean(axis=1),
+        density_std_max=density_std.max(axis=1),
+        edge_weight_std=edge_stack.std(axis=0),
+        n_seeds=len(adapters),
+        transition=2.0 * hamiltonian.hopping,
+    )
