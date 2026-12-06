@@ -73,9 +73,10 @@ class Run[P: Preset]:
 
     @property
     def split_epoch(self) -> int:
-        """The planned last AdamW epoch; the L-BFGS phase is numbered from the next.
+        """The number of AdamW epochs that ran: the hand-over on the history's axis.
 
-        It is the hand-over in the history too unless early stopping cut the
-        AdamW phase short.
+        Below ``two_phase.adam_epochs`` when early stopping cut the AdamW phase
+        short. See README.md, Design notes: Run.
         """
-        return self.two_phase.adam_epochs
+        planned = self.two_phase.adam_epochs
+        return sum(epoch <= planned for epoch in self.history["epoch"])

@@ -20,7 +20,8 @@ class AdaptiveConfig:
             in ``[0, 1]``.
         jitter: Standard deviation of the Gaussian noise added to a hot point
             when it is resampled.
-        domain: ``(low, high)`` clamp applied to the jittered hot points.
+        domain: ``(low, high)`` clamp applied to the jittered hot points, or
+            ``None`` to clamp to the span of the sampler's regions.
     """
 
     refine_every: int = 200
@@ -28,7 +29,7 @@ class AdaptiveConfig:
     keep_fraction: float = 0.25
     adaptive_fraction: float = 0.5
     jitter: float = 0.05
-    domain: tuple[float, float] = (0.05, 4.0)
+    domain: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         """Check that both fractions lie in their ranges.

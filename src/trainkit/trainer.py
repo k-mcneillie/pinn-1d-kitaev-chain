@@ -28,7 +28,7 @@ class UnifiedTrainer:
     See README.md, Design notes: UnifiedTrainer.
 
     Attributes:
-        history: Per-epoch metric history for the run.
+        history: Per-epoch history: ``epoch`` and the ``train_*``, ``val_*`` means.
         model: The (accelerate-wrapped) model being trained.
     """
 
@@ -102,9 +102,7 @@ class UnifiedTrainer:
             ``config.restore_best`` is set and validation ran, otherwise
             the final-epoch state.
         """
-        self.session.info(
-            f"--- Starting training ({self.loss_fn.__class__.__name__}) ---"
-        )
+        self.session.info(f"--- Starting training ({type(self.loss_fn).__name__}) ---")
         start_time = time.time()
 
         train_loader = self.accelerator.prepare(train_loader)
@@ -132,6 +130,7 @@ class UnifiedTrainer:
                 epoch=epoch,
                 unlabeled_cycle=train_unlabeled_cycle,
             )
+            self.history.record("epoch", float(epoch))
             self._record("train", train_metrics)
 
             if self.scheduler is not None:

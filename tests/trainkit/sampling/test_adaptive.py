@@ -83,3 +83,33 @@ def test_adaptive_draw_mixes_and_clamps_after_refinement() -> None:
     assert batch.shape == (80, 1)
     assert batch.min() >= 0.0
     assert batch.max() <= 4.0
+
+
+def test_the_default_clamp_is_the_span_of_the_regions() -> None:
+    """A two-sided mixture keeps its negative hot points: no clamp at mu = 0.05."""
+    torch.manual_seed(0)
+    sampler = AdaptiveSampler(
+        (SamplingRegion(-4.0, 4.0, 1.0), SamplingRegion(-2.6, -1.7, 1.5)),
+        lambda _model, mu: -mu.squeeze(-1),  # largest at the negative end
+        AdaptiveConfig(refine_every=1, candidate_pool=400, adaptive_fraction=1.0),
+    )
+    assert sampler.domain == (-4.0, 4.0)
+    sampler.on_epoch_end(1, torch.nn.Linear(1, 1), None)
+    batch = sampler.sample(200)
+    assert batch.max() < 0.0 and batch.min() >= -4.0
+
+
+def test_an_explicit_domain_overrides_the_span() -> None:
+    torch.manual_seed(0)
+    sampler = AdaptiveSampler(
+        (SamplingRegion(-4.0, 4.0, 1.0),),
+        lambda _model, mu: -mu.squeeze(-1),
+        AdaptiveConfig(
+            refine_every=1,
+            candidate_pool=400,
+            adaptive_fraction=1.0,
+            domain=(0.05, 4.0),
+        ),
+    )
+    sampler.on_epoch_end(1, torch.nn.Linear(1, 1), None)
+    assert torch.all(sampler.sample(200) == 0.05)

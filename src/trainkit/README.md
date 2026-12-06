@@ -115,6 +115,14 @@ from 1, so an epoch-keyed loss schedule such as `SemiSupervisedFSMLoss`'s
 `physics_weight` anneal keeps the value it had reached at the AdamW
 hand-over instead of resetting.
 
+If `patience` stops the AdamW phase early, the L-BFGS phase still counts
+from `adam_epochs + 1`, so it optimises the objective the schedule reaches at
+the end of its planned budget, and the epoch numbers skip the epochs AdamW
+did not run. The concatenated history has no gap: its axis is the epochs
+that ran. Each history row carries its epoch number (the `epoch` series), so
+`Run.split_epoch` counts the rows at or below `adam_epochs` to place the
+hand-over on that axis.
+
 L-BFGS builds its inverse-Hessian estimate from gradient differences across
 steps and is destabilised when each step sees a freshly drawn batch (as
 `trainkit.sampling.stream` produces). `lbfgs_train_loader` therefore takes a
@@ -139,6 +147,12 @@ second phase while dropping the streaming sampler that came with
 A thin wrapper around `dict[str, list[float]]` rather than a bare
 dictionary of lists inline in the trainer, so the "append, creating the list
 on first use" pattern lives in one place.
+
+`UnifiedTrainer` records one row per epoch that ran: `epoch`, the epoch
+number (from `start_epoch`), then the `train_*` averages and, with a
+validation loader, the `val_*` ones. The series are aligned by position, and
+the `epoch` series maps a position to the number the loss and the callbacks
+saw, which differ once an early stop leaves a gap between the two phases.
 
 ### EarlyStopping
 

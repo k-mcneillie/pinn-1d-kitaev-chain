@@ -111,6 +111,9 @@ always has exactly $n$ rows. Each region is sampled uniformly, and the
 concatenated batch is shuffled so that a consumer sees a mixed batch rather
 than one ordered by region. Tensors are created on the CPU in the default
 dtype (`trainkit.preset.default_dtype` relies on that for float64 runs).
+`span` is `(min low, max high)` over the regions, the smallest interval
+holding the mixture; the adaptive sampler clamps to it, and the experiment cards print it as the
+training domain.
 
 ### frozen and stream
 
@@ -197,4 +200,12 @@ sampler = AdaptiveSampler(
 | `keep_fraction` | 0.25 | share of candidates kept as hot points, in $(0, 1]$ |
 | `adaptive_fraction` | 0.5 | share of each batch drawn near hot points, in $[0, 1]$ |
 | `jitter` | 0.05 | standard deviation of the noise on a resampled hot point |
-| `domain` | (0.05, 4.0) | clamp for jittered hot points: the chiral half domain |
+| `domain` | `None` | clamp for jittered hot points; `None` is the span of `regions` |
+
+The clamp keeps a jittered hot point inside the mixture it was drawn from,
+so by default it is `MuSampler.span`, the least `low` and greatest `high` of
+the regions: `[0.01, 4]` for the folded models' `HALF_REGIONS` and
+`[-4, 4]` for the two-sided `FULL_REGIONS`. A fixed default, such as the
+earlier `(0.05, 4.0)`, would clamp every negative `mu` of a two-sided mixture
+onto `0.05` and pile half the hot points there. Pass an explicit `domain`
+only to clamp more tightly than the regions.

@@ -82,7 +82,7 @@ class FigureRun(Protocol):
         session: The run's session; its ``path`` places the default directory.
         device: The device the model is on.
         seed: The run's seed.
-        split_epoch: The last AdamW epoch.
+        split_epoch: The number of AdamW epochs that ran.
     """
 
     @property
@@ -117,7 +117,7 @@ class FigureRun(Protocol):
 
     @property
     def split_epoch(self) -> int:
-        """The last AdamW epoch."""
+        """The number of AdamW epochs that ran."""
         ...
 
 

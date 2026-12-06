@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import _card_payloads as payloads
@@ -105,6 +106,24 @@ def test_every_card_gets_its_own_sub_folder(monkeypatch: pytest.MonkeyPatch) -> 
     chiral = model_cards["chiral"]["training_metadata"]
     assert semi["dataset_card"][0] == "kitaev-labelled-full-domain"  # type: ignore[index]
     assert chiral["dataset_card"] == "kitaev-collocation-half-domain"  # type: ignore[index]
+
+
+def test_the_collocation_cards_read_their_domain_off_the_regions() -> None:
+    session = _Recorder()
+    presets = study_presets(smoke=True)
+    log_dataset_cards(session, presets, adam_epochs=6)  # type: ignore[arg-type]
+    shifted = {
+        **presets,
+        "structural_nambu": replace(presets["structural_nambu"], regions=REGIONS),
+    }
+    log_dataset_cards(session, shifted, adam_epochs=6)  # type: ignore[arg-type]
+
+    domains = [
+        str(card["parameters"]["domain"]).split("  (")[0]  # type: ignore[index]
+        for card in session.cards
+        if str(card["name"]).startswith("kitaev-collocation")
+    ]
+    assert domains == ["[0.01, 4] t", "[-4, 4] t", "[0.05, 4] t", "[-4, 4] t"]
 
 
 def test_optimiser_metadata_reads_the_schedule() -> None:

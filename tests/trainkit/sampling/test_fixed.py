@@ -91,3 +91,14 @@ def test_sample_stays_within_overlapping_regions():
     assert batch.shape == (2000, 1)
     assert batch.min() >= 0.05
     assert batch.max() < 4.0
+
+
+def test_span_is_the_least_low_and_the_greatest_high() -> None:
+    sampler = MuSampler(
+        [
+            SamplingRegion(low=1.7, high=2.6, weight=1.5),
+            SamplingRegion(low=0.01, high=4.0, weight=1.0),
+            SamplingRegion(low=-2.6, high=-1.7, weight=1.5),
+        ]
+    )
+    assert sampler.span == (-2.6, 4.0)

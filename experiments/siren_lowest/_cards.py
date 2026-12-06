@@ -21,6 +21,7 @@ from sesh import Session
 from siren_lowest import EigenpairPreset, SemiSupervised
 from trainkit import describe_environment
 from trainkit.preset import default_dtype
+from trainkit.sampling import MuSampler
 
 __all__ = ["STANDARD_FIGURES", "log_dataset_cards", "log_model_card"]
 
@@ -59,31 +60,32 @@ def log_dataset_cards(
         ),
         "evaluation_grid": eval_grid_metadata(),
     }
-    for slug, regions, loaders, domain, blurb in (
+    for slug, regions, loaders, domain_note, blurb in (
         (
             "kitaev-collocation-half-domain",
             half.regions,
             half.loaders,
-            "[0.05, 4] t  (folded models; mu < 0 is the exact structural image)",
+            "(folded models; mu < 0 is the exact structural image)",
             "SirenPINNChiral and SirenPINNNambuFolded train on the folded half-domain.",
         ),
         (
             "kitaev-collocation-full-domain",
             full.regions,
             full.loaders,
-            "[-4, 4] t  (two-sided models with no mu-fold)",
+            "(two-sided models with no mu-fold)",
             "Mirror of the half-domain mixture for the two-sided models "
             "(SirenPINN, including the semi-supervised model's label-free "
             "stream), which have no structural fold; batch doubled to match "
             "collocation density.",
         ),
     ):
+        low, high = MuSampler(regions).span
         session.log_dataset_card(
             name=slug,
             sub_folder=f"data_artifacts/{slug}",
             parameters={
                 **shared,
-                "domain": domain,
+                "domain": f"[{low:g}, {high:g}] t  {domain_note}",
                 "train_sampler": sampling_metadata(
                     regions,
                     batch_size=loaders.batch_size,
