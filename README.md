@@ -1,6 +1,9 @@
 # Physics-Informed Neural Eigensolvers for the 1-D Kitaev Chain
 
 [![CI](https://github.com/k-mcneillie/pinn-1d-kitaev-chain/actions/workflows/ci.yml/badge.svg)](https://github.com/k-mcneillie/pinn-1d-kitaev-chain/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/downloads/)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/types-mypy-blue)](https://mypy-lang.org/)
 
 A physics-informed neural network (PINN) [3, 4] learns the map from the chemical
 potential $\mu$ to the lowest Bogoliubov–de Gennes (BdG) eigenpair of the
