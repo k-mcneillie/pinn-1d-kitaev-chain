@@ -71,7 +71,7 @@ Two bases are compared.
 - `"nambu"` uses the full `2N x 2N` BdG Hamiltonian `H(mu)`. The
   residual operator is `H(mu) - E I` with `E` the target eigenvalue, so
   its singular values are `|E_k - E|` over the whole spectrum.
-- `"chiral"` uses the `N x N` bidiagonal block `h(mu)`. The relevant
+- `"chiral"` uses the `N x N` tridiagonal block `h(mu)`. The relevant
   gaps are `|sigma_k - sigma_1|` between the singular values, with
   `sigma_1` the smallest.
 

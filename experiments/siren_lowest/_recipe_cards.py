@@ -64,8 +64,8 @@ CARDS: dict[str, ModelCard] = {
             "2D near-zero Majorana manifold (tie-breaking term ~ lambda_1^2 ~ "
             "e^{-2N/xi}), so the per-mu eigenvector is undetermined; only "
             "subspace-level quantities are meaningful there "
-            "(docs/markdown/derivations/topological-eigenvector-ambiguity.md, "
-            "manifold-density-rho.md).",
+            "(derivations 'topological eigenvector ambiguity' and 'manifold "
+            "density rho', local notes, not published).",
             "The +-E branch is a gauge (loss_pin dropped); resolved at "
             "evaluation by sign/Xi-alignment to the reference, not "
             "structurally.",
@@ -97,7 +97,7 @@ CARDS: dict[str, ModelCard] = {
     "chiral": ModelCard(
         architecture=(
             "SIREN coordinate backbone; one head -> (u, v), the left/right singular "
-            "vectors of the smallest singular value of the real N x N bidiagonal "
+            "vectors of the smallest singular value of the real N x N tridiagonal "
             "chiral block h(mu) (Majorana/BDI reduction, Omega H Omega^dag = i [[0, "
             "h], [-h^T, 0]]). Energy = Rayleigh-quotient singular value u^T h(mu) v. "
             "mu -> -mu folded via h(-mu) = -D h(mu) D; +-E branch fixed by "
@@ -108,7 +108,7 @@ CARDS: dict[str, ModelCard] = {
             "n_sites_arg": N,
             "output_dim": 2 * N,
             "reduced_block": (
-                "h(mu): real N x N bidiagonal, diag -mu, super -(t+d), sub -(t-d); "
+                "h(mu): real N x N tridiagonal, diag -mu, super -(t+d), sub -(t-d); "
                 "its singular values are the non-negative BdG spectrum"
             ),
             "fold": "structural (h(-mu) = -D h(mu) D); trains on [0.01 t, 4t]",
@@ -191,7 +191,8 @@ CARDS: dict[str, ModelCard] = {
             "Topological phase |mu| < 2t: fsm + var is flat over the 2D "
             "near-zero Majorana manifold, so the per-mu eigenvector is "
             "undetermined; only subspace-level quantities are meaningful "
-            "there (docs/markdown/derivations/manifold-density-rho.md).",
+            "there (derivation 'manifold density rho', local note, not "
+            "published).",
             "The +-E branch and evenness in mu are both only learned / softly "
             "enforced, never structural; a trivial-phase sign flip or "
             "particle/hole swap is a genuine property of this model.",

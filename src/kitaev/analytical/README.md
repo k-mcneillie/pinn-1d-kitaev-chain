@@ -212,7 +212,7 @@ $$
 \Omega\, H(\mu)\, \Omega^\dagger = i \begin{pmatrix} 0 & h(\mu) \\ -h(\mu)^T & 0 \end{pmatrix},
 $$
 
-where $h(\mu)$ is a real $N \times N$ bidiagonal matrix carrying the entire
+where $h(\mu)$ is a real $N \times N$ tridiagonal matrix carrying the entire
 content of the $2N$-dimensional spectral problem. This is a consequence of
 the chiral symmetry of symmetry class BDI, to which the real Kitaev chain
 belongs.
@@ -237,7 +237,7 @@ Consequences used elsewhere in the project:
 ### The chiral block h(mu)
 
 $h(\mu)$ is the off-diagonal sublattice block of the Majorana-basis
-Hamiltonian above. It is bidiagonal:
+Hamiltonian above. It is tridiagonal:
 
 | Entry | Value |
 |---|---|
@@ -251,13 +251,13 @@ All entries scale linearly with the energy unit; the natural choice is
 `chiral_block_batched` is the Torch, batch-vectorised counterpart of
 `chiral_block`, used by the physics residual in `siren_lowest.ChiralFSMLoss`
 and by `siren_lowest.ChiralToBdGAdapter`. Only the $-\mu$ diagonal depends on
-$\mu$; the bidiagonal off-diagonals are constant. Its `pairing` may be a
+$\mu$; the off-diagonals are constant. Its `pairing` may be a
 `(batch_size, 1)` tensor giving each row its own $\Delta$, as the neural
 operators in `operators` need.
 
 ### Applying h without forming it
 
-$h(\mu)$ is bidiagonal, so $h(\mu)\, x$ is a three-term recurrence rather
+$h(\mu)$ is tridiagonal, so $h(\mu)\, x$ is a three-term recurrence rather
 than a dense matrix-vector product. `chiral_block_matvec` is the training
 hot-path counterpart of `chiral_block_batched`: it returns exactly
 
@@ -286,7 +286,7 @@ with out-of-range terms dropped at the chain ends.
 
 ### The sign of det h(mu)
 
-$h(\mu)$ is bidiagonal, so its determinant obeys the continuant recurrence
+$h(\mu)$ is tridiagonal, so its determinant obeys the continuant recurrence
 
 $$
 D_0 = 1, \qquad D_1 = -\mu, \qquad

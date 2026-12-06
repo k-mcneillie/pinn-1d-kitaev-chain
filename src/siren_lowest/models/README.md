@@ -302,7 +302,7 @@ roughly unit scale the SIREN initialisation expects.
 This model works in the Majorana basis, where the chiral (BDI) symmetry
 of the real Kitaev chain block-diagonalises the `2N`-dimensional
 Bogoliubov-de Gennes (BdG) problem into a single real `N x N`
-bidiagonal operator `h(mu)` (see
+tridiagonal operator `h(mu)` (see
 `kitaev.analytical.chiral_block`). The BdG single-particle
 spectrum is exactly `{+-lambda_k}`, the singular values of `h(mu)`,
 so the `+-E` pairing, the particle-hole partner relation, and unit

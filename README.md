@@ -45,7 +45,7 @@ $40 \times 40$ real symmetric matrix, affine in the input $\mu$.
   resolve this; a symmetry-adapted basis does.
 - A fixed rotation to the chiral basis of symmetry class BDI reduces the
   $2N$-dimensional eigenproblem to the singular value decomposition of an
-  $N \times N$ bidiagonal matrix. The near-zero degeneracy becomes a simple
+  $N \times N$ tridiagonal matrix. The near-zero degeneracy becomes a simple
   singular value, the per-site eigenvector becomes determined, and the loss goes
   from four scheduled terms to two unweighted ones with no loss of accuracy on
   any gauge-invariant quantity.
@@ -125,13 +125,13 @@ on a fixed $\mu$ grid during training.
 | 1 · semi-supervised | `SirenPINN` | `SemiSupervisedFSMLoss` | `siren_lowest/semi-supervised-fsm.ipynb` | A few exact labels alongside the physics residuals. |
 | 2 · Nambu baseline | `SirenPINN` | `PinnedFSMLoss` | `siren_lowest/nambu-fsm-baseline.ipynb` | Label-free, four-term soft-penalty loss in the Nambu basis. |
 | 3 · structural Nambu | `SirenPINNNambuFolded` | `NambuFSMLoss` | `siren_lowest/structural-nambu.ipynb` | Redundant and pinned terms removed by symmetry argument; the $\mu$-parity folded into the architecture; still the Nambu basis. |
-| 4 · chiral | `SirenPINNChiral` | `ChiralFSMLoss` | `siren_lowest/chiral-pinn-experiment.ipynb` | Chiral (BDI) basis; SVD of the $N \times N$ bidiagonal block; two-term unweighted loss. |
+| 4 · chiral | `SirenPINNChiral` | `ChiralFSMLoss` | `siren_lowest/chiral-pinn-experiment.ipynb` | Chiral (BDI) basis; SVD of the $N \times N$ tridiagonal block; two-term unweighted loss. |
 
 ## Comparison
 
-Reference run `results/logs/20260830_canonical_four-model-comparison/`, five
-seeds per model, final-epoch state. Entries are the median over seeds with the
-worst seed in parentheses. Gauge-invariant quantities are recovered label-free
+Reference run: session `20260830_canonical_four-model-comparison` (local run, not
+published), five seeds per model, final-epoch state. Entries are the median over
+seeds with the worst seed in parentheses. Gauge-invariant quantities are recovered label-free
 by every model; the models separate on the single-vector topological density.
 See `FINDINGS.md` for the full metric set.
 

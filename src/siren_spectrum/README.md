@@ -88,7 +88,7 @@ the core with the chiral and Nambu residuals, since only this model uses it.
 ### The full-SVD model
 
 `siren_lowest.SirenPINNChiral` learns only the *smallest* singular
-triple of the `N x N` bidiagonal chiral block `h(mu)` (see
+triple of the `N x N` tridiagonal chiral block `h(mu)` (see
 `kitaev.analytical.chiral_block`). Inside the topological phase the two
 near-zero singular values are split by only `lambda_1 ~ e^(-N/xi)`, so that
 model pins the near-zero subspace and the balanced energy eigenstate but not
@@ -121,11 +121,10 @@ soft push for `u_k^T h v_k >= 0`.
 
 #### The determinant reflection
 `det h(mu) = det U * prod sigma_k * det V`. With `U, V` both in `SO(N)`
-and `sigma_k >= 0` this forces `det h >= 0`, but the bidiagonal
-determinant follows a Chebyshev recurrence and changes sign roughly `N / 2`
-times across $|\mu| < 2\sqrt{t^2 - \Delta^2}$, most of the topological
-phase. The model therefore multiplies the last column of `V` by the
-analytic `s(mu) = sign(det h(mu))` (from
+and `sigma_k >= 0` this forces `det h >= 0`, but the determinant of the
+tridiagonal `h` follows a Chebyshev recurrence and changes sign `N` times
+across $|\mu| < 2\sqrt{t^2 - \Delta^2}$, most of the topological phase.
+The model therefore multiplies the last column of `V` by the analytic `s(mu) = sign(det h(mu))` (from
 `kitaev.analytical.chiral_block_det_sign`, `O(N)` and detached), so
 `V` reaches `O(N)` and every `mu` is representable. The only
 discontinuity is a sign flip of that column where `sigma_min(mu) = 0`
@@ -151,9 +150,12 @@ only; on Apple Silicon either force CPU or set
 `U(-mu) = -D U(mu)`, `V(-mu) = D V(mu)` (both column-wise / row-scaled)
 and `Sigma(-mu) = Sigma(mu)`. Only `|mu|` is fed to the backbone and the
 fixed transform is applied for `mu < 0`; training only needs `mu >= 0`.
-As in `SirenPINNChiral`, the `-D` factor makes `U` row-sign
-discontinuous at `mu = 0` (a measure-zero gauge artefact that does not
-affect `E` or `|psi|^2`); sample `mu` in `[0.05 t, 4 t]`.
+For even `N` the lowest pair is continuous at `mu = 0`, as in
+`SirenPINNChiral`, but the full frame is not: every second column of
+`U(0)` is supported on the even sites (counted from 0), so the `-D` factor
+flips its sign, and that of the matching column of `V`, across `mu = 0`.
+This is a measure-zero gauge artefact that does not affect `E` or
+`|psi|^2`; sample `mu` in `[0.05 t, 4 t]`.
 
 ### SirenPINNChiralFull
 
@@ -198,7 +200,7 @@ Two extra methods expose the capability the full frame adds:
 
 Intended for `siren_spectrum.SirenPINNChiralFull`, which returns
 the whole decomposition `(U, sigma, V)` of the real `N x N`
-bidiagonal operator `h(mu)` with `U` in `SO(N)`, `V` in
+tridiagonal operator `h(mu)` with `U` in `SO(N)`, `V` in
 `O(N)` and `sigma >= 0` all structural. Nothing then has to be
 enforced except that the frames actually diagonalise `h(mu)`:
 
