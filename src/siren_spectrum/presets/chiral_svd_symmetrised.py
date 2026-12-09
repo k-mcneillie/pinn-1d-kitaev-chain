@@ -35,9 +35,6 @@ class ChiralSVDSymmetrised(ChiralSVD):
         Returns:
             The untrained model, returning ``(U, sigma, V)`` of shapes
             ``(batch, N, N)``, ``(batch, N)`` and ``(batch, N, N)``.
-
-        Raises:
-            ValueError: If ``problem.n_sites`` is odd.
         """
         return SirenPINNChiralFullSymmetrised(
             self.problem,

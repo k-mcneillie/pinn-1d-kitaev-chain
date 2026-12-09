@@ -539,6 +539,23 @@ class TestChiralBlockDetSign(TestCase):
         neg = chiral_block_det_sign(-mu, n_sites, T, DELTA)
         self.assertTrue(torch.equal(pos, neg))
 
+    def test_float32_sign_remains_correct_at_large_n(self) -> None:
+        mu = torch.tensor([-4.0, -0.1, 0.1, 4.0], dtype=torch.float32)
+        for n_sites in (75, 99, 100, 801):
+            with self.subTest(n_sites=n_sites):
+                blocks = chiral_block_batched(mu.double(), n_sites, T, DELTA)
+                expected = torch.linalg.slogdet(blocks).sign.float()
+                torch.testing.assert_close(
+                    chiral_block_det_sign(mu, n_sites, T, DELTA), expected
+                )
+
+    def test_equal_couplings_preserve_the_sign_near_zero(self) -> None:
+        mu = torch.tensor([-1e-30, 0.0, 1e-30])
+        signs = chiral_block_det_sign(mu, 5, 1.0, 1.0, preserve_zero=True)
+        torch.testing.assert_close(signs, torch.tensor([1.0, 0.0, -1.0]))
+        signs = chiral_block_det_sign(mu, 4, 1.0, 1.0)
+        torch.testing.assert_close(signs, torch.ones(3))
+
 
 class TestReconstructBdgEigenvectorsBatched(TestCase):
     """Batched Torch reconstruction of BdG eigenvectors from a frame."""

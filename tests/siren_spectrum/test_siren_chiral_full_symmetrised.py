@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import chiral_block_det_sign
+from kitaev.analytical import chiral_block_batched
 from siren_spectrum import (
     ChiralFullToBdGAdapter,
     SigmaSource,
@@ -32,7 +32,7 @@ def _h_pred(model: SirenPINNChiralFullSymmetrised, mu: torch.Tensor) -> torch.Te
 
 
 @pytest.mark.parametrize("sigma_source", SOURCES)
-@pytest.mark.parametrize("n_sites", [6, 8])
+@pytest.mark.parametrize("n_sites", [2, 3, 5, 6, 7, 8, 25])
 def test_the_fold_identity_holds_exactly(
     n_sites: int, sigma_source: SigmaSource
 ) -> None:
@@ -46,38 +46,61 @@ def test_the_fold_identity_holds_exactly(
     assert (h_neg - expected).abs().max().item() < 1e-12
 
 
-def test_the_output_is_continuous_through_zero() -> None:
-    model = _build(6)
-    eps = torch.tensor([[1e-12], [-1e-12]], dtype=torch.float64)
+@pytest.mark.parametrize("sigma_source", SOURCES)
+@pytest.mark.parametrize("n_sites", [5, 6])
+def test_the_output_is_continuous_through_zero(
+    n_sites: int, sigma_source: SigmaSource
+) -> None:
+    model = _build(n_sites, sigma_source)
+    eps = torch.tensor([[1e-12], [0.0], [-1e-12]], dtype=torch.float64)
     with torch.no_grad():
         h = _h_pred(model, eps)
-    # The gap is the slope times 2e-12; a hard fold would jump by O(1).
-    assert (h[0] - h[1]).abs().max().item() < 1e-8
+    torch.testing.assert_close(h, h[1:2].expand_as(h), rtol=0, atol=1e-8)
 
 
-@pytest.mark.parametrize("sigma_source", (SigmaSource.HEAD, SigmaSource.RAYLEIGH))
+@pytest.mark.parametrize("sigma_source", SOURCES)
+@pytest.mark.parametrize("n_sites", [5, 6])
 def test_the_frames_are_orthogonal_with_the_analytic_determinant(
-    sigma_source: SigmaSource,
+    n_sites: int, sigma_source: SigmaSource
 ) -> None:
-    model = _build(6, sigma_source)
+    model = _build(n_sites, sigma_source)
     mu = torch.tensor([[-2.8], [-0.7], [0.3], [1.5], [3.1]], dtype=torch.float64)
     with torch.no_grad():
-        u, _sigma, v = model(mu)
-    eye = torch.eye(6, dtype=torch.float64).expand(5, 6, 6)
+        u, sigma, v = model(mu)
+    eye = torch.eye(n_sites, dtype=torch.float64).expand_as(u)
     torch.testing.assert_close(u.transpose(1, 2) @ u, eye)
     torch.testing.assert_close(v.transpose(1, 2) @ v, eye)
-    torch.testing.assert_close(u.det() * v.det(), chiral_block_det_sign(mu, 6))
+    frame_sign = u.det() * v.det()
+    if sigma_source is SigmaSource.SIGNED_RAYLEIGH:
+        torch.testing.assert_close(frame_sign, torch.ones_like(frame_sign))
+        return
+    assert bool((sigma >= 0).all())
+    exact = chiral_block_batched(mu, n_sites, 1.0, 0.5)
+    torch.testing.assert_close(frame_sign, torch.linalg.slogdet(exact).sign)
 
 
-def test_odd_site_counts_are_rejected() -> None:
-    with pytest.raises(ValueError, match="even"):
-        SirenPINNChiralFullSymmetrised(Problem(n_sites=5))
+@pytest.mark.parametrize("sigma_source", SOURCES)
+def test_the_fold_at_exact_determinant_zeros(sigma_source: SigmaSource) -> None:
+    torch.manual_seed(5)
+    problem = Problem(n_sites=3, hopping=1.5, pairing=0.5)
+    model = SirenPINNChiralFullSymmetrised(problem, sigma_source=sigma_source).double()
+    # det h = -mu * (mu**2 - 4) at these couplings.
+    mu = torch.tensor([[-2.0], [0.0], [2.0]], dtype=torch.float64)
+    d = model.D
+    with torch.no_grad():
+        u, sigma, v = model(mu)
+    h = u @ torch.diag_embed(sigma) @ v.mT
+    torch.testing.assert_close(h.flip(0), -d[:, None] * h * d[None, :])
+    if sigma_source is not SigmaSource.SIGNED_RAYLEIGH:
+        torch.testing.assert_close(sigma[:, -1], torch.zeros_like(sigma[:, -1]))
+        frame_sign = u.det() * v.det()
+        torch.testing.assert_close(frame_sign, torch.ones_like(frame_sign))
 
 
 def test_the_adapter_wraps_the_symmetrised_model() -> None:
-    problem = Problem(n_sites=6)
+    problem = Problem(n_sites=5)
     model = SirenPINNChiralFullSymmetrised(problem, hidden_features=8)
     assert isinstance(model, SirenPINNChiralFull)
     adapter = ChiralFullToBdGAdapter(model, problem)
     energy, psi = adapter(torch.linspace(-3.0, 3.0, 4)[:, None])
-    assert energy.shape == (4, 1) and psi.shape == (4, 12)
+    assert energy.shape == (4, 1) and psi.shape == (4, 10)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 
@@ -114,6 +116,8 @@ def chiral_block_det_sign(
     n_sites: int,
     hopping: float = 1.0,
     pairing: float = 0.5,
+    *,
+    preserve_zero: bool = False,
 ) -> torch.Tensor:
     """Return the sign of ``det h(mu)`` for a batch of ``mu``, without forming ``h``.
 
@@ -123,11 +127,11 @@ def chiral_block_det_sign(
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
         pairing: P-wave pairing amplitude, ``delta``.
+        preserve_zero: Return zero for exactly singular blocks.
 
     Returns:
-        A tensor of shape ``(batch_size,)`` with values in ``{-1.0, +1.0}``
-        (an exactly singular block, ``det = 0``, counts as ``+1.0``), on the device
-        and dtype of ``mu``.
+        A tensor of shape ``(batch_size,)`` on the device and dtype of ``mu``.
+        A singular block counts as ``+1.0`` unless ``preserve_zero`` is set.
 
     Raises:
         ValueError: If ``n_sites < 1``.
@@ -138,13 +142,30 @@ def chiral_block_det_sign(
     if n_sites < 1:  # pragma: no cover - a chain always has at least one site
         raise ValueError(f"n_sites must be >= 1, got {n_sites}")
 
+    # At |t| = |delta| the determinant is simply (-mu)**N. Its sign
+    # remains well defined even when every higher power would underflow.
+    if gap == 0:
+        sign = torch.sign(-mu) if n_sites % 2 else torch.sign(mu.abs())
+        return sign if preserve_zero else torch.where(sign == 0, 1, sign)
+
     d_prev = torch.ones_like(mu)  # D_0
     d_curr = -mu  # D_1
+    # Scale both states together: their common positive factor cannot change
+    # the sign. Powers of two preserve exactly representable cancellations.
+    dtype = mu.dtype if mu.is_floating_point() else torch.get_default_dtype()
+    exponent = math.frexp(torch.finfo(dtype).max)[1] // 4
+    high, low = math.ldexp(1.0, exponent), math.ldexp(1.0, -exponent)
+    one = torch.ones_like(mu, dtype=dtype)
     for _ in range(2, n_sites + 1):
+        magnitude = torch.maximum(d_prev.abs(), d_curr.abs())
+        scale = torch.where(magnitude > high, low, one)
+        scale = torch.where(magnitude < low, high, scale)
+        d_prev, d_curr = d_prev * scale, d_curr * scale
         d_prev, d_curr = d_curr, -mu * d_curr - gap * d_prev
-    det = d_curr
 
-    sign = torch.sign(det)
+    sign = torch.sign(d_curr)
+    if preserve_zero:
+        return sign
     return torch.where(sign == 0, torch.ones_like(sign), sign)
 
 

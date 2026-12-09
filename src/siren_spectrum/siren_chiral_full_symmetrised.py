@@ -16,20 +16,22 @@ from .siren_chiral_full import SirenPINNChiralFull
 class SirenPINNChiralFullSymmetrised(SirenPINNChiralFull):
     """Full-SVD SIREN whose frames obey ``h(-mu) = -D h(mu) D`` by construction.
 
-    The skew generators are symmetrised over ``mu -> -mu`` in parameter form
-    (``A -> D A D`` flips parameter ``k`` by ``D_i D_j``), and ``V`` is
-    rotated by a fixed block matrix, so no hard switch at ``mu = 0`` is
-    needed and the output is continuous there. It requires an even number of
-    sites.
+    The skew generators are symmetrised in parameter form with the site
+    parity ``D`` for ``U`` and the rotated parity ``V0.T @ D @ V0`` for ``V``.
+    At odd ``N``, the last singular triple reverses its signed contribution
+    under ``mu -> -mu``. Its magnitude vanishes at zero, so the reconstructed
+    block is continuous there even when the last column changes orientation.
 
     Attributes:
-        skew_sign: Buffer of per-parameter signs ``D_i D_j`` of the skew
-            generators, in the index order of ``fill_skew``.
+        skew_sign: Left generator signs, in the index order of ``fill_skew``.
+        v_skew_sign: Right generator signs in the same order.
         V0: Buffer holding the fixed block rotation with
-            ``V0[2j, 2j + 1] = 1`` and ``V0[2j + 1, 2j] = -1``.
+            ``V0[2j, 2j + 1] = 1`` and ``V0[2j + 1, 2j] = -1`` for each pair.
+            The final unpaired site at odd ``N`` has a unit diagonal entry.
     """
 
     skew_sign: torch.Tensor
+    v_skew_sign: torch.Tensor
     V0: torch.Tensor
 
     def __init__(
@@ -54,11 +56,8 @@ class SirenPINNChiralFullSymmetrised(SirenPINNChiralFull):
                 :class:`SirenPINNChiralFull`.
 
         Raises:
-            ValueError: If ``problem.n_sites`` is odd or ``sigma_source`` is
-                not a member or a member's value.
+            ValueError: If ``sigma_source`` is not a member or a member's value.
         """
-        if problem.n_sites % 2:
-            raise ValueError("The symmetrised full SVD requires an even n_sites.")
         super().__init__(
             problem,
             hidden_features=hidden_features,
@@ -69,10 +68,17 @@ class SirenPINNChiralFullSymmetrised(SirenPINNChiralFull):
         )
         rows, cols = torch.triu_indices(self.n_sites, self.n_sites, offset=1)
         self.register_buffer("skew_sign", self.D[rows] * self.D[cols])
-        v0 = torch.zeros(self.n_sites, self.n_sites, dtype=self.D.dtype)
-        for j in range(0, self.n_sites, 2):
+        v0 = self.D.new_zeros(self.n_sites, self.n_sites)
+        for j in range(0, self.n_sites - 1, 2):
             v0[j, j + 1], v0[j + 1, j] = 1.0, -1.0
+        v_parity = -self.D
+        if self.n_sites % 2:
+            v0[-1, -1] = 1.0
+            v_parity[-1] = self.D[-1]
         self.register_buffer("V0", v0)
+        self.register_buffer(
+            "v_skew_sign", v_parity[rows] * v_parity[cols], persistent=False
+        )
 
     def forward(
         self,
@@ -96,27 +102,35 @@ class SirenPINNChiralFullSymmetrised(SirenPINNChiralFull):
             ValueError: If ``x`` is not a column.
         """
         validate_mu_batch(x)
-        magnitude = x.abs()
+        odd = self.n_sites % 2 == 1
         features = self.net(x / self.input_scale)
         mirrored = self.net(-x / self.input_scale)
         batch = features.shape[0]
 
-        def _symmetrise(head: torch.nn.Linear) -> torch.Tensor:
-            out: torch.Tensor = 0.5 * (head(features) + self.skew_sign * head(mirrored))
+        def _symmetrise(head: torch.nn.Linear, signs: torch.Tensor) -> torch.Tensor:
+            out: torch.Tensor = 0.5 * (head(features) + signs * head(mirrored))
             return out
 
-        u_mat = torch.matrix_exp(fill_skew(_symmetrise(self.head_u), self.n_sites))
+        u_mat = torch.matrix_exp(
+            fill_skew(_symmetrise(self.head_u, self.skew_sign), self.n_sites)
+        )
         v_mat = self.V0 @ torch.matrix_exp(
-            fill_skew(_symmetrise(self.head_v), self.n_sites)
+            fill_skew(_symmetrise(self.head_v, self.v_skew_sign), self.n_sites)
         )
 
+        det_sign = None
         if self.sigma_source is not SigmaSource.SIGNED_RAYLEIGH:
-            # sign(det h) is even in mu for even N, so it commutes with the fold.
-            s = chiral_block_det_sign(
-                magnitude, self.n_sites, self.problem.hopping, self.problem.pairing
+            det_sign = chiral_block_det_sign(
+                x if odd else x.abs(),
+                self.n_sites,
+                self.problem.hopping,
+                self.problem.pairing,
+                preserve_zero=odd,
             ).detach()
+            orientation = torch.where(det_sign == 0, 1.0, det_sign)
             reflect = torch.cat(
-                [s.new_ones(batch, self.n_sites - 1), s.unsqueeze(1)], dim=1
+                [orientation.new_ones(batch, self.n_sites - 1), orientation[:, None]],
+                dim=1,
             )
             v_mat = v_mat * reflect.unsqueeze(1)
 
@@ -129,5 +143,14 @@ class SirenPINNChiralFullSymmetrised(SirenPINNChiralFull):
             sigma = torch.einsum("bik,bij,bjk->bk", u_mat, h_batch, v_mat)
             if self.sigma_source is SigmaSource.RAYLEIGH:
                 sigma = sigma.abs()
+
+        if odd and det_sign is not None:
+            last = sigma[:, -1:]
+            if self.head_s is not None:
+                last = last * (x.abs() / self.input_scale)
+            # Either orientation is valid at a determinant zero. Give the
+            # reflected column zero weight there to preserve the fold.
+            last = last.masked_fill(det_sign[:, None] == 0, 0.0)
+            sigma = torch.cat((sigma[:, :-1], last), dim=1)
 
         return u_mat, sigma, v_mat
