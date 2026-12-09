@@ -20,6 +20,7 @@ from .spectrum_svd import (
     plot_frame_reproducibility,
     plot_full_spectrum,
     plot_majorana_densities,
+    plot_spectrum_convergence,
 )
 from .training import plot_loss_history, plot_probe_history
 from .wavefunctions import (
@@ -46,6 +47,7 @@ __all__ = [
     "plot_seed_density_slices",
     "plot_seed_edge_weight_envelope",
     "plot_spectral_fan",
+    "plot_spectrum_convergence",
     "plot_wavefunction_grid",
     "plot_wavefunction_waterfall",
 ]

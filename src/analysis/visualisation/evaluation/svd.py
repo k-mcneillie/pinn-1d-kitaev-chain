@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 import numpy.typing as npt
@@ -14,7 +15,6 @@ from kitaev.analytical import (
     chiral_block,
     chiral_block_det_sign,
     exact_spectrum,
-    resolve_svd_sign,
     svd_determinant_sign,
 )
 from siren_spectrum import SigmaSource, SirenPINNChiralFull
@@ -37,6 +37,7 @@ class SVDSpectrumSweep:
         sigma_min_pred: The smallest predicted singular value at each mu.
         sigma_min_exact: The smallest exact ``|E|`` at each mu.
         transition: The topological transition, ``|mu| = 2t``.
+        det_sign_imposed: Whether the readout imposes the analytic orientation.
     """
 
     mu: npt.NDArray[np.float64]
@@ -47,14 +48,15 @@ class SVDSpectrumSweep:
     sigma_min_pred: npt.NDArray[np.float64]
     sigma_min_exact: npt.NDArray[np.float64]
     transition: float
+    det_sign_imposed: bool = False
 
 
 @dataclass
 class MajoranaDensitySweep:
     """The left and right end-mode site densities of the smallest triple.
 
-    Each pair, predicted and exact, is ordered by its own left-half weight, so
-    the first is the left-localised mode.
+    Each pair is ordered by relative left-edge weight, even when the predicted
+    pair fails to localise at opposite ends.
 
     Attributes:
         mu: The mu values probed, shape ``(n_mu,)``.
@@ -105,7 +107,8 @@ def sweep_svd_spectrum(
     mu = np.asarray(mu_grid, dtype=float)
     u_mat, sigma, v_mat = _frame(model, mu, device)
     spectrum_pred = torch.sort(torch.cat([sigma, -sigma], dim=1), dim=1).values
-    diagonal = sigma if model.sigma_source is SigmaSource.SIGNED_RAYLEIGH else None
+    signed = model.sigma_source is SigmaSource.SIGNED_RAYLEIGH
+    diagonal = sigma if signed else None
     det_sign_pred = svd_determinant_sign(u_mat, v_mat, diagonal)
     spectrum_exact = exact_spectrum(hamiltonian, mu)
     n, t, delta = hamiltonian.n_sites, hamiltonian.hopping, hamiltonian.pairing
@@ -121,6 +124,7 @@ def sweep_svd_spectrum(
         sigma_min_pred=sigma.abs().min(dim=1).values.cpu().numpy(),
         sigma_min_exact=np.abs(spectrum_exact).min(axis=1),
         transition=hamiltonian.transition,
+        det_sign_imposed=not signed,
     )
 
 
@@ -129,14 +133,18 @@ def _majorana_pair(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return the predicted and exact density pairs, each ordered left first.
 
-    Each pair is ordered by its own weight on the left half of the chain; the
-    exact pair is never consulted to order the prediction.
+    Each pair is ranked by left-minus-right weight, ignoring the middle site
+    on odd chains. The exact pair is never used to order the prediction.
     """
     pred_a, pred_b = u_col, v_col
     half = exact_a.shape[0] // 2
-    if pred_a[:half].sum() < pred_a[half:].sum():
+
+    def _imbalance(density: np.ndarray) -> float:
+        return float(density[:half].sum() - density[-half:].sum())
+
+    if _imbalance(pred_a) < _imbalance(pred_b):
         pred_a, pred_b = pred_b, pred_a
-    if exact_a[:half].sum() < exact_a[half:].sum():
+    if _imbalance(exact_a) < _imbalance(exact_b):
         exact_a, exact_b = exact_b, exact_a
     return pred_a, pred_b, exact_a, exact_b
 
@@ -204,30 +212,35 @@ def frame_dispersions(
             :func:`sweep_svd_spectrum`.
         mu_grid: The mu values, shape ``(n_mu,)``.
         device: Device for the model forward passes.
-        align_signs: Canonicalise simultaneous column flips before comparing frames.
+        align_signs: Fit the simultaneous column signs separately for each seed pair.
 
     Returns:
         ``(density, frame)``: the mean inter-seed std of each triple's site
-        density ``u_k^2 + v_k^2``, and the mean over seed pairs and mu of
-        ``||U_a - U_b||_F`` after sorting by ``|sigma|`` and optional sign
-        alignment. ``frame`` is ``0.0`` for a single model.
+        density ``u_k^2 + v_k^2``, and the mean over seed pairs and mu of the
+        RMS of the left and right Frobenius distances. Frames are ranked by
+        ``|sigma|`` with diagonal signs moved into ``V`` before comparison.
+        This measures rank-matched columns, including rotations in degenerate
+        subspaces. ``frame`` is ``0.0`` for a single model.
     """
     densities, frames = [], []
     for model in models:
         u_mat, sigma, v_mat = _frame(model, np.asarray(mu_grid), device)
-        if align_signs:
-            u_mat, v_mat = resolve_svd_sign(u_mat, v_mat)
+        orientation = torch.where(sigma < 0, -1.0, 1.0).to(v_mat.dtype)
+        v_mat = v_mat * orientation.unsqueeze(1)
         order = sigma.abs().argsort(dim=1).unsqueeze(1).expand(-1, u_mat.shape[1], -1)
         u_sorted, v_sorted = (
             torch.gather(u_mat, 2, order),
             torch.gather(v_mat, 2, order),
         )
         densities.append((u_sorted**2 + v_sorted**2).cpu().numpy())
-        frames.append(u_sorted.cpu().numpy())
+        frames.append(torch.cat((u_sorted, v_sorted), dim=1).cpu().numpy())
     density = float(np.mean(np.std(np.stack(densities), axis=0)))
-    pairs = [
-        float(np.mean(np.linalg.norm(frames[a] - frames[b], axis=(1, 2))))
-        for a in range(len(frames))
-        for b in range(a + 1, len(frames))
-    ]
-    return density, float(np.mean(pairs)) if pairs else 0.0
+    pairs = []
+    for first, second in combinations(frames, 2):
+        if align_signs:
+            signs = np.where(
+                (first * second).sum(axis=1, keepdims=True) < 0, -1, 1
+            ).astype(second.dtype)
+            second = second * signs
+        pairs.append(float(np.linalg.norm(first - second, axis=(1, 2)).mean()))
+    return density, float(np.mean(pairs) / np.sqrt(2.0)) if pairs else 0.0

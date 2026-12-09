@@ -10,6 +10,7 @@ from typing import cast
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from _spectrum_history import read_spectrum_histories, save_spectrum_convergence
 
 from analysis.visualisation import (
     frame_dispersions,
@@ -64,9 +65,8 @@ def save_svd_figures(
     """
     hamiltonian = preset.problem.hamiltonian()
     sweep = sweep_svd_spectrum(model, hamiltonian, preset.mu_grid, device=device)
-    majoranas = sweep_majorana_densities(
-        model, hamiltonian, MAJORANA_MUS, device=device
-    )
+    mus = [mu * abs(hamiltonian.hopping) for mu in MAJORANA_MUS]
+    majoranas = sweep_majorana_densities(model, hamiltonian, mus, device=device)
     paths = [
         out_dir / "full_spectrum_vs_eigh.png",
         out_dir / "majorana_left_right_densities.png",
@@ -107,7 +107,7 @@ def save_frame_reproducibility(
         writer.writerow(["frame_density_dispersion", density_std])
         writer.writerow(["frame_vector_dispersion", frame_std])
         writer.writerow(["frame_vector_dispersion_raw", raw_std])
-        writer.writerow(["gauge_gap", frame_std - density_std])
+        writer.writerow(["frame_sign_alignment_reduction", raw_std - frame_std])
     out_png = out_dir / "frame_reproducibility.png"
     fig = plot_frame_reproducibility(
         density_std,
@@ -155,7 +155,7 @@ def load_model(checkpoint: Path) -> SirenPINNChiralFull:
 
 
 def render_figures_only(session_dir: Path) -> list[Path]:
-    """Re-render every checkpoint-derived figure of a finished run.
+    """Re-render a finished run's checkpoint figures and logged spectrum probes.
 
     Args:
         session_dir: The run's session directory.
@@ -168,6 +168,7 @@ def render_figures_only(session_dir: Path) -> list[Path]:
         two or more checkpoints.
     """
     written: list[Path] = []
+    histories = read_spectrum_histories(session_dir / "run.log")
     for name, preset_class in PRESETS.items():
         checkpoints = sorted((session_dir / "checkpoints" / name).glob("seed_*.pt"))
         figures = style_dir(session_dir / "figures") / name
@@ -189,6 +190,9 @@ def render_figures_only(session_dir: Path) -> list[Path]:
             )
             written.extend(standard.values())
             written.extend(save_svd_figures(model, out_dir, preset))
+            if (name, ckpt.stem) in histories:
+                history, split_epoch = histories[name, ckpt.stem]
+                written.extend(save_spectrum_convergence(history, split_epoch, out_dir))
         if len(models) >= 2:
             written.append(save_frame_reproducibility(models, figures))
     return written

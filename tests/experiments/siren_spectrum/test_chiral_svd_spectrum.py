@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import _figures
 import _metrics
+import _spectrum_history
 import chiral_svd_spectrum as script
 import numpy as np
 import pytest
 import torch
 
-from analysis.visualisation import PHYS_REV_B, near_zero_criteria, style_context
+from analysis.visualisation import (
+    PHYS_REV_B,
+    near_zero_criteria,
+    style_context,
+    sweep_svd_spectrum,
+)
 from siren_spectrum import (
     ChiralSVD,
     ChiralSVDSymmetrised,
@@ -57,6 +64,15 @@ def test_summarise_takes_the_median_over_seeds() -> None:
     assert cells.split() == ["1.000e+00"] * len(SUMMARY_KEYS)
 
 
+def test_spectrum_metrics_scores_checkpoint_without_probe_history(
+    model: torch.nn.Module,
+) -> None:
+    run = SimpleNamespace(preset=PRESET, model=model, device="cpu")
+    sweep = sweep_svd_spectrum(model, PRESET.problem.hamiltonian(), PRESET.mu_grid)
+    expected = np.abs(sweep.spectrum_pred - sweep.spectrum_exact).mean()
+    assert _metrics.spectrum_metrics(run)["spectrum_mae"] == pytest.approx(expected)
+
+
 def test_render_figures_only_redraws_every_seed(
     tmp_path: Path, model: torch.nn.Module
 ) -> None:
@@ -87,13 +103,33 @@ def test_render_figures_only_under_a_journal_writes_to_its_directory(
     ckpt_dir = tmp_path / "checkpoints" / "chiral_svd"
     ckpt_dir.mkdir(parents=True)
     torch.save(model.state_dict(), ckpt_dir / "seed_0.pt")
+    run_log = tmp_path / "run.log"
+    run_log.write_text(
+        "INFO | --- chiral_svd seed=0 epochs=15 gauge=None ---\n"
+        "INFO | spectrum probe | step  1 | MAE 1e-1 (near-zero 2e-1, bulk 1e-1) "
+        "| max 3e-1\n"
+        "INFO | --- Two-phase: L-BFGS fine-tuning ---\n"
+        "INFO | spectrum probe | step 20 | MAE 1e-2 (near-zero 2e-2, bulk 1e-2) "
+        "| max 3e-2\n"
+        "INFO | --- chiral_svd seed=1 epochs=15 gauge=None ---\n"
+        "INFO | spectrum probe | step  1 | MAE 9e-1 (near-zero 9e-1, bulk 9e-1) "
+        "| max 9e-1\n"
+    )
+    history, split_epoch = _spectrum_history.read_spectrum_histories(run_log)[
+        "chiral_svd", "seed_0"
+    ]
+    assert split_epoch == 15
+    assert history["probe_spectrum_epoch"] == [1.0, 20.0]
+    assert history["probe_spectrum_mae_nearzero"] == [0.2, 0.02]
 
     with style_context(PHYS_REV_B):
         written = _figures.render_figures_only(tmp_path)
 
     journal_dir = tmp_path / "figures" / "prb" / "chiral_svd" / "seed_0"
     assert {p.parent for p in written} == {journal_dir}
-    assert len(written) == 7
+    assert len(written) == 8
+    assert (journal_dir / "spectrum_convergence.pdf").is_file()
+    assert all(p.with_suffix(".pdf").is_file() for p in written)
     assert not (tmp_path / "figures" / "chiral_svd").exists()
 
 

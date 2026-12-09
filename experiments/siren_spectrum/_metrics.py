@@ -14,20 +14,20 @@ from analysis.visualisation import (
     sweep_svd_spectrum,
 )
 from siren_spectrum import ChiralFullToBdGAdapter, ChiralSVD, SirenPINNChiralFull
+from siren_spectrum.probes import spectrum_errors
 from trainkit import Run
 
 
 def spectrum_metrics(run: Run[ChiralSVD]) -> dict[str, float]:
-    """Return the whole-spectrum columns, from the ``SpectrumEvaluationProbe`` history.
+    """Score the saved model's whole spectrum on the probe's grid.
 
     Args:
         run: A finished ``ChiralSVD`` run.
 
     Returns:
-        The last spectrum-probe values plus ``det_sign_agreement`` over the
-        preset's ``mu_grid``.
+        Spectrum errors and ``det_sign_agreement`` over the preset's ``mu_grid``.
     """
-    history, problem = run.history, run.preset.problem
+    problem = run.preset.problem
     sweep = sweep_svd_spectrum(
         cast(SirenPINNChiralFull, run.model),
         problem.hamiltonian(),
@@ -35,10 +35,7 @@ def spectrum_metrics(run: Run[ChiralSVD]) -> dict[str, float]:
         device=run.device,
     )
     return {
-        "spectrum_mae": history["probe_spectrum_mae"][-1],
-        "spectrum_mae_bulk": history["probe_spectrum_mae_bulk"][-1],
-        "spectrum_mae_nearzero": history["probe_spectrum_mae_nearzero"][-1],
-        "spectrum_max_abs": history["probe_spectrum_max_abs"][-1],
+        **spectrum_errors(sweep.spectrum_pred, sweep.spectrum_exact),
         "det_sign_agreement": det_sign_agreement(sweep),
     }
 

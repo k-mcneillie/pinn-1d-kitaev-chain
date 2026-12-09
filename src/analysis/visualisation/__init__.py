@@ -59,6 +59,7 @@ from .figures import (
     plot_seed_density_slices,
     plot_seed_edge_weight_envelope,
     plot_spectral_fan,
+    plot_spectrum_convergence,
     plot_wavefunction_grid,
     plot_wavefunction_waterfall,
 )
@@ -133,6 +134,7 @@ __all__ = [
     "plot_seed_density_slices",
     "plot_seed_edge_weight_envelope",
     "plot_spectral_fan",
+    "plot_spectrum_convergence",
     "plot_wavefunction_grid",
     "plot_wavefunction_waterfall",
     "save_run_figures",

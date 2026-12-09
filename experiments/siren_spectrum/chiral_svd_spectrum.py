@@ -36,6 +36,7 @@ from _figures import (
     save_svd_figures,
 )
 from _metrics import given, physical_criteria, spectrum_metrics, summarise
+from _spectrum_history import save_spectrum_convergence
 from sesh import Session
 
 from analysis import save_figures
@@ -47,6 +48,7 @@ from analysis.visualisation import (
 )
 from siren_lowest import BdGEvaluationProbe
 from siren_spectrum import ChiralSVD, SigmaSource, SirenPINNChiralFull
+from siren_spectrum.probes import record_spectrum_probe
 from trainkit import (
     add_run_flags,
     describe_environment,
@@ -102,7 +104,6 @@ def train_one(
     with default_dtype(dtype):
         fig_dir = save_figures(run)["loss_history"].parent
         save_svd_figures(trained, fig_dir, preset, device)
-
         adapter = preset.adapt(trained).to(device)
         row: dict[str, Any] = {
             "model": preset.name,
@@ -117,8 +118,15 @@ def train_one(
         row.update(
             lowest_pair_metrics(adapter, preset.problem, preset.mu_grid, device=device)
         )
-        row.update(spectrum_metrics(run))
+        spectrum = spectrum_metrics(run)
+        row.update(spectrum)
         row.update(physical_criteria(adapter, preset.mu_grid, device))
+        final_epoch = len(run.history["train_loss"])
+        probe_epochs = run.history.get("probe_spectrum_epoch")
+        if not probe_epochs or probe_epochs[-1] != final_epoch:
+            record_spectrum_probe(run.history, spectrum, final_epoch, session=session)
+        split = run.split_epoch if final_epoch > run.split_epoch else None
+        save_spectrum_convergence(run.history, split, fig_dir)
     row["wall_seconds"] = round(run.wall_seconds, 1)
     row.update(describe_environment(device, dtype))
     session.info(
@@ -145,7 +153,7 @@ def main() -> list[dict[str, Any]]:
         type=Path,
         default=None,
         metavar="SESSION_DIR",
-        help="skip training; re-render every checkpoint-derived figure of this session",
+        help="skip training; re-render checkpoint figures and logged spectrum probes",
     )
     parser.add_argument(
         "--preset",

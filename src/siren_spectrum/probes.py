@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,6 +19,64 @@ if TYPE_CHECKING:
 #: A callable mapping ``(model, mu_grid_tensor)`` to the model's predicted
 #: full BdG spectrum, shape ``(n_mu, 2 * n_sites)``.
 SpectrumMap = Callable[[torch.nn.Module, torch.Tensor], torch.Tensor]
+
+
+def spectrum_errors(
+    predicted: npt.NDArray[np.floating], exact: npt.NDArray[np.float64]
+) -> dict[str, float]:
+    """Score paired levels sorted by energy at each grid point.
+
+    Args:
+        predicted: The sorted predicted BdG levels, of shape ``(n_mu, 2N)``.
+        exact: The sorted reference levels of the same shape.
+
+    Returns:
+        Mean and maximum absolute error, with separate means for the middle
+        pair and the remaining levels.
+    """
+    error = np.abs(predicted - exact)
+    middle = error.shape[1] // 2
+    pair = error[:, middle - 1 : middle + 1]
+    other = np.concatenate((error[:, : middle - 1], error[:, middle + 1 :]), axis=1)
+    return {
+        "spectrum_mae": float(error.mean()),
+        "spectrum_mae_bulk": float(other.mean()),
+        "spectrum_mae_nearzero": float(pair.mean()),
+        "spectrum_max_abs": float(error.max()),
+    }
+
+
+def record_spectrum_probe(
+    history: TrainingHistory,
+    errors: Mapping[str, float],
+    epoch: int,
+    *,
+    session: Session | None,
+) -> None:
+    """Record a spectrum measurement and log it for figure re-rendering.
+
+    Args:
+        history: The run's metric history.
+        errors: Metrics returned by :func:`spectrum_errors`.
+        epoch: The epoch of the model scored.
+        session: Session receiving the probe log line, if available.
+    """
+    history.record("probe_spectrum_epoch", float(epoch))
+    for key in (
+        "spectrum_mae",
+        "spectrum_mae_bulk",
+        "spectrum_mae_nearzero",
+        "spectrum_max_abs",
+    ):
+        history.record(f"probe_{key}", errors[key])
+    if session is not None:
+        session.info(
+            f"spectrum probe | step {epoch:>5d} | "
+            f"MAE {errors['spectrum_mae']:.3e} "
+            f"(near-zero {errors['spectrum_mae_nearzero']:.3e}, "
+            f"bulk {errors['spectrum_mae_bulk']:.3e}) | "
+            f"max {errors['spectrum_max_abs']:.3e}"
+        )
 
 
 class SpectrumEvaluationProbe(Callback):
@@ -54,14 +112,8 @@ class SpectrumEvaluationProbe(Callback):
 
         self.mu_grid = np.asarray(MU_GRID if mu_grid is None else mu_grid, dtype=float)
 
-        n_sites = problem.n_sites
         hamiltonian = problem.hamiltonian()
         self._spectrum_exact = exact_spectrum(hamiltonian, self.mu_grid)
-
-        self._near_zero_cols = np.array([n_sites - 1, n_sites])
-        self._bulk_cols = np.array(
-            [j for j in range(2 * n_sites) if j not in (n_sites - 1, n_sites)]
-        )
 
     def on_epoch_end(
         self,
@@ -99,28 +151,8 @@ class SpectrumEvaluationProbe(Callback):
             model.train()
 
         spectrum_pred = np.sort(spectrum_pred_t.detach().cpu().numpy(), axis=1)
-        abs_err = np.abs(spectrum_pred - self._spectrum_exact)
-
-        metrics = {
-            "probe_spectrum_epoch": float(epoch),
-            "probe_spectrum_mae": float(abs_err.mean()),
-            "probe_spectrum_mae_nearzero": float(
-                abs_err[:, self._near_zero_cols].mean()
-            ),
-            "probe_spectrum_mae_bulk": float(abs_err[:, self._bulk_cols].mean()),
-            "probe_spectrum_max_abs": float(abs_err.max()),
-        }
-        for key, value in metrics.items():
-            history.record(key, value)
-
-        if self.session is not None:
-            self.session.info(
-                f"spectrum probe | step {epoch:>5d} | "
-                f"MAE {metrics['probe_spectrum_mae']:.3e} "
-                f"(near-zero {metrics['probe_spectrum_mae_nearzero']:.3e}, "
-                f"bulk {metrics['probe_spectrum_mae_bulk']:.3e}) | "
-                f"max {metrics['probe_spectrum_max_abs']:.3e}"
-            )
+        errors = spectrum_errors(spectrum_pred, self._spectrum_exact)
+        record_spectrum_probe(history, errors, epoch, session=self.session)
 
 
 if __name__ == "__main__":

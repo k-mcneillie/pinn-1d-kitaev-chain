@@ -91,6 +91,12 @@ class SignedFrame(ExactFrame):
         return u, s, v
 
 
+class RightFrameFlipped(ExactFrame):
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        u, s, v = super().forward(x)
+        return u, s, -v
+
+
 def test_sweeps_use_the_physical_spectrum_of_a_signed_frame() -> None:
     hamiltonian = PROBLEM.hamiltonian()
     model = SignedFrame()
@@ -123,6 +129,15 @@ def test_frame_dispersions_vanish_for_frames_equal_up_to_sign() -> None:
     _, flipped = loss(pair[1], (mu,), 1)
     assert reference["gauge"] > 0
     torch.testing.assert_close(reference["gauge"], flipped["gauge"])
+
+
+def test_frame_dispersion_includes_both_frames_and_handles_diagonal_signs() -> None:
+    reference = ExactFrame()
+    _, changed_right = frame_dispersions([reference, RightFrameFlipped()], MU)
+    _, equivalent_signed = frame_dispersions([reference, SignedFrame()], MU)
+
+    assert changed_right == pytest.approx(np.sqrt(2 * PROBLEM.n_sites))
+    assert equivalent_signed == pytest.approx(0.0, abs=1e-12)
 
 
 def test_figures_render_and_save(tmp_path: Path) -> None:
@@ -161,3 +176,29 @@ def test_predicted_pair_is_ordered_by_its_own_left_weight() -> None:
     # An exact pair in the opposite order does not change the predicted order.
     reversed_exact = _majorana_pair(left, right, exact_right, exact_left)
     np.testing.assert_array_equal(reversed_exact[0], left)
+
+
+def test_pair_order_is_stable_when_both_predicted_modes_are_on_the_same_end() -> None:
+    outer, inner = np.array([0.9, 0.0, 0.1]), np.array([0.6, 0.3, 0.1])
+    exact_left, exact_right = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
+
+    ordered = _majorana_pair(outer, inner, exact_left, exact_right)
+    swapped = _majorana_pair(inner, outer, exact_left, exact_right)
+
+    np.testing.assert_array_equal(ordered[0], outer)
+    for density, other in zip(ordered, swapped, strict=True):
+        np.testing.assert_array_equal(density, other)
+
+
+def test_svd_plots_keep_zero_errors_and_identify_built_in_determinant_sign() -> None:
+    sweep = sweep_svd_spectrum(ExactFrame(), PROBLEM.hamiltonian(), MU)
+    sweep.spectrum_pred = sweep.spectrum_exact.copy()
+    sweep.spectrum_pred[0, 0] += 0.1
+    sweep.sigma_min_pred[0] = 0.0
+
+    spectrum = plot_full_spectrum(sweep)
+    determinant = plot_det_sign(sweep)
+
+    assert spectrum.axes[1].get_yscale() == "symlog"
+    assert determinant.axes[1].get_yscale() == "symlog"
+    assert "Built into model" in determinant.axes[0].get_legend_handles_labels()[1]
