@@ -93,7 +93,7 @@ def test_save_figures_passes_the_spec_and_floor(
     semi = SemiSupervised(
         Problem(n_sites=4),
         mu_grid=np.linspace(-4.0, 4.0, 6),
-        figures=FigureSpec("no floor", ("e",), fsm_floor_factor=None),
+        figures=FigureSpec("no floor", ("e",), has_fsm_floor=False),
     )
     save_figures(_run(chiral, tmp_path), tmp_path / "out", model_label="custom")
     save_figures(_run(semi, tmp_path))

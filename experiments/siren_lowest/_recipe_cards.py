@@ -1,16 +1,9 @@
-"""The prose of each model's ``sesh`` card, by preset name. See README.md."""
+"""The prose of each model's ``sesh`` card, by preset name."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-
-from _harness import N
-
-from siren_lowest import SemiSupervised
-
-#: The semi-supervised preset at the study's defaults, for its label counts.
-_SEMI = SemiSupervised()
 
 
 @dataclass(frozen=True)
@@ -25,31 +18,18 @@ class ModelCard:
     description: str
 
 
-_SIREN_STATIC = {
-    "backbone": "SIREN (sinusoidal representation network)",
-    "hidden_features": 64,
-    "hidden_layers": 2,
-    "first_layer_omega_0": 30.0,
-    "hidden_omega_0": 1.0,
-    "input_scale": 4.0,
-    "in_features": 1,
-}
-
 CARDS: dict[str, ModelCard] = {
     "structural_nambu": ModelCard(
         architecture=(
             "SIREN coordinate backbone; one linear head -> 2N Nambu-basis BdG "
             "eigenvector. The mu -> -mu reflection is folded into the forward "
-            "pass: psi(mu) = normalise(0.5 [g(mu) + Gamma g(-mu)]), "
-            "Gamma = -(tau_x (x) D), D = diag((-1)^n). Energy is the Rayleigh "
-            "quotient psi^T H(mu) psi, evaluated by the loss, not a head output."
+            "pass: psi(mu) = normalise(0.5 [g(mu) + R_N g(-mu)]), R_N = Gamma = "
+            "-(tau_x (x) D) for even N, D (+) D for odd N, D = diag((-1)^n). "
+            "Energy is the Rayleigh quotient psi^T H(mu) psi, from the loss."
         ),
         static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "structural (Gamma = -(tau_x (x) D)); trains on [0, 4t] only",
-            "structural_guarantees": ["||psi|| = 1", "E(-mu) = E(mu)"],
+            "fold": "structural (R_N, Gamma at even N)",
+            "structural_guarantees": ["||psi|| = 1", "E(-mu) = (-1)^N E(mu)"],
         },
         intended_use=[
             "Label-free continuous surrogate for the lowest-|E| BdG eigenpair "
@@ -66,9 +46,9 @@ CARDS: dict[str, ModelCard] = {
             "subspace-level quantities are meaningful there "
             "(derivations 'topological eigenvector ambiguity' and 'manifold "
             "density rho', local notes, not published).",
-            "The +-E branch is a gauge (loss_pin dropped); resolved at "
-            "evaluation by sign/Xi-alignment to the reference, not "
-            "structurally.",
+            "The +-E branch is a gauge (loss_pin dropped); probes and "
+            "metrics use |E_R|, and trivial-phase figures keep the branch "
+            "with psi^T H psi >= 0 (Hamiltonian only).",
             "Trivial phase |mu| > 2t: energy MAE ~1e-6 (median of five seeds "
             "at 9000 + 300 epochs), about twice the chiral model's, with a "
             "worst seed near 1e-5. An earlier ~1e-3 figure was an artefact "
@@ -85,7 +65,8 @@ CARDS: dict[str, ModelCard] = {
             "schedule": None,
             "relative_weights": None,
             "dropped_vs_PinnedFSMLoss": [
-                "0.1 * ph  (== var identically; Xi H Xi = -H, Xi orthogonal)",
+                "the 1.1 weight on var, which folds in the particle-hole term "
+                "(== var identically; Xi H Xi = -H, Xi orthogonal)",
                 "w_pin(epoch) * pin  (branch gauge; resolved at evaluation)",
             ],
         },
@@ -104,14 +85,11 @@ CARDS: dict[str, ModelCard] = {
             "resolve_singular_branch at reconstruction."
         ),
         static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": N,
-            "output_dim": 2 * N,
             "reduced_block": (
                 "h(mu): real N x N tridiagonal, diag -mu, super -(t+d), sub -(t-d); "
                 "its singular values are the non-negative BdG spectrum"
             ),
-            "fold": "structural (h(-mu) = -D h(mu) D); trains on [0.01 t, 4t]",
+            "fold": "structural (h(-mu) = -D h(mu) D)",
             "structural_guarantees": [
                 "||u|| = ||v|| = 1",
                 "+-E spectral pairing (SVD)",
@@ -126,13 +104,13 @@ CARDS: dict[str, ModelCard] = {
             "A determined near-zero eigenvector: sigma_1(h) is simple (O(t) "
             "gap), so the reconstruction is the balanced energy eigenstate "
             "(site density rho/2).",
-            "The 'symmetry in the representation' rung of the four-model "
-            "comparison; the basis where +-E pairing and E >= 0 are structural.",
+            "The plain |mu|-fold chiral model, outside the study's default set "
+            "(chiral_symmetrised); the basis where +-E pairing, E >= 0 are structural.",
         ],
         limitations=[
-            "mu = 0: for even N, u(0) sits on odd (0-based) sites and the fold is "
-            "continuous; for odd N, sigma_1(0) = 0 and u flips sign harmlessly. The "
-            "|mu| input kink at 0 is an untested error source. Samples mu >= 0.01t.",
+            "At mu = 0 the absolute-value fold is continuous only when the learned "
+            "pair has fixed-point parity. The exact smallest pair has this parity "
+            "for even N at the study couplings. Samples mu >= 0.01t.",
             "Reconstructs the energy eigenstates {psi_+, psi_-}, not the "
             "end-localised Majoranas {gamma_L, gamma_R} (a further 45-degree "
             "rotation, or the delta-W construction).",
@@ -155,7 +133,8 @@ CARDS: dict[str, ModelCard] = {
             "total": "fsm + var",
             "schedule": None,
             "relative_weights": None,
-            "notes": "Nambu-basis loss_ph / loss_pin are structural here, so absent.",
+            "notes": "The architecture supplies the particle-hole partner and "
+            "chooses the nonnegative energy branch.",
         },
         description=(
             "SirenPINNChiral + ChiralFSMLoss. Two loss terms (fsm + var), no "
@@ -172,10 +151,7 @@ CARDS: dict[str, ModelCard] = {
             "only softly selected, by the annealed loss_pin term."
         ),
         static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "none (full-domain training over [-4t, 4t])",
+            "fold": "none (trained on both signs of mu)",
             "structural_guarantees": ["||psi|| = 1"],
         },
         intended_use=[
@@ -196,9 +172,9 @@ CARDS: dict[str, ModelCard] = {
             "The +-E branch and evenness in mu are both only learned / softly "
             "enforced, never structural; a trivial-phase sign flip or "
             "particle/hole swap is a genuine property of this model.",
-            "loss_ph is provably redundant (Xi H Xi = -H, Xi orthogonal makes "
-            "it equal to loss_var term by term) yet is still computed and "
-            "weighted -- four terms and one anneal schedule to tune.",
+            "The particle-hole term is provably redundant (Xi H Xi = -H, Xi "
+            "orthogonal makes it equal to loss_var term by term), so it is "
+            "folded into var -- three terms and one anneal schedule to tune.",
             "Real Kitaev chain (class BDI) only.",
         ],
         loss={
@@ -206,19 +182,20 @@ CARDS: dict[str, ModelCard] = {
             "terms": {
                 "fsm": "mean(||H(mu) psi||^2)",
                 "var": "mean(||H(mu) psi - E_R psi||^2), E_R = psi^T H(mu) psi",
-                "ph": "mean(||H(mu) (Xi psi) + E_R (Xi psi)||^2)  [== var]",
                 "pin": "mean(softplus(-E_R, beta=10))  [selects E_R >= 0]",
             },
-            "total": "fsm + var + 0.1 * ph + w_pin(epoch) * pin",
+            "total": "fsm + 1.1 * var + w_pin(epoch) * pin",
             "schedule": (
                 "w_pin anneals 1.0 -> 0.01 linearly over anneal_duration "
                 "(= floor(2/3 * adam_epochs)), then holds at 0.01"
             ),
-            "relative_weights": "ph fixed at 0.1; fsm, var at 1.0",
+            "relative_weights": (
+                "fsm at 1.0; var at 1.1 (folds in the redundant particle-hole term)"
+            ),
         },
         description=(
             "SirenPINN + PinnedFSMLoss. The original soft-constraint recipe: "
-            "four terms, one annealed weight; only ||psi|| = 1 is structural, "
+            "three terms, one annealed weight; only ||psi|| = 1 is structural, "
             "everything else is penalised."
         ),
     ),
@@ -234,10 +211,7 @@ CARDS: dict[str, ModelCard] = {
             "nambu_baseline -- only the loss differs."
         ),
         static_parameters={
-            **_SIREN_STATIC,
-            "n_sites_arg": 2 * N,
-            "output_dim": 2 * N,
-            "fold": "none (full-domain training over [-4t, 4t])",
+            "fold": "none (trained on both signs of mu)",
             "structural_guarantees": ["||psi|| = 1"],
         },
         intended_use=[
@@ -279,16 +253,7 @@ CARDS: dict[str, ModelCard] = {
             "dropped_vs_SemiSupervisedLoss": [
                 "energy head + softplus (energy is the Rayleigh quotient; "
                 "E >= 0 is a branch gauge, not a head)",
-                "loss_ph  (== var identically; Xi H Xi = -H, Xi orthogonal)",
             ],
-            "data": {
-                "labelled_train": _SEMI.n_labelled_train,
-                "labelled_val": _SEMI.n_labelled_val,
-                "labelled_batch": _SEMI.labelled_batch_size,
-                "label_free_per_step": _SEMI.loaders.batch_size,
-                "labels": "exact eigh (mu, E, psi), sign-continuity gauge-fixed",
-                "region_mixture": "FULL_REGIONS (same as the other two-sided models)",
-            },
         },
         description=(
             "SirenPINN + SemiSupervisedFSMLoss. A few exact labels anchor a "

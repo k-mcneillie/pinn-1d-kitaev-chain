@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from functools import partial
-
 import torch
 
-from kitaev import Problem, chiral_pointwise_residual
-from siren_lowest import SirenPINNChiral
+from kitaev import Problem, pointwise_residual
+from siren_lowest import ChiralToBdGAdapter, SirenPINNChiral
 from trainkit import Callback
 from trainkit.sampling import AdaptiveConfig, AdaptiveSampler, Sampler, SamplingRegion
 
@@ -16,18 +14,21 @@ REGIONS = (
     SamplingRegion(low=1.8, high=2.2, weight=1.0),
 )
 PROBLEM = Problem(n_sites=6)
-RESIDUAL = partial(chiral_pointwise_residual, problem=PROBLEM)
+
+
+def chiral_residual(model: SirenPINNChiral, mu: torch.Tensor) -> torch.Tensor:
+    return pointwise_residual(ChiralToBdGAdapter(model, PROBLEM), mu, PROBLEM)
 
 
 def test_is_a_sampler_and_a_callback() -> None:
-    sampler = AdaptiveSampler(REGIONS, RESIDUAL)
+    sampler = AdaptiveSampler(REGIONS, chiral_residual)
     assert isinstance(sampler, Sampler)
     assert isinstance(sampler, Callback)
     assert sampler.config == AdaptiveConfig()
 
 
 def test_adaptive_is_base_only_before_first_refinement() -> None:
-    sampler = AdaptiveSampler(REGIONS, RESIDUAL)
+    sampler = AdaptiveSampler(REGIONS, chiral_residual)
     assert sampler._hot is None
     batch = sampler.sample(64)
     assert batch.shape == (64, 1)
@@ -37,7 +38,7 @@ def test_adaptive_refines_on_schedule_only() -> None:
     model = SirenPINNChiral(n_sites=6)
     sampler = AdaptiveSampler(
         REGIONS,
-        RESIDUAL,
+        chiral_residual,
         AdaptiveConfig(refine_every=3, candidate_pool=200, keep_fraction=0.25),
     )
 
@@ -49,7 +50,7 @@ def test_adaptive_refines_on_schedule_only() -> None:
     assert sampler._hot.shape == (50,)  # 200 * 0.25
 
     hot = sampler._hot.unsqueeze(-1)
-    residual = chiral_pointwise_residual(model, hot, PROBLEM)
+    residual = chiral_residual(model, hot)
     assert residual.min() > 0.0
 
 
@@ -69,7 +70,7 @@ def test_adaptive_draw_mixes_and_clamps_after_refinement() -> None:
     model = SirenPINNChiral(n_sites=6)
     sampler = AdaptiveSampler(
         REGIONS,
-        RESIDUAL,
+        chiral_residual,
         AdaptiveConfig(
             refine_every=1,
             candidate_pool=128,

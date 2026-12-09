@@ -1,4 +1,4 @@
-"""The study's four models and their controls as ``trainkit`` presets. See README.md."""
+"""The study's four models and their controls as ``trainkit`` presets."""
 
 from __future__ import annotations
 

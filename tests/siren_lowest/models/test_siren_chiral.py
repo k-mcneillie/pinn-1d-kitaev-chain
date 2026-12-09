@@ -5,13 +5,7 @@ from unittest import TestCase
 import numpy as np
 import torch
 
-from kitaev import Problem
-from kitaev.analytical import (
-    chiral_block_batched,
-    reconstruct_bdg_eigenvector,
-    resolve_singular_branch,
-)
-from siren_lowest import ChiralToBdGAdapter, SirenPINNChiral
+from siren_lowest import SirenPINNChiral
 
 
 class TestSirenPINNChiral(TestCase):
@@ -29,7 +23,7 @@ class TestSirenPINNChiral(TestCase):
     def test_head_weight_initialisation(self):
         """psi_head weights use the SIREN hidden-frequency scaling."""
         model = SirenPINNChiral(n_sites=4)
-        bound = np.sqrt(6.0 / model.hidden_features) / model.hidden_omega_0
+        bound = np.sqrt(6.0 / model.psi_head.in_features) / model.net[1].omega_0
         with torch.no_grad():
             self.assertTrue(
                 torch.all(torch.abs(model.psi_head.weight) <= bound * 1.0001)
@@ -122,65 +116,6 @@ class TestSirenPINNChiral(TestCase):
 
         u, _ = model(x)
         self.assertTrue(torch.allclose(u, expected_u))
-
-
-class TestChiralToBdGAdapter(TestCase):
-    """The adapter exposes SirenPINNChiral as an (E, psi) model."""
-
-    def test_forward_shapes(self):
-        model = SirenPINNChiral(n_sites=7)
-        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
-        x = torch.randn(4, 1)
-
-        energy_pred, psi_pred = adapter(x)
-
-        self.assertEqual(energy_pred.shape, (4, 1))
-        self.assertEqual(psi_pred.shape, (4, 14))
-
-    def test_psi_is_unit_norm_and_reconstruction_consistent(self):
-        model = SirenPINNChiral(n_sites=7)
-        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
-        x = torch.tensor([[0.4], [1.6], [3.2]])
-
-        u, v = model(x)
-        h_batch = chiral_block_batched(x, 7, 1.0, 0.5)
-        u_res, v_res, _, _ = resolve_singular_branch(u, v, h_batch)
-        _, psi_pred = adapter(x)
-
-        norms = psi_pred.norm(p=2, dim=1)
-        self.assertTrue(torch.allclose(norms, torch.ones(3), atol=1e-5))
-
-        # psi_pred is reconstructed from the branch-resolved pair.
-        for row in range(3):
-            expected = reconstruct_bdg_eigenvector(
-                u_res[row].detach().numpy(), v_res[row].detach().numpy(), sign=1
-            )
-            self.assertTrue(
-                np.allclose(psi_pred[row].detach().numpy(), expected, atol=1e-6)
-            )
-
-    def test_energy_is_branch_resolved_rayleigh_quotient(self):
-        model = SirenPINNChiral(n_sites=9)
-        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
-        x = torch.tensor([[0.7], [2.4]])
-
-        u, v = model(x)
-        h_batch = chiral_block_batched(x, 9, 1.0, 0.5)
-        _, _, _, expected = resolve_singular_branch(u, v, h_batch)
-
-        energy_pred, _ = adapter(x)
-        self.assertTrue(torch.allclose(energy_pred, expected, atol=1e-6))
-
-    def test_energy_is_non_negative_across_a_sweep(self):
-        """The branch fix leaves E_pred >= 0 wherever lambda_R is resolved."""
-        torch.manual_seed(0)
-        model = SirenPINNChiral(n_sites=12)
-        adapter = ChiralToBdGAdapter(model, Problem(n_sites=model.n_sites))
-        x = torch.linspace(0.05, 4.0, 200).unsqueeze(-1)
-
-        energy_pred, _ = adapter(x)
-
-        self.assertGreaterEqual(energy_pred.min().item(), -1e-3)
 
 
 if __name__ == "__main__":

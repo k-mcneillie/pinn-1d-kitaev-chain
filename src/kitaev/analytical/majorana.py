@@ -1,12 +1,11 @@
-"""The Majorana basis: the map to it, eigenvector reconstruction and gauge fixing.
-
-See README.md, Design notes: The Majorana (chiral) reduction.
-"""
+"""The Majorana end mode: eigenvector reconstruction, branch and gauge fixing."""
 
 from __future__ import annotations
 
 import numpy as np
 import torch
+
+from .hamiltonian import KitaevChainHamiltonian
 
 
 def resolve_singular_branch(
@@ -15,11 +14,14 @@ def resolve_singular_branch(
     h_batch: torch.Tensor,
     *,
     tol: float = 1e-3,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Canonicalise a predicted singular pair onto the ``+lambda`` branch.
 
     Flips ``v`` wherever ``lambda_R = u^T h v < -tol``; the flip is detached
-    from the graph. See README.md, Design notes: Resolving the singular branch.
+    from the graph. The tolerance exists because, below
+    ``|lambda_R| < tol``, the sign of ``lambda_R`` is noise: flipping on it
+    would swap ``psi`` and ``Xi psi`` between neighbouring ``mu`` (40 swaps
+    on a trained ``chiral_symmetrised`` seed), so such rows are left as-is.
 
     Args:
         u: Left singular vectors, shape ``(batch_size, N)``.
@@ -30,9 +32,9 @@ def resolve_singular_branch(
             branch is treated as ambiguous and left as-is.
 
     Returns:
-        ``(u, v, h_v, lambda_R)`` with ``v``, ``h_v`` and ``lambda_R``
-        flipped as needed; ``lambda_R`` has shape ``(batch_size, 1)`` and is
-        ``>= -tol`` (non-negative wherever the branch was well defined).
+        ``(u, v, lambda_R)`` with ``v`` and ``lambda_R`` flipped as needed;
+        ``lambda_R`` has shape ``(batch_size, 1)`` and is ``>= -tol``
+        (non-negative wherever the branch was well defined).
     """
     h_v = torch.bmm(h_batch, v.unsqueeze(-1)).squeeze(-1)
     lam = torch.sum(u * h_v, dim=1, keepdim=True)
@@ -41,54 +43,31 @@ def resolve_singular_branch(
         lam < -tol, torch.full_like(lam, -1.0), torch.ones_like(lam)
     ).detach()
 
-    v = v * flip
-    h_v = h_v * flip
-    lam = lam * flip
-    return u, v, h_v, lam
+    return u, v * flip, lam * flip
 
 
-def majorana_basis_change(n_sites: int = 20) -> np.ndarray:
-    """Build the fixed unitary ``Omega`` mapping the Nambu basis to Majoranas.
+def chiral_pair_to_bdg(
+    u: torch.Tensor, v: torch.Tensor, h_batch: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Map a predicted singular pair of ``h(mu)`` to a BdG eigenpair.
 
-    See README.md, Design notes: The Majorana (chiral) reduction.
-
-    Args:
-        n_sites: Number of physical lattice sites, ``N``. The returned
-            matrix is ``2N x 2N``.
-
-    Returns:
-        A complex NumPy array of shape ``(2 * n_sites, 2 * n_sites)``.
-    """
-    identity = np.eye(n_sites)
-    top = np.hstack([identity, identity])
-    bottom = np.hstack([-1j * identity, 1j * identity])
-    omega: np.ndarray = np.vstack([top, bottom]) / np.sqrt(2.0)
-    return omega
-
-
-def reconstruct_bdg_eigenvector(
-    u: np.ndarray,
-    v: np.ndarray,
-    *,
-    sign: int = 1,
-) -> np.ndarray:
-    """Map a singular pair of ``h(mu)`` back to a BdG eigenvector.
-
-    ``psi = ((u + v) / 2, (u - v) / 2)`` for the ``+lambda`` branch.
-    See README.md, Design notes: Reconstructing a BdG eigenvector.
+    Canonicalises the pair onto the ``+lambda`` branch
+    (:func:`resolve_singular_branch`), then reconstructs the eigenvector
+    (:func:`reconstruct_bdg_eigenvectors`).
 
     Args:
-        u: Left singular vector, shape ``(N,)``.
-        v: Right singular vector, shape ``(N,)``.
-        sign: ``+1`` for the ``+lambda`` eigenvector, ``-1`` for its
-            particle-hole (``-lambda``) partner.
+        u: Left singular vectors, shape ``(batch_size, N)``.
+        v: Right singular vectors, shape ``(batch_size, N)``.
+        h_batch: The chiral blocks ``h(mu)``, shape ``(batch_size, N, N)``;
+            a per-row pairing is carried by the blocks.
 
     Returns:
-        A real NumPy array of shape ``(2 * N,)``.
+        ``(energy, psi)``: the Rayleigh energy ``u^T h v`` of shape
+        ``(batch_size, 1)`` and the unit-norm Nambu eigenvector of shape
+        ``(batch_size, 2 * N)``, laid out (particle block, hole block).
     """
-    particle = (u + sign * v) / 2.0
-    hole = (u - sign * v) / 2.0
-    return np.concatenate([particle, hole])
+    u, v, energy = resolve_singular_branch(u, v, h_batch)
+    return energy, reconstruct_bdg_eigenvectors(u, v)
 
 
 def majorana_decay_rate(
@@ -97,8 +76,6 @@ def majorana_decay_rate(
     pairing: float = 0.5,
 ) -> np.ndarray:
     """Return the inverse localisation length ``1 / xi`` of the Majorana end mode.
-
-    See README.md, Design notes: The Majorana decay rate.
 
     Args:
         mu: Chemical potential, scalar or array.
@@ -112,19 +89,18 @@ def majorana_decay_rate(
         ``|mu| > 2t``, where no normalisable Majorana mode exists.
     """
     mu_arr = np.asarray(mu, dtype=np.float64)
+    transition = KitaevChainHamiltonian(hopping=hopping, pairing=pairing).transition
     disc = np.sqrt(mu_arr**2 - 4.0 * (hopping**2 - pairing**2) + 0j)
     z_max = np.maximum(np.abs(-mu_arr + disc), np.abs(-mu_arr - disc)) / (
         2.0 * (hopping + pairing)
     )
     with np.errstate(divide="ignore"):
         rate = np.maximum(-np.log(z_max), 0.0)
-    return np.where(np.abs(mu_arr) <= 2.0 * hopping, rate, np.nan)
+    return np.where(np.abs(mu_arr) <= transition, rate, np.nan)
 
 
 def fill_skew(vec: torch.Tensor, n_sites: int) -> torch.Tensor:
     """Map free parameters to real skew-symmetric matrices.
-
-    See README.md, Design notes: Skew-symmetric generators.
 
     Args:
         vec: Free parameters, shape ``(..., n_sites * (n_sites - 1) // 2)``.
@@ -162,8 +138,7 @@ def reconstruct_bdg_eigenvectors(
 ) -> torch.Tensor:
     """Reconstruct BdG eigenvectors from singular pairs, along the last axis.
 
-    The batched Torch counterpart of :func:`reconstruct_bdg_eigenvector`.
-    See README.md, Design notes: Reconstructing a BdG eigenvector.
+    ``psi = ((u + sign * v) / 2, (u - sign * v) / 2)``.
 
     Args:
         u: Left singular vectors, shape ``(..., N)``.
@@ -180,6 +155,28 @@ def reconstruct_bdg_eigenvectors(
     return torch.cat([particle, hole], dim=-1)
 
 
+def svd_determinant_sign(
+    u: torch.Tensor, v: torch.Tensor, diagonal: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Read the determinant sign of a frame or its signed reconstruction.
+
+    Args:
+        u: Left square frame, one matrix per batch row.
+        v: Right square frame, one matrix per batch row.
+        diagonal: Signed reconstruction diagonal, if present. With an ordinary
+            SVD the frame orientation supplies the sign, including at zero.
+
+    Returns:
+        One detached sign per row. A zero signed diagonal entry gives sign zero.
+    """
+    frame_sign: torch.Tensor = (
+        torch.linalg.slogdet(u).sign * torch.linalg.slogdet(v).sign
+    )
+    if diagonal is not None:
+        frame_sign = frame_sign * diagonal.sign().prod(dim=-1)
+    return frame_sign.detach()
+
+
 def resolve_svd_sign(
     u: torch.Tensor,
     v: torch.Tensor,
@@ -187,8 +184,6 @@ def resolve_svd_sign(
     tol: float = 1e-6,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fix the per-column ``(u_k, v_k) -> (-u_k, -v_k)`` gauge reproducibly.
-
-    See README.md, Design notes: Fixing the SVD sign gauge.
 
     Args:
         u: Left singular vectors as columns, shape ``(..., N, K)``. A single
@@ -210,17 +205,18 @@ def resolve_svd_sign(
 
 
 if __name__ == "__main__":
-    from .chiral import chiral_block
-    from .hamiltonian import KitaevChainHamiltonian
+    from .chiral import chiral_block_batched
 
     n_sites, mu = 6, 3.0  # the trivial phase, where the lowest pair is simple
     hamiltonian = KitaevChainHamiltonian(n_sites).build(mu)
-    left, sigma, right_t = np.linalg.svd(chiral_block(mu, n_sites))
-    psi = reconstruct_bdg_eigenvector(left[:, -1], right_t[-1, :])
-    omega = majorana_basis_change(n_sites)
-    residual = np.linalg.norm(hamiltonian @ psi - sigma[-1] * psi)
-    print(f"sigma_1(3.0) = {sigma[-1]:.4f}; |H psi - sigma_1 psi| = {residual:.1e}")
-    assert np.isclose(np.linalg.norm(psi), 1.0)
-    assert np.allclose(hamiltonian @ psi, sigma[-1] * psi)
-    assert np.allclose(omega @ omega.conj().T, np.eye(2 * n_sites))
+    h = chiral_block_batched(torch.tensor([[mu]], dtype=torch.float64), n_sites)
+    left, sigma, right_h = torch.linalg.svd(h)
+    energy, psi = chiral_pair_to_bdg(left[:, :, -1], right_h[:, -1, :], h)
+    residual = np.linalg.norm(
+        hamiltonian @ psi[0].numpy() - sigma[0, -1].item() * psi[0].numpy()
+    )
+    print(f"sigma_1(3.0) = {sigma[0, -1]:.4f}; |H psi - sigma_1 psi| = {residual:.1e}")
+    assert torch.isclose(psi.norm(), torch.tensor(1.0, dtype=torch.float64))
+    assert torch.isclose(energy[0, 0], sigma[0, -1])
+    assert residual < 1e-10
     assert np.isclose(majorana_decay_rate(0.5), 0.5 * np.log(3.0))

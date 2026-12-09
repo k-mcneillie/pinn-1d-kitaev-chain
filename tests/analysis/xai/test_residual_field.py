@@ -6,22 +6,25 @@ import numpy as np
 import pytest
 import torch
 
-from analysis.xai.loading import psi_only
 from analysis.xai.residual_field import sweep_residual_field
-from kitaev import Problem
-from siren_lowest import RayleighEnergyAdapter, SirenPINN, SirenPINNChiral
+from kitaev import RESIDUAL_TERMS, Problem, pointwise_residual
+from siren_lowest import (
+    ChiralToBdGAdapter,
+    RayleighEnergyAdapter,
+    SirenPINN,
+    SirenPINNChiral,
+)
 
 N_SITES = 6
 MU_GRID = np.linspace(-3.0, 3.0, 15)
 
 
-def _chiral_models(count: int) -> list[SirenPINNChiral]:
+def _chiral_models(count: int) -> list[ChiralToBdGAdapter]:
     models = []
     for seed in range(count):
         torch.manual_seed(seed)
-        models.append(
-            SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
-        )
+        chiral = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
+        models.append(ChiralToBdGAdapter(chiral, Problem(n_sites=N_SITES)))
     return models
 
 
@@ -56,13 +59,13 @@ def test_single_model_has_a_zero_width_band() -> None:
     assert field.residual_min == pytest.approx(field.residual_median)
 
 
-def test_nambu_basis_accepts_wrapped_e_psi_models() -> None:
+def test_nambu_basis_takes_adapted_e_psi_models() -> None:
     models = []
     for seed in range(2):
         torch.manual_seed(seed)
-        nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+        nambu = SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
         adapted = RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES))
-        models.append(psi_only(adapted))
+        models.append(adapted)
 
     field = sweep_residual_field(
         models,
@@ -76,18 +79,21 @@ def test_nambu_basis_accepts_wrapped_e_psi_models() -> None:
     assert field.n_seeds == 2
 
 
-def test_rejects_unknown_basis_and_empty_models() -> None:
-    torch.manual_seed(0)
-    model = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+def test_chiral_basis_scales_the_nambu_residual_by_its_terms() -> None:
+    (adapter,) = _chiral_models(1)
+    problem = Problem(n_sites=N_SITES)
+    mu = torch.tensor(MU_GRID[:, None], dtype=torch.float32)
 
-    with pytest.raises(ValueError, match="basis must be one of"):
-        sweep_residual_field(
-            [model],
-            basis="other",
-            label="",
-            problem=Problem(n_sites=N_SITES),
-            mu_grid=MU_GRID,
-        )
+    field = sweep_residual_field(
+        [adapter], basis="chiral", label="", problem=problem, mu_grid=MU_GRID
+    )
+    with torch.no_grad():
+        nambu = pointwise_residual(adapter, mu, problem).numpy()
+
+    assert field.residual_median == pytest.approx(RESIDUAL_TERMS["chiral"] * nambu)
+
+
+def test_rejects_empty_models() -> None:
     with pytest.raises(ValueError, match="at least one model"):
         sweep_residual_field(
             [],

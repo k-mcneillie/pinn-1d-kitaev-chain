@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Mapping
 
 import torch
@@ -55,10 +54,7 @@ class EpochAccumulator:
 
 
 class TrainingHistory:
-    """Store per-epoch averaged metrics across the full run, keyed by name.
-
-    See README.md, Design notes: TrainingHistory.
-    """
+    """Store per-epoch averaged metrics across the full run, keyed by name."""
 
     def __init__(self) -> None:
         """Start with no series."""
@@ -140,61 +136,44 @@ def format_epoch_line(
 
 
 class EarlyStopping:
-    """Track the best validation loss and snapshot the corresponding model state.
-
-    See README.md, Design notes: EarlyStopping.
+    """Track the best validation loss and signal when it has stalled.
 
     Attributes:
         patience: Epochs without improvement before stopping is
             signalled. ``None`` disables stopping.
-        track_state: When ``True`` the best epoch's model state dict is
-            deep-copied into ``best_state`` so the trainer can roll back
-            to it. When ``False`` only ``best_loss`` and ``best_epoch``
-            are tracked (for logging and provenance) and ``best_state``
-            stays ``None``, avoiding the per-improvement copy when the
-            caller has opted out of best-checkpoint restoration.
         best_loss: Lowest validation loss observed so far.
         best_epoch: Epoch at which ``best_loss`` was recorded.
-        best_state: Deep-copied, unwrapped model state dict at
-            ``best_epoch``, or ``None`` when ``track_state`` is ``False``.
+        improved: Whether the latest :meth:`step` set a new best.
     """
 
-    def __init__(self, patience: int | None, *, track_state: bool = True) -> None:
+    def __init__(self, patience: int | None) -> None:
         """Start with no best epoch.
 
         Args:
             patience: Epochs without improvement before stopping is
                 signalled; ``None`` disables stopping.
-            track_state: Whether to snapshot the best epoch's state dict.
         """
         self.patience = patience
-        self.track_state = track_state
         self.best_loss: float = float("inf")
         self.best_epoch: int | None = None
-        self.best_state: dict[str, torch.Tensor] | None = None
+        self.improved = False
         self._epochs_without_improvement = 0
 
-    def step(
-        self, val_loss: float, epoch: int, unwrapped_model: torch.nn.Module
-    ) -> bool:
-        """Register one epoch's validation loss and update the best checkpoint.
+    def step(self, val_loss: float, epoch: int) -> bool:
+        """Register one epoch's validation loss and update the best epoch.
 
         Args:
             val_loss: Validation loss for the current epoch.
             epoch: The current epoch number.
-            unwrapped_model: The model with any accelerate wrapping
-                removed (via ``accelerator.unwrap_model``), so the
-                snapshotted state dict has plain, portable keys.
 
         Returns:
             ``True`` if training should stop now (patience exhausted),
             ``False`` otherwise.
         """
-        if val_loss < self.best_loss:
+        self.improved = val_loss < self.best_loss
+        if self.improved:
             self.best_loss = val_loss
             self.best_epoch = epoch
-            if self.track_state:
-                self.best_state = copy.deepcopy(unwrapped_model.state_dict())
             self._epochs_without_improvement = 0
         else:
             self._epochs_without_improvement += 1
@@ -207,15 +186,14 @@ class EarlyStopping:
 
 if __name__ == "__main__":
     history = TrainingHistory()
-    stopping = EarlyStopping(patience=2, track_state=False)
-    model = torch.nn.Linear(1, 1)
+    stopping = EarlyStopping(patience=2)
     for epoch, val_loss in enumerate([3.0, 2.0, 2.5, 2.25, 1.0], start=1):
         accumulator = EpochAccumulator()
         for batch_loss in (val_loss - 0.5, val_loss + 0.5):
             accumulator.update({"loss": torch.tensor(batch_loss)})
         history.record("val_loss", accumulator.averages()["loss"])
-        if stopping.step(val_loss, epoch, model):
+        if stopping.step(val_loss, epoch):
             break
     print(f"history {history['val_loss']}; best epoch {stopping.best_epoch}")
     assert history["val_loss"] == [3.0, 2.0, 2.5, 2.25]  # stopped at epoch 4
-    assert stopping.best_epoch == 2 and stopping.best_state is None
+    assert stopping.best_epoch == 2

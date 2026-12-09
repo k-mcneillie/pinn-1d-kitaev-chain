@@ -1,7 +1,4 @@
-"""Parameter batches ``(mu, pairing, N)`` for neural-operator training.
-
-See README.md, Design notes: Sampling the chain family.
-"""
+"""Parameter batches ``(mu, pairing, N)`` for neural-operator training."""
 
 from __future__ import annotations
 
@@ -14,6 +11,31 @@ from kitaev.analytical import chiral_block_batched
 from trainkit.sampling import MuSampler, Sampler, SamplingRegion
 
 from .params import make_params, split_params
+
+
+def smallest_singular_pairs(
+    h_batch: Tensor,
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Smallest two singular values and the smallest singular pair of each block.
+
+    The one place the exact pair is taken from an SVD of the chiral blocks.
+
+    Args:
+        h_batch: Chiral blocks, shape ``(batch_size, N, N)``, ``N >= 2``.
+
+    Returns:
+        ``(u, v, sigma_1, sigma_2)``: the last column of ``U`` and the last row
+        of ``V^T``, each of shape ``(batch_size, N)``, and the smallest and
+        second smallest singular values, each of shape ``(batch_size,)``.
+        All are contiguous copies in the dtype of ``h_batch``.
+    """
+    left, singular, right_t = torch.linalg.svd(h_batch)
+    return (
+        left[:, :, -1].contiguous(),
+        right_t[:, -1, :].contiguous(),
+        singular[:, -1].contiguous(),
+        singular[:, -2].contiguous(),
+    )
 
 
 def exact_singular_pair(
@@ -40,10 +62,9 @@ def exact_singular_pair(
     """
     mu, pairing, n_sites = split_params(params.detach().cpu().double())
     h_batch = chiral_block_batched(mu, n_sites, hopping, pairing)
-    left, singular, right_t = torch.linalg.svd(h_batch)
-    sigma = singular[:, -1:]
-    uv = torch.cat([left[:, :, -1], right_t[:, -1, :]], dim=1)
-    return sigma.to(params.dtype), uv.to(params.dtype)
+    u, v, sigma, _ = smallest_singular_pairs(h_batch)
+    uv = torch.cat([u, v], dim=1)
+    return sigma[:, None].to(params.dtype), uv.to(params.dtype)
 
 
 class OperatorParamSampler(Sampler):
@@ -53,9 +74,8 @@ class OperatorParamSampler(Sampler):
         mu_sampler: The ``mu`` region mixture.
         n_values: Chain lengths to draw from, one per batch, uniformly.
         pairing_range: ``(low, high)`` interval ``pairing`` is drawn from.
-        hopping: Hopping ``t`` used for the exact labels.
-        labels: Whether :meth:`sample` attaches the exact singular triple.
-        label_pool_size: Labelled rows held per ``N`` when ``labels`` is set.
+        label_pool_size: Labelled rows held per ``N``, or ``None`` for
+            unlabelled batches.
     """
 
     def __init__(
@@ -65,8 +85,7 @@ class OperatorParamSampler(Sampler):
         pairing_range: tuple[float, float],
         *,
         hopping: float = 1.0,
-        labels: bool = False,
-        label_pool_size: int = 65536,
+        label_pool_size: int | None = None,
     ) -> None:
         """Initialise the sampler.
 
@@ -76,10 +95,10 @@ class OperatorParamSampler(Sampler):
             n_values: Chain lengths to draw from.
             pairing_range: ``(low, high)`` for the uniform ``pairing`` draw.
             hopping: Hopping ``t`` for the exact labels.
-            labels: Attach ``(sigma, uv)`` from :func:`exact_singular_pair`
-                to every batch, drawing the rows from a labelled pool.
-            label_pool_size: Rows per ``N`` in the labelled pool, which is
-                built here from the same ``mu`` and ``pairing`` distributions.
+            label_pool_size: Rows per ``N`` in a labelled pool, built here from
+                the same ``mu`` and ``pairing`` distributions. With it every
+                batch carries ``(sigma, uv)`` from :func:`exact_singular_pair`,
+                drawn from the pool; ``None`` gives unlabelled batches.
 
         Raises:
             ValueError: If ``n_values`` is empty or contains a length below
@@ -92,11 +111,9 @@ class OperatorParamSampler(Sampler):
         self.mu_sampler = MuSampler(mu_regions)
         self.n_values = tuple(int(n) for n in n_values)
         self.pairing_range = pairing_range
-        self.hopping = hopping
-        self.labels = labels
         self.label_pool_size = label_pool_size
         self._pools: dict[int, tuple[Tensor, Tensor, Tensor]] = {}
-        if labels:
+        if label_pool_size is not None:
             for n_sites in self.n_values:
                 params = self._fresh_params(label_pool_size, n_sites)
                 self._pools[n_sites] = (
@@ -119,16 +136,16 @@ class OperatorParamSampler(Sampler):
 
         Returns:
             ``(params,)`` of fresh rows, or ``(params, sigma, uv)`` drawn
-            from the labelled pool when ``labels`` is set. The labels reach
+            from the labelled pool when ``label_pool_size`` is set. The labels reach
             a loss as ``energy_batch`` and ``psi_batch`` through
             :class:`trainkit.UnifiedTrainer`.
         """
         index = int(torch.randint(len(self.n_values), (1,)).item())
         n_sites = self.n_values[index]
-        if not self.labels:
+        if self.label_pool_size is None:
             return (self._fresh_params(n, n_sites),)
         params, sigma, uv = self._pools[n_sites]
-        rows = torch.randint(self.label_pool_size, (n,))
+        rows = torch.randint(params.shape[0], (n,))
         return (params[rows], sigma[rows], uv[rows])
 
 
@@ -140,7 +157,6 @@ if __name__ == "__main__":
         [SamplingRegion(0.05, 4.0, 1.0)],
         [8, 12],
         (0.2, 0.8),
-        labels=True,
         label_pool_size=64,
     )
     params, sigma, uv = next(iter(stream(sampler, batch_size=16, steps_per_epoch=1)))

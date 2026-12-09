@@ -1,7 +1,4 @@
-"""The metric columns both scripts score a trained run on, convergence included.
-
-See README.md, Design notes: The CSV columns and Convergence read-out.
-"""
+"""The metric columns both scripts score a trained run on, convergence included."""
 
 from __future__ import annotations
 
@@ -12,17 +9,16 @@ from typing import Any
 import numpy as np
 import torch
 from _energy_bands import energy_band_columns
-from _harness import MU_GRID, PROBLEM
 
 from analysis.visualisation import (
-    model_dtype,
+    lowest_pair_metrics,
     near_zero_pair_density,
+    predict_eigenpair,
     predicted_pair_density,
-    sweep_mu_reflection,
     sweep_spectrum,
 )
-from kitaev import EigenpairModel, Problem
-from kitaev.analytical import exact_spectrum
+from kitaev import MU_GRID, EigenpairModel, Problem
+from kitaev.analytical import exact_reference, exact_spectrum
 from trainkit import Run
 
 __all__ = [
@@ -38,12 +34,18 @@ __all__ = [
 #: A run is converged when its residual and its subspace infidelity each fell
 #: by less than this many base-10 decades over the final quarter of training.
 CONVERGENCE_DECADE_TOL = 0.3
+#: The lowest-pair columns a ladder row keeps.
+LADDER_PAIR_COLUMNS = (
+    "e_mae_topological",
+    "subspace_infidelity_mean",
+    "subspace_infidelity_max",
+)
 
 
 def topo_density_maes(
     adapter: Any,
     *,
-    problem: Problem = PROBLEM,
+    problem: Problem,
     device: Any = "cpu",
 ) -> tuple[float, float]:
     """Return the topological-phase site-density errors, gauge-invariant and raw.
@@ -51,8 +53,7 @@ def topo_density_maes(
     Both are MAEs over the ``|mu| < 2t`` points of ``MU_GRID`` with each
     state unit-normalised: the projector diagonal onto ``span{psi, Xi psi}``
     against the two smallest-``|E|`` exact eigenvectors, and the raw sector
-    densities against one ``eigh`` representative. See
-    ``src/siren_lowest/README.md``, Design notes.
+    densities against one ``eigh`` representative.
 
     Args:
         adapter: An eigenpair model returning ``(energy, psi)``, ``psi`` of
@@ -63,24 +64,20 @@ def topo_density_maes(
     Returns:
         ``(pair_density_mae, raw_density_mae)``.
     """
-    adapter.eval()
     n_sites = problem.n_sites
     hamiltonian = problem.hamiltonian()
     mu = MU_GRID[np.abs(MU_GRID) < problem.transition]
-    with torch.no_grad():
-        mu_tensor = torch.tensor(mu[:, None], dtype=model_dtype(adapter), device=device)
-        psi = adapter(mu_tensor)[1].detach().cpu().numpy()
-    psi = psi / np.linalg.norm(psi, axis=1, keepdims=True)
+    psi = predict_eigenpair(adapter, mu, device=device)[1]
 
     raw_gap = np.empty((mu.size, n_sites))
     pair_gap = np.empty((mu.size, n_sites))
-    spectra, frames = exact_spectrum(hamiltonian, mu, eigenvectors=True)
-    for i, (w, vecs) in enumerate(zip(spectra, frames, strict=True)):
-        # projector diagonal (particle sector) vs one eigh representative
-        p_exact, _ = near_zero_pair_density(w, vecs, n_sites)
+    frames = exact_spectrum(hamiltonian, mu, eigenvectors=True)[1]
+    # projector diagonal (particle sector) vs one eigh representative
+    p_exact = near_zero_pair_density(exact_reference(hamiltonian, mu).near_zero)[0]
+    for i, vecs in enumerate(frames):
         ref = vecs[:, n_sites] ** 2
         p_pred, _ = predicted_pair_density(psi[i], n_sites)
-        pair_gap[i] = np.abs(p_pred - p_exact)
+        pair_gap[i] = np.abs(p_pred - p_exact[i])
         raw_gap[i] = np.abs(psi[i, :n_sites] ** 2 - ref[:n_sites]) + np.abs(
             psi[i, n_sites:] ** 2 - ref[n_sites:]
         )
@@ -107,8 +104,6 @@ def state_dict_sha256(model: torch.nn.Module) -> str:
 def tail_decades(series: list[float], frac: float = 0.25) -> float:
     """Return the base-10 decades a positive series fell across its final ``frac``.
 
-    See README.md, Design notes: Convergence read-out.
-
     Args:
         series: The per-epoch values.
         frac: The share of the series counted as its tail.
@@ -130,8 +125,6 @@ def tail_decades(series: list[float], frac: float = 0.25) -> float:
 
 def provenance(run: Run[Any], residual_key: str) -> dict[str, Any]:
     """Return the provenance and convergence columns of one run's metric row.
-
-    See README.md, Design notes: Convergence read-out.
 
     Args:
         run: The trained run, in its final-epoch state.
@@ -172,39 +165,27 @@ def comparison_columns(
 ) -> dict[str, Any]:
     """Return a comparison row's columns after ``model`` and ``seed``.
 
-    See README.md, Design notes: The CSV columns.
-
     Args:
-        run: The trained run; its history carries the final probe metrics.
+        run: The trained run, in its final-epoch state.
         adapter: The run's eigenpair model, on ``run.device``.
         residual_key: The loss term whose ``train_`` series is the residual.
 
     Returns:
-        The final probe metrics, the topological density errors, the
-        reflection residual, the final loss, the epoch count and wall time,
-        then :func:`provenance`, then :func:`energy_band_columns` on the
-        probe's grid, in CSV column order.
+        The lowest-pair metrics on the preset's ``mu`` grid, the topological
+        density errors, the final loss, the epoch count and wall time, then
+        :func:`provenance`, then :func:`energy_band_columns`, in CSV column
+        order.
     """
     history, device, problem = run.history, run.device, run.preset.problem
+    mu_grid = run.preset.mu_grid
     pair_density_mae_topo, raw_density_mae_topo = topo_density_maes(
         adapter, problem=problem, device=device
     )
-    sweep = sweep_spectrum(
-        adapter, problem.hamiltonian(), run.preset.mu_grid, device=device
-    )
+    sweep = sweep_spectrum(adapter, problem.hamiltonian(), mu_grid, device=device)
     return {
-        "e_mae_full": history["probe_e_mae"][-1],
-        "e_mae_topological": history["probe_e_mae_topological"][-1],
-        "e_mae_trivial": history["probe_e_mae_trivial"][-1],
-        "subspace_infidelity_mean": history["probe_subspace_infidelity"][-1],
-        "subspace_infidelity_max": history["probe_subspace_infidelity_max"][-1],
-        "edge_mae": history["probe_edge_mae"][-1],
+        **lowest_pair_metrics(adapter, problem, mu_grid, device=device, sweep=sweep),
         "pair_density_mae_topo": pair_density_mae_topo,
         "raw_density_mae_topo": raw_density_mae_topo,
-        "psi_norm": history["probe_psi_norm"][-1],
-        "reflection_residual": sweep_mu_reflection(
-            adapter, device=device, n_points=200
-        ).max_abs_diff,
         "train_loss_final": history["train_loss"][-1],
         "epochs": len(history["train_loss"]),
         "wall_seconds": round(run.wall_seconds, 1),
@@ -218,8 +199,6 @@ def ladder_columns(
 ) -> dict[str, float]:
     """Return a size-ladder row's error columns, scored on ``MU_GRID``.
 
-    See README.md, Design notes: The CSV columns.
-
     Args:
         adapter: The run's eigenpair model.
         problem: The chain the adapter was trained for.
@@ -232,13 +211,10 @@ def ladder_columns(
         :func:`energy_band_columns`, in that order.
     """
     sweep = sweep_spectrum(adapter, problem.hamiltonian(), MU_GRID, device=device)
-    topo = np.abs(MU_GRID) < problem.transition
-    infidelity = 1.0 - sweep.subspace_fidelity
+    pair = lowest_pair_metrics(adapter, problem, MU_GRID, device=device, sweep=sweep)
     pair_mae, raw_mae = topo_density_maes(adapter, problem=problem, device=device)
     return {
-        "e_mae_topological": float(sweep.abs_error[topo].mean()),
-        "subspace_infidelity_mean": float(infidelity.mean()),
-        "subspace_infidelity_max": float(infidelity.max()),
+        **{k: pair[k] for k in LADDER_PAIR_COLUMNS},
         "pair_density_mae_topo": pair_mae,
         "raw_density_mae_topo": raw_mae,
         "gauge_gap": raw_mae - pair_mae,

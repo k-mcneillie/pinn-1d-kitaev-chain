@@ -12,9 +12,12 @@ import torch
 from kitaev.analytical import (
     KitaevChainHamiltonian,
     chiral_block,
+    chiral_block_det_sign,
     exact_spectrum,
     resolve_svd_sign,
+    svd_determinant_sign,
 )
+from siren_spectrum import SigmaSource, SirenPINNChiralFull
 
 from .spectral import model_dtype
 
@@ -27,10 +30,13 @@ class SVDSpectrumSweep:
         mu: The mu grid swept over, shape ``(n_mu,)``.
         spectrum_pred: Predicted ``{+-sigma_k}``, sorted, shape ``(n_mu, 2N)``.
         spectrum_exact: Exact BdG eigenvalues, sorted, shape ``(n_mu, 2N)``.
-        det_sign_pred: ``sign det U * sign det V`` of the frame, shape ``(n_mu,)``.
-        det_sign_exact: ``sign det h(mu)`` of the exact chiral block.
+        det_sign_pred: Predicted determinant sign, shape ``(n_mu,)``. For signed
+            Rayleigh this includes the signs of the diagonal entries.
+        det_sign_exact: ``sign det h(mu)`` of the exact chiral block; an
+            exactly singular block counts as ``+1``.
         sigma_min_pred: The smallest predicted singular value at each mu.
         sigma_min_exact: The smallest exact ``|E|`` at each mu.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu: npt.NDArray[np.float64]
@@ -40,15 +46,15 @@ class SVDSpectrumSweep:
     det_sign_exact: npt.NDArray[np.float64]
     sigma_min_pred: npt.NDArray[np.float64]
     sigma_min_exact: npt.NDArray[np.float64]
+    transition: float
 
 
 @dataclass
 class MajoranaDensitySweep:
     """The left and right end-mode site densities of the smallest triple.
 
-    Predicted pairs are matched to the exact pair by overlap and ordered so
-    the first is the left-localised mode. See README.md, Design notes:
-    The full-SVD figures.
+    Each pair, predicted and exact, is ordered by its own left-half weight, so
+    the first is the left-localised mode.
 
     Attributes:
         mu: The mu values probed, shape ``(n_mu,)``.
@@ -78,7 +84,7 @@ def _frame(
 
 
 def sweep_svd_spectrum(
-    model: torch.nn.Module,
+    model: SirenPINNChiralFull,
     hamiltonian: KitaevChainHamiltonian,
     mu_grid: npt.ArrayLike,
     *,
@@ -99,33 +105,39 @@ def sweep_svd_spectrum(
     mu = np.asarray(mu_grid, dtype=float)
     u_mat, sigma, v_mat = _frame(model, mu, device)
     spectrum_pred = torch.sort(torch.cat([sigma, -sigma], dim=1), dim=1).values
-    det_sign_pred = torch.linalg.slogdet(u_mat).sign * torch.linalg.slogdet(v_mat).sign
+    diagonal = sigma if model.sigma_source is SigmaSource.SIGNED_RAYLEIGH else None
+    det_sign_pred = svd_determinant_sign(u_mat, v_mat, diagonal)
     spectrum_exact = exact_spectrum(hamiltonian, mu)
     n, t, delta = hamiltonian.n_sites, hamiltonian.hopping, hamiltonian.pairing
-    det_sign_exact = np.array(
-        [np.sign(np.linalg.det(chiral_block(m, n, t, delta))) for m in mu]
-    )
+    det_sign_exact = chiral_block_det_sign(
+        torch.as_tensor(mu, dtype=torch.float64), n, t, delta
+    ).numpy()
     return SVDSpectrumSweep(
         mu=mu,
         spectrum_pred=spectrum_pred.cpu().numpy(),
         spectrum_exact=spectrum_exact,
         det_sign_pred=det_sign_pred.cpu().numpy(),
         det_sign_exact=det_sign_exact,
-        sigma_min_pred=sigma.min(dim=1).values.cpu().numpy(),
+        sigma_min_pred=sigma.abs().min(dim=1).values.cpu().numpy(),
         sigma_min_exact=np.abs(spectrum_exact).min(axis=1),
+        transition=hamiltonian.transition,
     )
 
 
 def _majorana_pair(
     u_col: np.ndarray, v_col: np.ndarray, exact_a: np.ndarray, exact_b: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return the predicted and exact density pairs, matched and ordered left first."""
+    """Return the predicted and exact density pairs, each ordered left first.
+
+    Each pair is ordered by its own weight on the left half of the chain; the
+    exact pair is never consulted to order the prediction.
+    """
     pred_a, pred_b = u_col, v_col
-    if pred_a @ exact_a + pred_b @ exact_b < pred_a @ exact_b + pred_b @ exact_a:
-        pred_a, pred_b = pred_b, pred_a
     half = exact_a.shape[0] // 2
+    if pred_a[:half].sum() < pred_a[half:].sum():
+        pred_a, pred_b = pred_b, pred_a
     if exact_a[:half].sum() < exact_a[half:].sum():
-        pred_a, pred_b, exact_a, exact_b = pred_b, pred_a, exact_b, exact_a
+        exact_a, exact_b = exact_b, exact_a
     return pred_a, pred_b, exact_a, exact_b
 
 
@@ -139,7 +151,7 @@ def sweep_majorana_densities(
     """Read the two end-mode densities ``|u_1|^2``, ``|v_1|^2`` off the smallest triple.
 
     Each is compared with the smallest singular vectors of the exact chiral
-    block. See README.md, Design notes: The full-SVD figures.
+    block.
 
     Args:
         model: A full-SVD model, as for :func:`sweep_svd_spectrum`.
@@ -155,7 +167,7 @@ def sweep_majorana_densities(
     n, t, delta = hamiltonian.n_sites, hamiltonian.hopping, hamiltonian.pairing
     rows = []
     for i, m in enumerate(mu):
-        k = int(torch.argmin(sigma[i]))
+        k = int(torch.argmin(sigma[i].abs()))
         u_ex, s_ex, vt_ex = np.linalg.svd(chiral_block(float(m), n, t, delta))
         j = int(np.argmin(s_ex))
         rows.append(
@@ -183,28 +195,29 @@ def frame_dispersions(
     mu_grid: npt.ArrayLike,
     *,
     device: torch.device | str = "cpu",
+    align_signs: bool = True,
 ) -> tuple[float, float]:
     """Measure how far seeds agree on the gauge-invariant density and on the frame.
-
-    See README.md, Design notes: The full-SVD figures.
 
     Args:
         models: Two or more full-SVD models, one per seed, as for
             :func:`sweep_svd_spectrum`.
         mu_grid: The mu values, shape ``(n_mu,)``.
         device: Device for the model forward passes.
+        align_signs: Canonicalise simultaneous column flips before comparing frames.
 
     Returns:
         ``(density, frame)``: the mean inter-seed std of each triple's site
         density ``u_k^2 + v_k^2``, and the mean over seed pairs and mu of
-        ``||U_a - U_b||_F`` after sign fixing and sorting by ``sigma``;
-        ``frame`` is ``0.0`` for a single model.
+        ``||U_a - U_b||_F`` after sorting by ``|sigma|`` and optional sign
+        alignment. ``frame`` is ``0.0`` for a single model.
     """
     densities, frames = [], []
     for model in models:
         u_mat, sigma, v_mat = _frame(model, np.asarray(mu_grid), device)
-        u_mat, v_mat = resolve_svd_sign(u_mat, v_mat)
-        order = torch.argsort(sigma, dim=1).unsqueeze(1).expand(-1, u_mat.shape[1], -1)
+        if align_signs:
+            u_mat, v_mat = resolve_svd_sign(u_mat, v_mat)
+        order = sigma.abs().argsort(dim=1).unsqueeze(1).expand(-1, u_mat.shape[1], -1)
         u_sorted, v_sorted = (
             torch.gather(u_mat, 2, order),
             torch.gather(v_mat, 2, order),

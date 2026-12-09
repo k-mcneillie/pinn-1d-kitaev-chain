@@ -1,7 +1,4 @@
-"""The figure-style description: sizes, ``rcParams``, saving and titles.
-
-See README.md.
-"""
+"""The figure-style description: sizes, ``rcParams``, saving and titles."""
 
 from __future__ import annotations
 

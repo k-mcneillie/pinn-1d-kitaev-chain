@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from functools import partial
 
@@ -9,13 +10,10 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.data.supervised import SupervisedKitaevDataset
-from siren_lowest import PinnedFSMLoss, SemiSupervisedFSMLoss, SirenPINN
-from trainkit import TrainerConfig, UnifiedTrainer
-from trainkit.sampling import MuSampler, SamplingRegion, frozen
+from siren_lowest import PinnedFSMLoss
+from trainkit import Callback, Loss, TrainerConfig, UnifiedTrainer
 
 _UNSET = object()
-KITAEV_REGIONS = (SamplingRegion(low=-4.0, high=4.0, weight=1.0),)
 
 
 @pytest.fixture
@@ -50,9 +48,7 @@ def trainer_factory(accelerator, tiny_model_factory, make_session):
             loss_fn = PinnedFSMLoss(Problem(n_sites=n_sites), anneal_duration=2)
 
         if config is _UNSET:
-            config = TrainerConfig(
-                epochs=3, print_freq=1000, patience=None, grad_clip_norm=1.0
-            )
+            config = TrainerConfig(print_freq=1000, patience=None, grad_clip_norm=1.0)
 
         session = make_session()
 
@@ -75,72 +71,6 @@ def trainer_factory(accelerator, tiny_model_factory, make_session):
 def mu_batch(accelerator) -> torch.Tensor:
     """A small, real mu batch already placed on the accelerator's device."""
     return (torch.rand(4, 1) * 6.0 - 3.0).to(accelerator.device)
-
-
-@pytest.fixture
-def labeled_loader_factory(n_sites):
-    """Factory for real, exactly-labelled `(mu, energy, psi)` dataloaders.
-
-    Uses the same `n_sites` as the semi-supervised loss, so labels are
-    shaped consistently with its Hamiltonian.
-    """
-    hamiltonian = Problem(n_sites=n_sites).hamiltonian()
-
-    def _make(total_samples: int = 4, batch_size: int = 4):
-        sampler = MuSampler(KITAEV_REGIONS)
-        dataset = SupervisedKitaevDataset(sampler, total_samples, hamiltonian)
-        return dataset.dataloader(batch_size=batch_size, shuffle=False)
-
-    return _make
-
-
-@pytest.fixture
-def unlabeled_loader_factory():
-    """Factory for real, label-free mu-only dataloaders."""
-
-    def _make(total_samples: int = 8, batch_size: int = 4):
-        return frozen(
-            MuSampler(KITAEV_REGIONS),
-            total_samples=total_samples,
-            batch_size=batch_size,
-        )
-
-    return _make
-
-
-@pytest.fixture
-def semi_supervised_trainer_factory(accelerator, make_session, n_sites):
-    """Factory building a real `UnifiedTrainer` wired for `SemiSupervisedFSMLoss`.
-
-    Separate from `trainer_factory` because this loss takes labelled
-    batches, which exercises the trainer's label forwarding.
-    """
-
-    def _make(config=_UNSET) -> tuple[UnifiedTrainer, object]:
-        model = SirenPINN(n_sites=2 * n_sites, hidden_features=4, hidden_layers=1).to(
-            accelerator.device
-        )
-        optimiser = torch.optim.AdamW(model.parameters(), lr=1e-2)
-
-        if config is _UNSET:
-            config = TrainerConfig(
-                epochs=2, print_freq=1000, patience=None, grad_clip_norm=1.0
-            )
-
-        session = make_session()
-
-        trainer = UnifiedTrainer(
-            session=session,
-            accelerator=accelerator,
-            model=model,
-            loss_fn=SemiSupervisedFSMLoss(Problem(n_sites=n_sites)),
-            optimiser=optimiser,
-            scheduler=None,
-            config=config,
-        )
-        return trainer, session
-
-    return _make
 
 
 def _read_log(session) -> str:
@@ -175,8 +105,8 @@ def test_init_default_config_when_none(trainer_factory) -> None:
 
 
 def test_init_explicit_config_is_used(trainer_factory) -> None:
-    trainer, _ = trainer_factory(config=TrainerConfig(epochs=7))
-    assert trainer.config.epochs == 7
+    trainer, _ = trainer_factory(config=TrainerConfig(print_freq=7))
+    assert trainer.config.print_freq == 7
 
 
 def test_init_is_lbfgs_true_for_lbfgs_optimiser(trainer_factory) -> None:
@@ -200,12 +130,12 @@ def test_fit_without_val_loader_runs_full_epochs(
     trainer, session = trainer_factory()
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    result = trainer.fit(train_loader, val_loader=None)
+    result = trainer.fit(train_loader, val_loader=None, epochs=3)
 
     assert isinstance(result, torch.nn.Module)
     assert len(trainer.history["train_loss"]) == 3
     assert "val_loss" not in trainer.history
-    assert trainer._early_stopping.best_state is None
+    assert trainer._best_state is None
 
     log_text = _read_log(session)
     assert "Loaded best model state" not in log_text
@@ -219,10 +149,10 @@ def test_fit_with_val_loader_checkpoints_best_state(
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader, epochs=3)
 
     assert len(trainer.history["val_loss"]) == 3
-    assert trainer._early_stopping.best_state is not None
+    assert trainer._best_state is not None
 
     log_text = _read_log(session)
     assert "Loaded best model state from validation" in log_text
@@ -232,20 +162,61 @@ def test_fit_with_val_loader_and_restore_best_false_records_but_keeps_final(
     trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory(
-        config=TrainerConfig(epochs=3, patience=None, restore_best=False)
+        config=TrainerConfig(patience=None, restore_best=False)
     )
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader, epochs=3)
 
     assert len(trainer.history["val_loss"]) == 3
     assert trainer._early_stopping.best_epoch is not None
-    assert trainer._early_stopping.best_state is None
+    assert trainer._best_state is None
 
     log_text = _read_log(session)
     assert "Loaded best model state from validation" not in log_text
     assert "Keeping final-epoch state" in log_text
+
+
+class _BestAtEpochTwo(Loss):
+    """A loss whose value, and so whose validation loss, is lowest at epoch 2."""
+
+    def __call__(self, model, batch, epoch):
+        del batch
+        weights = sum(p.pow(2).sum() for p in model.parameters())
+        loss = 1e-2 * weights + abs(epoch - 2) + 1.0
+        return loss, {}
+
+
+class _StateSpy(Callback):
+    """Record a copy of the model's state at the end of each epoch."""
+
+    def __init__(self) -> None:
+        self.states: dict[int, dict[str, torch.Tensor]] = {}
+
+    def on_epoch_end(self, epoch, model, history) -> None:
+        del history
+        self.states[epoch] = copy.deepcopy(model.state_dict())
+
+
+def test_fit_restores_the_state_of_the_best_validation_epoch(
+    trainer_factory, tiny_loader_factory
+) -> None:
+    trainer, _ = trainer_factory(loss_fn=_BestAtEpochTwo())
+    spy = _StateSpy()
+    trainer.callbacks = (spy,)
+    train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
+    val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
+
+    result = trainer.fit(train_loader, val_loader=val_loader, epochs=4)
+
+    assert trainer._early_stopping.best_epoch == 2
+    returned = result.state_dict()
+    # The returned weights are epoch 2's, not a later epoch's snapshot.
+    for key, value in spy.states[2].items():
+        assert torch.equal(returned[key], value)
+    assert any(not torch.equal(returned[k], v) for k, v in spy.states[4].items())
+    assert any(not torch.equal(returned[k], v) for k, v in spy.states[3].items())
 
 
 def test_fit_with_scheduler_updates_learning_rate(
@@ -259,7 +230,7 @@ def test_fit_with_scheduler_updates_learning_rate(
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     initial_lr = trainer.optimiser.param_groups[0]["lr"]
 
-    trainer.fit(train_loader, val_loader=None)
+    trainer.fit(train_loader, val_loader=None, epochs=3)
 
     final_lr = trainer.optimiser.param_groups[0]["lr"]
     assert final_lr == pytest.approx(initial_lr * 0.5**3)
@@ -269,11 +240,11 @@ def test_fit_logs_on_period_and_on_final_epoch(
     trainer_factory, tiny_loader_factory
 ) -> None:
     trainer, session = trainer_factory(
-        config=TrainerConfig(epochs=5, print_freq=2, patience=None, grad_clip_norm=1.0)
+        config=TrainerConfig(print_freq=2, patience=None, grad_clip_norm=1.0)
     )
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, val_loader=None)
+    trainer.fit(train_loader, val_loader=None, epochs=5)
 
     log_text = _read_log(session)
     # print_freq=2 over 5 epochs hits the periodic branch at 2 and 4, and the
@@ -288,12 +259,12 @@ def test_fit_start_epoch_offsets_the_loop_and_final_epoch_log(
     # start_epoch shifts the epoch counter the loop, the callbacks, and the
     # final-epoch log line all see; the number of epochs run is unchanged.
     trainer, session = trainer_factory(
-        config=TrainerConfig(epochs=3, print_freq=1000, patience=None),
+        config=TrainerConfig(print_freq=1000, patience=None),
         start_epoch=10,
     )
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, val_loader=None)
+    trainer.fit(train_loader, val_loader=None, epochs=3)
 
     assert len(trainer.history["train_loss"]) == 3
     # print_freq=1000 never hits, so only the final-epoch fallback logs, and
@@ -318,12 +289,12 @@ def test_fit_early_stopping_triggers_and_breaks(
     trainer, session = trainer_factory(
         optimiser_fn=lambda params: torch.optim.SGD(params, lr=0.0),
         loss_fn=PinnedFSMLoss(Problem(n_sites=2), anneal_duration=1),
-        config=TrainerConfig(epochs=5, print_freq=1000, patience=2, grad_clip_norm=1.0),
+        config=TrainerConfig(print_freq=1000, patience=2, grad_clip_norm=1.0),
     )
     train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
     val_loader = tiny_loader_factory(n_samples=4, batch_size=4)
 
-    trainer.fit(train_loader, val_loader=val_loader)
+    trainer.fit(train_loader, val_loader=val_loader, epochs=5)
 
     assert len(trainer.history["train_loss"]) == 3
 
@@ -331,71 +302,6 @@ def test_fit_early_stopping_triggers_and_breaks(
     assert (
         "Early stopping triggered at epoch 3 (no improvement for 2 epochs)." in log_text
     )
-
-
-# ---------------------------------------------------------------------------
-# fit() with unlabeled_loader (semi-supervised)
-# ---------------------------------------------------------------------------
-
-
-def test_fit_with_unlabeled_loader_trains_semi_supervised_loss(
-    semi_supervised_trainer_factory,
-    labeled_loader_factory,
-    unlabeled_loader_factory,
-) -> None:
-    trainer, _ = semi_supervised_trainer_factory()
-    train_loader = labeled_loader_factory(total_samples=4, batch_size=4)
-    unlabeled_loader = unlabeled_loader_factory(total_samples=8, batch_size=4)
-
-    trainer.fit(train_loader, unlabeled_loader=unlabeled_loader)
-
-    assert len(trainer.history["train_loss"]) == 2
-    assert all(math.isfinite(v) for v in trainer.history["train_loss"])
-    assert set(trainer.history.as_dict()) >= {
-        "train_loss",
-        "train_e",
-        "train_psi",
-        "train_fsm",
-        "train_var",
-    }
-    # The labelled batch is non-degenerate, so the data terms should
-    # actually engage rather than silently stay at zero.
-    assert any(v > 0.0 for v in trainer.history["train_e"])
-    assert any(v > 0.0 for v in trainer.history["train_psi"])
-
-
-def test_fit_with_unlabeled_loader_also_augments_validation(
-    semi_supervised_trainer_factory,
-    labeled_loader_factory,
-    unlabeled_loader_factory,
-) -> None:
-    trainer, _ = semi_supervised_trainer_factory()
-    train_loader = labeled_loader_factory(total_samples=4, batch_size=4)
-    val_loader = labeled_loader_factory(total_samples=4, batch_size=4)
-    unlabeled_loader = unlabeled_loader_factory(total_samples=8, batch_size=4)
-
-    trainer.fit(
-        train_loader,
-        val_loader=val_loader,
-        unlabeled_loader=unlabeled_loader,
-    )
-
-    assert len(trainer.history["val_loss"]) == 2
-    assert all(math.isfinite(v) for v in trainer.history["val_loss"])
-
-
-def test_fit_without_unlabeled_loader_keeps_pinned_fsm_loss_unaffected(
-    trainer_factory, tiny_loader_factory
-) -> None:
-    # Regression guard: a label-free run with unlabeled_loader left at None
-    # hands PinnedFSMLoss its batch unchanged.
-    trainer, _ = trainer_factory()
-    train_loader = tiny_loader_factory(n_samples=4, batch_size=4)
-
-    result = trainer.fit(train_loader)
-
-    assert isinstance(result, torch.nn.Module)
-    assert len(trainer.history["train_loss"]) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -469,7 +375,7 @@ def test_train_step_reads_the_lbfgs_loss_back_from_its_closure(
 
 
 def test_train_step_with_grad_clip_norm_set(trainer_factory, mu_batch) -> None:
-    trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=1.0))
+    trainer, _ = trainer_factory(config=TrainerConfig(grad_clip_norm=1.0))
 
     loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch))
 
@@ -483,26 +389,11 @@ def test_train_step_with_grad_clip_norm_set(trainer_factory, mu_batch) -> None:
 
 
 def test_train_step_with_grad_clip_norm_none(trainer_factory, mu_batch) -> None:
-    trainer, _ = trainer_factory(config=TrainerConfig(epochs=1, grad_clip_norm=None))
+    trainer, _ = trainer_factory(config=TrainerConfig(grad_clip_norm=None))
 
     loss_value, _ = trainer._train_step(_evaluate(trainer, mu_batch))
 
     assert math.isfinite(loss_value)
-
-
-# ---------------------------------------------------------------------------
-# _cycle
-# ---------------------------------------------------------------------------
-
-
-def test_cycle_re_iterates_past_the_loader_length(unlabeled_loader_factory):
-    loader = unlabeled_loader_factory(total_samples=4, batch_size=4)
-
-    cycle = UnifiedTrainer._cycle(loader)
-
-    first_pass = next(cycle)[0]
-    second_pass = next(cycle)[0]
-    assert first_pass.shape == second_pass.shape == (4, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -555,12 +446,16 @@ def test_log_epoch_with_val_metrics_and_with_pin_wt(trainer_factory) -> None:
 def test_finalise_model_restores_best_state_when_present(trainer_factory) -> None:
     trainer, session = trainer_factory()
     unwrapped = trainer.accelerator.unwrap_model(trainer.model)
-    trainer._early_stopping.step(0.1, epoch=2, unwrapped_model=unwrapped)
+    trainer._early_stopping.step(0.1, epoch=2)
+    trainer._best_state = copy.deepcopy(unwrapped.state_dict())
+    with torch.no_grad():
+        for param in unwrapped.parameters():
+            param.add_(1.0)
 
     result = trainer._finalise_model()
 
     for key, value in result.state_dict().items():
-        assert torch.equal(value, trainer._early_stopping.best_state[key])
+        assert torch.equal(value, trainer._best_state[key])
 
     log_text = _read_log(session)
     assert "epoch 2," in log_text
@@ -588,7 +483,7 @@ def test_finalise_model_keeps_final_state_when_restore_best_false(
     trainer_factory,
 ) -> None:
     trainer, session = trainer_factory(
-        config=TrainerConfig(epochs=3, patience=None, restore_best=False)
+        config=TrainerConfig(patience=None, restore_best=False)
     )
     unwrapped = trainer.accelerator.unwrap_model(trainer.model)
     pre_call_state = {
@@ -596,7 +491,7 @@ def test_finalise_model_keeps_final_state_when_restore_best_false(
     }
     # A validation epoch happened and set the best-loss bookkeeping, but
     # with restore_best=False no state snapshot was taken.
-    trainer._early_stopping.step(0.1, epoch=2, unwrapped_model=unwrapped)
+    trainer._early_stopping.step(0.1, epoch=2)
     with torch.no_grad():
         for param in unwrapped.parameters():
             param.add_(1.0)
@@ -606,7 +501,7 @@ def test_finalise_model_keeps_final_state_when_restore_best_false(
     for key, value in result.state_dict().items():
         assert not torch.equal(value, pre_call_state[key])
     assert trainer._early_stopping.best_epoch == 2
-    assert trainer._early_stopping.best_state is None
+    assert trainer._best_state is None
 
     log_text = _read_log(session)
     assert "Loaded best model state" not in log_text

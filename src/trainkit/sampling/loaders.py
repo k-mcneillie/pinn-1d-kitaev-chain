@@ -71,10 +71,7 @@ class _Stream(IterableDataset[tuple[Tensor, ...]]):
 
 
 class _Pool(Dataset[tuple[Tensor, ...]]):
-    """Hold equal-length fields and index a whole batch of rows at once.
-
-    See README.md, Design notes: frozen and stream.
-    """
+    """Hold equal-length fields and index a whole batch of rows at once."""
 
     def __init__(self, *fields: Tensor):
         super().__init__()

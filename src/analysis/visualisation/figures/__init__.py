@@ -1,7 +1,4 @@
-"""The project's standard figures, in the shared house style.
-
-See README.md, Design notes: The standard figures.
-"""
+"""The project's standard figures, in the shared house style."""
 
 from __future__ import annotations
 

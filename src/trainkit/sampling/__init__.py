@@ -1,4 +1,4 @@
-"""Samplers of training inputs and the loaders that batch them. See README.md."""
+"""Samplers of training inputs and the loaders that batch them."""
 
 from __future__ import annotations
 

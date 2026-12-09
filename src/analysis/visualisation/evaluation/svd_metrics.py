@@ -1,4 +1,4 @@
-"""Scalar pass criteria of a full-SVD model's near-zero sector and frame."""
+"""Scalar scores of a model's lowest pair, near-zero sector and frame."""
 
 from __future__ import annotations
 
@@ -6,14 +6,84 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
+from kitaev import Problem
 from kitaev.analytical import (
     KitaevChainHamiltonian,
     exact_reference,
     subspace_fidelity,
 )
 
-from .spectral import model_dtype
+from .model import SpectralSweep
+from .spectral import (
+    model_dtype,
+    predict_eigenpair,
+    sweep_mu_reflection,
+    sweep_spectrum,
+)
 from .svd import SVDSpectrumSweep
+
+#: Points of the ``mu`` reflection sweep over ``[0, 4 t]``.
+REFLECTION_POINTS = 200
+
+
+def lowest_pair_metrics(
+    adapter: torch.nn.Module,
+    problem: Problem,
+    mu_grid: npt.NDArray[np.float64],
+    *,
+    device: torch.device | str = "cpu",
+    sweep: SpectralSweep | None = None,
+) -> dict[str, float]:
+    """Score a model's lowest eigenpair against ``eigh`` on ``mu_grid``.
+
+    The one scorer of the lowest-pair columns of every results CSV. The energy
+    is ``|E|`` and the eigenvector is unit-normalised in float64, as in
+    :func:`~analysis.visualisation.sweep_spectrum`; the phase split is on
+    ``|mu|`` against the transition.
+
+    Args:
+        adapter: An eigenpair model returning ``(energy, psi)``, ``psi`` of
+            shape ``(batch, 2 * n_sites)``.
+        problem: The chain the model was trained for.
+        mu_grid: The evaluation grid, shape ``(n_mu,)``.
+        device: Device of the adapter.
+        sweep: The model's ``sweep_spectrum`` on ``mu_grid``, if the caller has
+            it; computed otherwise.
+
+    Returns:
+        The keys ``e_mae_full``, ``e_mae_topological``, ``e_mae_trivial``,
+        ``subspace_infidelity_mean``, ``subspace_infidelity_max``,
+        ``edge_mae``, ``psi_norm`` (the mean norm of the raw output) and
+        ``reflection_residual`` (the largest ``| |E(mu)| - |E(-mu)| |`` over
+        ``[0, 4 t]``). The energy MAE of a phase with no grid point is NaN.
+    """
+    hamiltonian = problem.hamiltonian()
+    if sweep is None:
+        sweep = sweep_spectrum(adapter, hamiltonian, mu_grid, device=device)
+    topological = np.abs(sweep.mu) < problem.transition
+    infidelity = 1.0 - sweep.subspace_fidelity
+
+    def _mae(mask: npt.NDArray[np.bool_]) -> float:
+        return float(sweep.abs_error[mask].mean()) if mask.any() else float("nan")
+
+    with torch.no_grad():
+        mu = torch.tensor(sweep.mu[:, None], dtype=model_dtype(adapter), device=device)
+        psi_norm = torch.linalg.vector_norm(adapter(mu)[1], dim=1).mean().item()
+    reflection = sweep_mu_reflection(
+        adapter, hamiltonian, device=device, n_points=REFLECTION_POINTS
+    )
+    return {
+        "e_mae_full": float(sweep.abs_error.mean()),
+        "e_mae_topological": _mae(topological),
+        "e_mae_trivial": _mae(~topological),
+        "subspace_infidelity_mean": float(infidelity.mean()),
+        "subspace_infidelity_max": float(infidelity.max()),
+        "edge_mae": float(
+            np.abs(sweep.edge_weight_pred - sweep.edge_weight_exact).mean()
+        ),
+        "psi_norm": psi_norm,
+        "reflection_residual": reflection.max_abs_diff,
+    }
 
 
 def det_sign_agreement(sweep: SVDSpectrumSweep) -> float:
@@ -40,7 +110,7 @@ def near_zero_criteria(
     """Score the near-zero subspace, the ``sigma`` gap and the Majorana localisation.
 
     Gauge-robust criteria for the topological phase, reported beside the raw
-    spectrum error. See README.md, Design notes: near_zero_criteria.
+    spectrum error.
 
     Args:
         adapter: The model as a dual-head module mapping ``mu`` of shape
@@ -51,7 +121,7 @@ def near_zero_criteria(
         hamiltonian: The exact Hamiltonian the model was trained against.
         mus: The mu values to score, inside the topological phase,
             shape ``(n_mu,)``.
-        device: Device for the forward passes; inputs take ``model``'s dtype.
+        device: Device for the forward passes; each model is fed its own dtype.
 
     Returns:
         ``infidelity_topological`` (mean of ``1 - ||P psi||`` with ``P`` the
@@ -67,12 +137,10 @@ def near_zero_criteria(
     if mu.ndim != 1 or mu.size == 0:
         raise ValueError(f"mus must be a non-empty 1-D array, got shape {mu.shape}")
     x = torch.tensor(mu[:, None], dtype=model_dtype(model), device=device)
+    psi = predict_eigenpair(adapter, mu, device=device)[1]
     with torch.no_grad():
-        _e, psi_t = adapter(x)
         u_mat, sigma_t, v_mat = model(x)
-    psi = psi_t.cpu().numpy()
-    psi = psi / np.clip(np.linalg.norm(psi, axis=1), 1e-12, None)[:, None]
-    sigma = sigma_t.cpu().numpy()
+    sigma = sigma_t.abs().cpu().numpy()
     half = hamiltonian.n_sites // 2
 
     near_zero = exact_reference(hamiltonian, mu).near_zero

@@ -1,7 +1,4 @@
-"""Interpretability pipeline for the Kitaev-chain PINN study.
-
-See README.md, Design notes: The pipeline.
-"""
+"""Interpretability pipeline for the Kitaev-chain PINN study."""
 
 from __future__ import annotations
 
@@ -14,7 +11,7 @@ from .figures import (
     plot_transparency_axis,
 )
 from .internalisation import KITAEV_PROFILES, InternalisationProfile
-from .loading import load_seed_checkpoints, psi_only, read_comparison_errors
+from .loading import load_seed_checkpoints, read_comparison_errors
 from .report import XaiAnalysis, save_xai_report, shared_dispersion_ylim
 from .residual_field import ResidualField, sweep_residual_field
 
@@ -29,7 +26,6 @@ __all__ = [
     "KITAEV_PROFILES",
     "read_comparison_errors",
     "load_seed_checkpoints",
-    "psi_only",
     "plot_transparency_axis",
     "plot_conditioning",
     "plot_seed_dispersion",

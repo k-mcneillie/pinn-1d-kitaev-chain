@@ -1,7 +1,4 @@
-"""The operator study's shared defaults: chain family, probe cases and schedule.
-
-See README.md, Design notes: The study defaults.
-"""
+"""The operator study's shared defaults: chain family, probe cases and schedule."""
 
 from __future__ import annotations
 

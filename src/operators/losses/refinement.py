@@ -7,13 +7,11 @@ import torch
 from trainkit import Loss
 
 from ..refinement import refine_operator_output
-from .terms import _per_row_sq_norm, _rayleigh_terms, _sign_free_sq
+from .terms import _functional_terms, _rayleigh_terms, sign_free_sq
 
 
 class ChiralOperatorRefinementLoss(Loss):
     """Label-free functional plus a Rayleigh-quotient refinement target.
-
-    See README.md, Design notes: ChiralOperatorRefinementLoss.
 
     Attributes:
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -28,7 +26,7 @@ class ChiralOperatorRefinementLoss(Loss):
         hopping: float = 1.0,
         weight: float = 1.0,
         steps: int = 1,
-        warmup_epochs: int = 0,
+        warmup_epochs: int,
     ) -> None:
         """Initialise the loss.
 
@@ -66,8 +64,7 @@ class ChiralOperatorRefinementLoss(Loss):
         """
         params = batch[0]
         u, v, h_v, ht_u, lam = _rayleigh_terms(model, params, self.hopping)
-        loss_fsm = _per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)
-        loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
+        loss_fsm, loss_var = _functional_terms(u, v, h_v, ht_u, lam)
         total = loss_fsm + loss_var
         metrics: dict[str, torch.Tensor | float] = {
             "fsm": loss_fsm.detach(),
@@ -87,7 +84,7 @@ class ChiralOperatorRefinementLoss(Loss):
         accept = accept.to(device=u.device, dtype=u.dtype)
         u_ref = u_ref.to(device=u.device, dtype=u.dtype)
         v_ref = v_ref.to(device=u.device, dtype=u.dtype)
-        per_row = _sign_free_sq(u, u_ref) + _sign_free_sq(v, v_ref)
+        per_row = sign_free_sq(u, u_ref) + sign_free_sq(v, v_ref)
         loss_ref = (accept * per_row).mean()
         metrics["ref"] = loss_ref.detach()
         metrics["ref_accepted"] = accept.mean().detach()
@@ -97,16 +94,25 @@ class ChiralOperatorRefinementLoss(Loss):
 if __name__ == "__main__":
     from trainkit.sampling import SamplingRegion, stream
 
-    from ..models import ChiralFNO1d
+    from ..layers import Padding
+    from ..models import ChiralFNO1d, fold_from_negative
     from ..sampling import OperatorParamSampler
+    from ..spectral import IndexBasis
 
     torch.manual_seed(0)
     sampler = OperatorParamSampler(
-        [SamplingRegion(0.05, 4.0, 1.0)], [8, 12], (0.2, 0.8), labels=False
+        [SamplingRegion(0.05, 4.0, 1.0)], [8, 12], (0.2, 0.8)
     )
     batch = next(iter(stream(sampler, batch_size=16, steps_per_epoch=1)))
-    model = ChiralFNO1d(width=16, n_layers=2, n_modes=6)
-    loss, metrics = ChiralOperatorRefinementLoss()(model, batch, epoch=1)
+    model = ChiralFNO1d(
+        basis=IndexBasis(6),
+        padding=Padding(0.25, 8),
+        fold=fold_from_negative,
+        tie_reflection=False,
+        width=16,
+        n_layers=2,
+    )
+    loss, metrics = ChiralOperatorRefinementLoss(warmup_epochs=0)(model, batch, epoch=1)
     loss.backward()
     print(
         f"loss {loss.item():.4f};",

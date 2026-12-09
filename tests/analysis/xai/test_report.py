@@ -60,7 +60,7 @@ def _analysis() -> XaiAnalysis:
 
 
 def test_save_xai_report_writes_the_expected_set(tmp_path: Path) -> None:
-    paths = save_xai_report(_analysis(), tmp_path / "xai", hopping=1.0)
+    paths = save_xai_report(_analysis(), tmp_path / "xai")
 
     assert set(paths) == {
         "transparency_axis",
@@ -74,9 +74,7 @@ def test_save_xai_report_writes_the_expected_set(tmp_path: Path) -> None:
 
 
 def test_save_xai_report_skips_absent_inputs(tmp_path: Path) -> None:
-    paths = save_xai_report(
-        XaiAnalysis(profiles=[], errors={}), tmp_path / "xai", hopping=1.0
-    )
+    paths = save_xai_report(XaiAnalysis(profiles=[], errors={}), tmp_path / "xai")
 
     assert paths == {}
     plt.close("all")

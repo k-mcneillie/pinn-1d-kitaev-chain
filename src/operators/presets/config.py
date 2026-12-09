@@ -21,10 +21,7 @@ from ..sampling import OperatorParamSampler
 
 @dataclass(frozen=True)
 class Objective(ABC):
-    """The loss an operator trains on, with the sampler that feeds it.
-
-    See README.md, Design notes: Objectives.
-    """
+    """The loss an operator trains on, with the sampler that feeds it."""
 
     @abstractmethod
     def build_loss(self, hopping: float) -> Loss:
@@ -80,8 +77,6 @@ class Functional(Objective):
 class Supervised(Objective):
     """The supervised control, against exact pairs from a fixed labelled pool.
 
-    See README.md, Design notes: Objectives.
-
     Attributes:
         label_pool_size: Labelled rows per chain length, diagonalised once.
         pool_seed: Seed the pool is drawn with, independent of the run's seed.
@@ -130,7 +125,6 @@ class Supervised(Objective):
                 n_values,
                 pairing_range,
                 hopping=hopping,
-                labels=True,
                 label_pool_size=self.label_pool_size,
             )
 

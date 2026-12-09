@@ -1,6 +1,6 @@
 """The full-SVD model's physics residual, kept per chemical potential.
 
-See the README for why it is unweighted and normalised by ``N**2``.
+It is unweighted and normalised by ``N**2``.
 """
 
 from __future__ import annotations
@@ -11,11 +11,23 @@ from torch import Tensor, nn
 from kitaev import Problem
 from kitaev.analytical import chiral_block_batched
 
+from ._input import validate_mu_batch
+
+
+def _svd_residual(
+    mu: Tensor, u_mat: Tensor, sigma: Tensor, v_mat: Tensor, problem: Problem
+) -> Tensor:
+    """Return ``h(mu) V - U diag(sigma)`` before any reduction."""
+    h_batch = chiral_block_batched(
+        mu, problem.n_sites, problem.hopping, problem.pairing
+    )
+    return torch.bmm(h_batch, v_mat) - u_mat * sigma.unsqueeze(1)
+
 
 def chiral_svd_pointwise_residual(
     model: nn.Module,
     mu: Tensor,
-    problem: Problem | None = None,
+    problem: Problem = Problem(),
 ) -> Tensor:
     """Return the full-SVD residual of each ``mu``, normalised by ``N**2``.
 
@@ -26,10 +38,9 @@ def chiral_svd_pointwise_residual(
     Args:
         model: A model returning ``(U, sigma, V)`` with shapes ``(B, N, N)``,
             ``(B, N)`` and ``(B, N, N)``, e.g.
-            :class:`siren_spectrum.SirenPINNChiralFull`.
+            :class:`siren_spectrum.SirenPINNChiralFull`. The diagonal can be signed.
         mu: Chemical-potential batch with shape ``(batch_size, 1)``.
-        problem: The Kitaev-chain parameters used to construct ``h(mu)``.
-            If omitted, the default :class:`kitaev.Problem` is used.
+        problem: The chain ``h(mu)`` is built for.
 
     Returns:
         A non-negative tensor of shape ``(batch_size,)`` containing one
@@ -38,25 +49,12 @@ def chiral_svd_pointwise_residual(
     Raises:
         ValueError: If ``mu`` does not have shape ``(batch_size, 1)``.
     """
-    if mu.ndim != 2 or mu.shape[1] != 1:
-        raise ValueError(f"mu must have shape (batch_size, 1); got {tuple(mu.shape)}.")
-
-    chain = Problem() if problem is None else problem
-    n_sites = chain.n_sites
+    validate_mu_batch(mu)
 
     u_mat, sigma, v_mat = model(mu)
-    h_batch = chiral_block_batched(
-        mu,
-        n_sites,
-        chain.hopping,
-        chain.pairing,
-    )
-
-    # Scale columns of U by their corresponding singular values:
-    # U @ diag(sigma), without materialising a diagonal matrix.
-    residual = torch.bmm(h_batch, v_mat) - u_mat * sigma.unsqueeze(1)
+    residual = _svd_residual(mu, u_mat, sigma, v_mat, problem)
 
     # One squared Frobenius norm per sample, normalised by the N x N
     # matrix size.  The batch mean matches torch.mean(residual.square()).
-    pointwise: Tensor = residual.square().sum(dim=(-2, -1)) / (n_sites**2)
+    pointwise: Tensor = residual.square().sum(dim=(-2, -1)) / (problem.n_sites**2)
     return pointwise

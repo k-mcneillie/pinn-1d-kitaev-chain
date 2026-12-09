@@ -9,8 +9,6 @@ from dataclasses import dataclass
 class AdaptiveConfig:
     """Refinement settings of :class:`~trainkit.sampling.AdaptiveSampler`.
 
-    See README.md, Design notes: AdaptiveSampler.
-
     Attributes:
         refine_every: Epoch interval between refinements.
         candidate_pool: Candidate points scored per refinement.

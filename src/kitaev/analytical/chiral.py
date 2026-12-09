@@ -1,7 +1,4 @@
-"""The chiral block ``h(mu)`` of the Kitaev chain, and fast operations on it.
-
-See README.md, Design notes: The Majorana (chiral) reduction.
-"""
+"""The chiral block ``h(mu)`` of the Kitaev chain, and fast operations on it."""
 
 from __future__ import annotations
 
@@ -17,7 +14,7 @@ def chiral_block(
 ) -> np.ndarray:
     """Assemble the ``N x N`` chiral block ``h(mu)`` of the Kitaev chain.
 
-    See README.md, Design notes: The chiral block h(mu).
+    Equal, bit for bit, to row zero of :func:`chiral_block_batched` in float64.
 
     Args:
         mu: Chemical potential at which to evaluate the block.
@@ -29,16 +26,9 @@ def chiral_block(
     Returns:
         A real NumPy array of shape ``(n_sites, n_sites)``.
     """
-    block = np.zeros((n_sites, n_sites), dtype=float)
-
-    diagonal = np.arange(n_sites)
-    block[diagonal, diagonal] = -mu
-
-    upper = np.arange(n_sites - 1)
-    block[upper, upper + 1] = -(hopping + pairing)
-    block[upper + 1, upper] = -(hopping - pairing)
-
-    return block
+    mu_batch = torch.tensor([mu], dtype=torch.float64, device="cpu")
+    block = chiral_block_batched(mu_batch, n_sites, float(hopping), float(pairing))
+    return block[0].numpy()
 
 
 def chiral_block_batched(
@@ -49,8 +39,8 @@ def chiral_block_batched(
 ) -> torch.Tensor:
     """Assemble the chiral block ``h(mu)`` for a batch of ``mu`` values.
 
-    The batched Torch counterpart of :func:`chiral_block`. See README.md,
-    Design notes: The chiral block h(mu).
+    The single definition of the block: :func:`chiral_block` is its float64
+    row zero.
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -72,7 +62,7 @@ def chiral_block_batched(
     diagonal = torch.arange(n_sites, device=mu.device)
     block[:, diagonal, diagonal] = -mu.unsqueeze(-1)
 
-    upper = torch.arange(n_sites - 1, device=mu.device)
+    upper = torch.arange(max(n_sites - 1, 0), device=mu.device)
     block[:, upper, upper + 1] = -(hopping + pairing)
     block[:, upper + 1, upper] = -(hopping - pairing)
 
@@ -90,7 +80,7 @@ def chiral_block_matvec(
     """Apply the chiral block ``h(mu)`` (or ``h(mu)^T``) without forming it.
 
     Equal to the dense product with :func:`chiral_block_batched`, at
-    ``O(batch * N)`` cost. See README.md, Design notes: Applying h without forming it.
+    ``O(batch * N)`` cost.
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -127,8 +117,6 @@ def chiral_block_det_sign(
 ) -> torch.Tensor:
     """Return the sign of ``det h(mu)`` for a batch of ``mu``, without forming ``h``.
 
-    See README.md, Design notes: The sign of det h(mu).
-
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
             ``(batch_size,)``.
@@ -138,7 +126,7 @@ def chiral_block_det_sign(
 
     Returns:
         A tensor of shape ``(batch_size,)`` with values in ``{-1.0, +1.0}``
-        (an exact zero determinant is mapped to ``+1.0``), on the device
+        (an exactly singular block, ``det = 0``, counts as ``+1.0``), on the device
         and dtype of ``mu``.
 
     Raises:

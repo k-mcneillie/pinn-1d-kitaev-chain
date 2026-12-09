@@ -1,7 +1,4 @@
-"""The printed seed summaries of both scripts: median, IQR and worst seed per group.
-
-See README.md, Design notes: Seed summaries.
-"""
+"""The printed seed summaries of both scripts: median, IQR and worst seed per group."""
 
 from __future__ import annotations
 
@@ -132,8 +129,6 @@ def baseline_line(rows: list[dict], keys: tuple[str, ...]) -> str:
 def energy_band_table(rows: list[dict]) -> str:
     """Tabulate the energy MAE per band over seeds, with its E = 0 baseline.
 
-    See README.md, Design notes: The energy baseline.
-
     Args:
         rows: Comparison metric rows.
 
@@ -147,8 +142,6 @@ def energy_band_table(rows: list[dict]) -> str:
 
 def summarise_comparison(rows: list[dict]) -> str:
     """Summarise a comparison per model, with its pass and convergence counts.
-
-    See README.md, Design notes: Seed summaries.
 
     Args:
         rows: The comparison's metric rows.
@@ -195,8 +188,8 @@ def summarise_comparison_budgets(rows: list[dict]) -> str:
         rows: The sweep's metric rows, each with ``adam_epochs``.
 
     Returns:
-        One header line, then one line per (model, budget) ending in its
-        converged count.
+        The seed table of the headline columns, with each (model, budget)
+        line ending in its converged count.
     """
     keys = (
         "e_mae_topological",
@@ -204,15 +197,21 @@ def summarise_comparison_budgets(rows: list[dict]) -> str:
         "raw_density_mae_topo",
         "var_tail_decades",
     )
-    cols = "  ".join(f"{k:>{SUMMARY_COL}}" for k in keys)
-    lines = [f"{'model':<18} {'adam_epochs':>11} {cols}   converged"]
-    for (model, budget), group in sorted(
-        group_by(rows, "model", "adam_epochs").items()
-    ):
-        cells = "  ".join(f"{seed_agg(group, k):>{SUMMARY_COL}}" for k in keys)
-        conv = sum(bool(r["converged"]) for r in group)
-        lines.append(f"{model:<18} {budget:>11} {cells}   {conv}/{len(group)}")
-    return "\n".join(lines)
+    head, sub, *body = seed_table(
+        rows, keys, column="adam_epochs", label="adam_epochs", width=12
+    ).splitlines()
+    groups = sorted(group_by(rows, "model", "adam_epochs").items())
+    converged = [
+        f"   {sum(bool(r['converged']) for r in group)}/{len(group)}"
+        for _, group in groups
+    ]
+    return "\n".join(
+        [
+            head + "   converged",
+            sub,
+            *(line + n for line, n in zip(body, converged, strict=True)),
+        ]
+    )
 
 
 def summarise_ladder(rows: list[dict]) -> str:

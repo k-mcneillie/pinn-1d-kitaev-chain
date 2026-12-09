@@ -1,19 +1,18 @@
-"""Conditioning of the eigen-residual, as a function of the chemical potential.
-
-See README.md, Design notes: Conditioning.
-"""
+"""Conditioning of the eigen-residual, as a function of the chemical potential."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
 
-from kitaev import Problem
+from kitaev import Basis, Problem
 from kitaev.analytical import chiral_block, exact_spectrum
 
-_VALID_BASES = ("nambu", "chiral")
+#: Maps ``(mu_grid, problem)`` to the exact gaps of one basis's residual.
+GapFunction = Callable[[npt.NDArray[np.float64], Problem], npt.NDArray[np.float64]]
 
 
 @dataclass
@@ -26,15 +25,15 @@ class ConditioningSweep:
             each ``mu`` (the spectral gap the loss relies on).
         sigma_max: The largest gap at each ``mu``.
         condition_number: ``sigma_max / sigma_min`` at each ``mu``.
-        basis: Either ``"nambu"`` or ``"chiral"``.
-        transition: The topological transition, ``2 * hopping``.
+        basis: The basis the sweep is taken in.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu: npt.NDArray[np.float64]
     sigma_min: npt.NDArray[np.float64]
     sigma_max: npt.NDArray[np.float64]
     condition_number: npt.NDArray[np.float64]
-    basis: str
+    basis: Basis
     transition: float
 
 
@@ -71,9 +70,12 @@ def _chiral_gaps(
     return gaps
 
 
+_GAPS: dict[Basis, GapFunction] = {"nambu": _nambu_gaps, "chiral": _chiral_gaps}
+
+
 def sweep_conditioning(
     *,
-    basis: str,
+    basis: Basis,
     problem: Problem,
     mu_grid: npt.NDArray[np.float64],
     tol: float = 1e-9,
@@ -81,8 +83,8 @@ def sweep_conditioning(
     """Sweep the residual-operator spectrum over ``mu_grid`` for one basis.
 
     Args:
-        basis: ``"nambu"`` for the full ``2N x 2N`` eigen-residual or
-            ``"chiral"`` for the ``N x N`` singular-value residual.
+        basis: The full ``2N x 2N`` eigen-residual (``"nambu"``) or the
+            ``N x N`` singular-value residual (``"chiral"``).
         problem: The chain.
         mu_grid: 1D array of chemical-potential values.
         tol: Gaps below this are treated as the residual's own null
@@ -90,15 +92,9 @@ def sweep_conditioning(
 
     Returns:
         The populated :class:`ConditioningSweep`.
-
-    Raises:
-        ValueError: If ``basis`` is not one of ``"nambu"`` or ``"chiral"``.
     """
-    if basis not in _VALID_BASES:
-        raise ValueError(f"basis must be one of {_VALID_BASES}, got {basis!r}")
-
     mu_grid = np.asarray(mu_grid, dtype=float)
-    gap_fn = _nambu_gaps if basis == "nambu" else _chiral_gaps
+    gap_fn = _GAPS[basis]
 
     sigma_min = np.empty_like(mu_grid)
     sigma_max = np.empty_like(mu_grid)

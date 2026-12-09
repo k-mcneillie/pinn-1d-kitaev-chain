@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -23,13 +22,12 @@ from ..style import (
     font_size,
     use_style,
 )
-from .common import _density_heatmap
+from .common import _difference_ceiling, _draw_triptych
 
 
 def plot_wavefunction_grid(
     sweep: WavefunctionSweep,
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
@@ -45,8 +43,6 @@ def plot_wavefunction_grid(
         sweep: A :class:`~analysis.visualisation.evaluation.WavefunctionSweep`,
             typically from
             :func:`analysis.visualisation.evaluation.sweep_wavefunction_grid`.
-        hopping: The hopping amplitude ``t``, used to tag each column as
-            topological or trivial.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -71,7 +67,7 @@ def plot_wavefunction_grid(
         ("hole", sweep.hole_exact, sweep.hole_pred),
     )
     for col, mu in enumerate(sweep.probe_mus):
-        is_topological = abs(mu) < 2 * hopping
+        is_topological = abs(mu) < sweep.transition
         tag_colour = TEAL if is_topological else SLATE
         for row, (label, exact, pred) in enumerate(rows):
             ax = axes[row, col]
@@ -105,21 +101,17 @@ def plot_wavefunction_grid(
 def plot_wavefunction_waterfall(
     sweep: WavefunctionSweep,
     *,
-    hopping: float,
     model_label: str,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
     """Image the particle and hole densities as model, exact and difference.
 
-    See README.md, Design notes: plot_wavefunction_waterfall.
-
     Args:
         sweep: A
             :class:`~analysis.visualisation.evaluation.WavefunctionSweep`
             over a dense ``probe_mus`` grid (e.g. from
-            :func:`analysis.visualisation.evaluation.sweep_wavefunctions`).
-        hopping: The hopping amplitude ``t``, for the transition markers.
+            :func:`analysis.visualisation.evaluation.sweep_wavefunction_grid`).
         model_label: Column title for the predicted panels.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
@@ -143,13 +135,9 @@ def plot_wavefunction_waterfall(
         )
     )
 
-    # A robust shared ceiling for the two difference panels: a handful of
-    # single-seed gauge stripes must not wash the colour scale out.
-    diff_peak = float(
-        max(
-            np.percentile(np.abs(sweep.particle_pred - sweep.particle_exact), 99.0),
-            np.percentile(np.abs(sweep.hole_pred - sweep.hole_exact), 99.0),
-        )
+    diff_peak = _difference_ceiling(
+        np.abs(sweep.particle_pred - sweep.particle_exact),
+        np.abs(sweep.hole_pred - sweep.hole_exact),
     )
 
     fig, axes = plt.subplots(
@@ -160,29 +148,25 @@ def plot_wavefunction_waterfall(
         sharey=True,
         layout="constrained",
     )
-    density_images: list[Any] = []
-    diff_images: list[Any] = []
     for r, (sector, pred, exact) in enumerate(rows):
-        difference = np.abs(pred - exact)
-        panels = (
-            (f"{model_label}", pred, "viridis", peak),
-            ("exact", exact, "viridis", peak),
-            (r"$|\,$model $-$ exact$\,|$", difference, "magma", diff_peak),
+        density_image, diff_image = _draw_triptych(
+            axes[r],
+            pred,
+            exact,
+            mu,
+            transition=sweep.transition,
+            model_label=model_label,
+            peak=peak,
+            diff_peak=diff_peak,
+            titled=r == 0,
         )
-        for c, (title, data, cmap, vmax) in enumerate(panels):
-            ax = axes[r, c]
-            image = _density_heatmap(
-                ax, data, mu, hopping=hopping, cmap=cmap, vmax=vmax
-            )
-            (density_images if c < 2 else diff_images).append(image)
-            if r == 0:
-                ax.set_title(title)
-            if r == 1:
+        if r == 1:
+            for ax in axes[r]:
                 ax.set_xlabel(r"$\mu / t$")
         axes[r, 0].set_ylabel(f"{sector}\nsite $n$")
 
     fig.colorbar(
-        density_images[-1],
+        density_image,
         ax=axes[:, :2].ravel().tolist(),
         location="right",
         shrink=0.85,
@@ -190,7 +174,7 @@ def plot_wavefunction_waterfall(
         label=r"$|\psi_n|^2$",
     )
     fig.colorbar(
-        diff_images[-1],
+        diff_image,
         ax=axes[:, 2].ravel().tolist(),
         location="right",
         shrink=0.85,
@@ -209,7 +193,6 @@ def plot_wavefunction_waterfall(
 def plot_pair_density_waterfall(
     sweep: WavefunctionSweep,
     *,
-    hopping: float,
     model_label: str = "model",
     save_path: str | Path | None = None,
     dpi: int = 300,
@@ -218,13 +201,10 @@ def plot_pair_density_waterfall(
 
     The density is :math:`\rho_n(\mu) = |\psi^p_n|^2 + |\psi^h_n|^2`.
 
-    See README.md, Design notes: plot_pair_density_waterfall.
-
     Args:
         sweep: A
             :class:`~analysis.visualisation.evaluation.WavefunctionSweep`
             over a dense ``probe_mus`` grid.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         model_label: Column title for the predicted panel.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
@@ -239,7 +219,7 @@ def plot_pair_density_waterfall(
     rho_exact = sweep.particle_exact + sweep.hole_exact
     difference = np.abs(rho_pred - rho_exact)
     peak = float(max(rho_pred.max(), rho_exact.max()))
-    diff_peak = float(np.percentile(difference, 99.0)) or float(difference.max() or 1.0)
+    diff_peak = _difference_ceiling(difference)
 
     fig, axes = plt.subplots(
         1,
@@ -249,22 +229,23 @@ def plot_pair_density_waterfall(
         sharey=True,
         layout="constrained",
     )
-    panels = (
-        (model_label, rho_pred, "viridis", peak),
-        ("exact", rho_exact, "viridis", peak),
-        (r"$|\,$model $-$ exact$\,|$", difference, "magma", diff_peak),
+    density_image, diff_image = _draw_triptych(
+        axes,
+        rho_pred,
+        rho_exact,
+        mu,
+        transition=sweep.transition,
+        model_label=model_label,
+        peak=peak,
+        diff_peak=diff_peak,
+        titled=True,
     )
-    images: list[Any] = []
-    for ax, (title, data, cmap, vmax) in zip(axes, panels, strict=True):
-        images.append(
-            _density_heatmap(ax, data, mu, hopping=hopping, cmap=cmap, vmax=vmax)
-        )
-        ax.set_title(title)
+    for ax in axes:
         ax.set_xlabel(r"$\mu / t$")
     axes[0].set_ylabel("site $n$")
 
     fig.colorbar(
-        images[1],
+        density_image,
         ax=list(axes[:2]),
         location="right",
         shrink=0.85,
@@ -272,7 +253,7 @@ def plot_pair_density_waterfall(
         label=r"$\rho_n = |\psi^p_n|^2 + |\psi^h_n|^2$",
     )
     fig.colorbar(
-        images[2],
+        diff_image,
         ax=[axes[2]],
         location="right",
         shrink=0.85,

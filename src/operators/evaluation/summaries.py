@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import numpy as np
 
-if TYPE_CHECKING:
-    pass
 from .model import OperatorCaseScore, _masked_mean
 
 _WORST_CASE_MINIMUM = ("basin_rate", "wedin_valid")

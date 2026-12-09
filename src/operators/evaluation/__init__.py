@@ -1,4 +1,4 @@
-"""Scoring an operator against exact diagonalisation. See README.md."""
+"""Scoring an operator against exact diagonalisation."""
 
 from __future__ import annotations
 

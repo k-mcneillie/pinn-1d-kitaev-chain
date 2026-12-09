@@ -11,10 +11,9 @@ from kitaev.analytical import (
     chiral_block_batched,
     chiral_block_det_sign,
     chiral_block_matvec,
+    chiral_pair_to_bdg,
     fill_skew,
-    majorana_basis_change,
     majorana_decay_rate,
-    reconstruct_bdg_eigenvector,
     reconstruct_bdg_eigenvectors,
     resolve_singular_branch,
     resolve_svd_sign,
@@ -22,6 +21,22 @@ from kitaev.analytical import (
 
 T = 1.0
 DELTA = 0.5
+
+
+def _psi(u: np.ndarray, v: np.ndarray, sign: int = 1) -> np.ndarray:
+    """Reconstruct one BdG eigenvector with the torch reconstruction."""
+    return reconstruct_bdg_eigenvectors(
+        torch.as_tensor(u), torch.as_tensor(v), sign=sign
+    ).numpy()
+
+
+def _majorana_basis_change(n_sites: int) -> np.ndarray:
+    """The unitary mapping the Nambu basis to Majoranas."""
+    identity = np.eye(n_sites)
+    top = np.hstack([identity, identity])
+    bottom = np.hstack([-1j * identity, 1j * identity])
+    omega: np.ndarray = np.vstack([top, bottom]) / np.sqrt(2.0)
+    return omega
 
 
 def _staggered_signs(n_sites: int) -> np.ndarray:
@@ -136,6 +151,24 @@ class TestChiralBlockMatvec(TestCase):
                 )
                 self.assertTrue(torch.allclose(got[row : row + 1], want, atol=1e-12))
 
+    def test_single_mu_block_is_the_bond_loop_bitwise(self):
+        """``chiral_block`` is its batched row, equal to the bond-by-bond block."""
+        for n_sites in (1, 2, 7, 20):
+            for mu in (-3.1, 0.0, 0.5, 2.0):
+                want = np.zeros((n_sites, n_sites))
+                for i in range(n_sites):
+                    want[i, i] = -mu
+                for i in range(n_sites - 1):
+                    want[i, i + 1] = -(1.3 + 0.4)
+                    want[i + 1, i] = -(1.3 - 0.4)
+                got = chiral_block(mu, n_sites, 1.3, 0.4)
+                self.assertTrue(np.array_equal(got, want))
+
+    def test_numpy_scalar_couplings_are_accepted(self):
+        want = chiral_block(0.75, 5, 1.25, 0.5)
+        got = chiral_block(0.75, 5, np.float32(1.25), np.float32(0.5))
+        self.assertTrue(np.array_equal(got, want))
+
     def test_per_row_pairing_dense_block(self):
         """chiral_block_batched with a pairing tensor matches chiral_block per row."""
         mu_batch = torch.tensor([[0.4], [2.5]], dtype=torch.float64)
@@ -150,14 +183,14 @@ class TestMajoranaBasisChange(TestCase):
     """Tests for the unitary Omega and the block-diagonalisation identity."""
 
     def test_omega_is_unitary(self):
-        omega = majorana_basis_change(6)
+        omega = _majorana_basis_change(6)
         identity = np.eye(12)
         self.assertTrue(np.allclose(omega @ omega.conj().T, identity))
 
     def test_block_diagonalises_bdg_hamiltonian(self):
         """Omega H(mu) Omega^dagger == i [[0, h], [-h^T, 0]] for a mu sweep."""
         n_sites = 8
-        omega = majorana_basis_change(n_sites)
+        omega = _majorana_basis_change(n_sites)
         ham = KitaevChainHamiltonian(n_sites=n_sites, hopping=T, pairing=DELTA)
         zero = np.zeros((n_sites, n_sites))
 
@@ -225,8 +258,8 @@ class TestReconstruction(TestCase):
             k = int(np.argmin(singular))
             u_k, v_k, lam = left[:, k], right_t[k, :], singular[k]
 
-            psi_plus = reconstruct_bdg_eigenvector(u_k, v_k, sign=1)
-            psi_minus = reconstruct_bdg_eigenvector(u_k, v_k, sign=-1)
+            psi_plus = _psi(u_k, v_k, sign=1)
+            psi_minus = _psi(u_k, v_k, sign=-1)
 
             self.assertAlmostEqual(np.linalg.norm(psi_plus), 1.0, places=10)
 
@@ -258,15 +291,12 @@ class TestResolveSingularBranch(TestCase):
         v = torch.tensor(right_t[k, :], dtype=torch.float64).unsqueeze(0)
         h_batch = torch.tensor(h, dtype=torch.float64).unsqueeze(0)
 
-        u_res, v_res, h_v_res, lam_res = resolve_singular_branch(u, v, h_batch)
+        u_res, v_res, lam_res = resolve_singular_branch(u, v, h_batch)
 
         self.assertGreater(lam_res.item(), 0.0)
         self.assertAlmostEqual(lam_res.item(), singular[k], places=10)
         self.assertTrue(torch.allclose(v_res, -v))
         self.assertTrue(torch.allclose(u_res, u))  # u is never touched
-        self.assertTrue(
-            torch.allclose(h_v_res, torch.bmm(h_batch, v_res.unsqueeze(-1)).squeeze(-1))
-        )
 
     def test_near_zero_lambda_is_left_untouched(self):
         """|lambda_R| <= tol (topological near-zero mode) => pair unchanged."""
@@ -280,7 +310,7 @@ class TestResolveSingularBranch(TestCase):
         v = torch.tensor(right_t[k, :], dtype=torch.float64).unsqueeze(0)
         h_batch = torch.tensor(h, dtype=torch.float64).unsqueeze(0)
 
-        u_res, v_res, _, _ = resolve_singular_branch(u, v, h_batch, tol=1e-3)
+        u_res, v_res, _ = resolve_singular_branch(u, v, h_batch, tol=1e-3)
 
         self.assertTrue(torch.equal(u_res, u))
         self.assertTrue(torch.equal(v_res, v))
@@ -295,11 +325,9 @@ class TestResolveSingularBranch(TestCase):
         v = torch.tensor(right_t[k, :], dtype=torch.float64).unsqueeze(0)
         h_batch = torch.tensor(h, dtype=torch.float64).unsqueeze(0)
 
-        psi_raw = reconstruct_bdg_eigenvector(u[0].numpy(), v[0].numpy(), sign=1)
-        u_res, v_res, _, _ = resolve_singular_branch(u, v, h_batch)
-        psi_res = reconstruct_bdg_eigenvector(
-            u_res[0].numpy(), v_res[0].numpy(), sign=1
-        )
+        psi_raw = _psi(u[0].numpy(), v[0].numpy(), sign=1)
+        u_res, v_res, _ = resolve_singular_branch(u, v, h_batch)
+        psi_res = _psi(u_res[0].numpy(), v_res[0].numpy(), sign=1)
 
         xi = np.block(
             [
@@ -318,13 +346,51 @@ class TestResolveSingularBranch(TestCase):
         u = torch.randn(1, n_sites, dtype=torch.float64, requires_grad=True)
         v = torch.randn(1, n_sites, dtype=torch.float64, requires_grad=True)
 
-        _, _, _, lam_res = resolve_singular_branch(u, v, h_batch)
+        _, _, lam_res = resolve_singular_branch(u, v, h_batch)
         lam_res.sum().backward()
 
         self.assertIsNotNone(u.grad)
         self.assertIsNotNone(v.grad)
         self.assertFalse(torch.isnan(u.grad).any())
         self.assertFalse(torch.isnan(v.grad).any())
+
+
+class TestChiralPairToBdg(TestCase):
+    """The singular-pair-to-eigenpair map shared by the three adapters."""
+
+    def test_equals_resolve_then_reconstruct_bitwise(self):
+        n_sites = 6
+        gen = torch.Generator().manual_seed(0)
+        mu = torch.linspace(-3.0, 3.0, 9, dtype=torch.float64)
+        h_batch = chiral_block_batched(mu, n_sites, T, DELTA)
+        u = torch.randn(9, n_sites, dtype=torch.float64, generator=gen)
+        v = torch.randn(9, n_sites, dtype=torch.float64, generator=gen)
+
+        energy, psi = chiral_pair_to_bdg(u, v, h_batch)
+
+        u_res, v_res, lam = resolve_singular_branch(u, v, h_batch)
+        self.assertTrue(torch.equal(energy, lam))
+        self.assertTrue(torch.equal(psi, reconstruct_bdg_eigenvectors(u_res, v_res)))
+        self.assertEqual(psi.shape, (9, 2 * n_sites))
+
+    def test_a_singular_pair_gives_a_bdg_eigenpair_with_per_row_pairing(self):
+        n_sites = 8
+        mu = torch.tensor([[2.7], [3.1]], dtype=torch.float64)
+        pairing = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
+        h_batch = chiral_block_batched(mu, n_sites, T, pairing)
+        u_full, sigma, vh = torch.linalg.svd(h_batch)
+        k = int(sigma[0].argmin())
+
+        energy, psi = chiral_pair_to_bdg(u_full[:, :, k], vh[:, k, :], h_batch)
+
+        for row in range(2):
+            ham = KitaevChainHamiltonian(n_sites, T, float(pairing[row])).build(
+                float(mu[row])
+            )
+            vec = psi[row].numpy()
+            self.assertTrue(
+                np.allclose(ham @ vec, energy[row, 0].item() * vec, atol=1e-10)
+            )
 
 
 class TestMajoranaDecayRate(TestCase):
@@ -477,7 +543,7 @@ class TestChiralBlockDetSign(TestCase):
 class TestReconstructBdgEigenvectorsBatched(TestCase):
     """Batched Torch reconstruction of BdG eigenvectors from a frame."""
 
-    def test_matches_numpy_single_vector_version(self):
+    def test_matches_the_closed_form_per_vector(self):
         n_sites = 8
         h = chiral_block(1.3, n_sites, T, DELTA)
         left, _singular, right_t = np.linalg.svd(h)
@@ -486,11 +552,9 @@ class TestReconstructBdgEigenvectorsBatched(TestCase):
 
         for sign in (1, -1):
             got = reconstruct_bdg_eigenvectors(u, v, sign=sign).numpy()
-            want = np.stack(
-                [
-                    reconstruct_bdg_eigenvector(left[:, k], right_t[k, :], sign=sign)
-                    for k in range(n_sites)
-                ]
+            want = np.concatenate(
+                [(left.T + sign * right_t) / 2.0, (left.T - sign * right_t) / 2.0],
+                axis=1,
             )
             self.assertTrue(np.allclose(got, want, atol=1e-12))
 

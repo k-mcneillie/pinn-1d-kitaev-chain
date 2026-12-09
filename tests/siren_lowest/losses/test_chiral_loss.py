@@ -10,6 +10,7 @@ import torch
 
 from kitaev import Problem
 from kitaev.analytical import chiral_block, chiral_block_batched
+from kitaev.residuals import chiral_rayleigh_terms
 from siren_lowest import ChiralFSMLoss, SirenPINNChiral
 
 N_SITES = 6
@@ -33,6 +34,28 @@ def loss_fn() -> ChiralFSMLoss:
 @pytest.fixture
 def mu_batch() -> torch.Tensor:
     return torch.rand(8, 1) * 3.9 + 0.05
+
+
+def test_zero_consistency_weight_retains_metric_and_fsm_gradient(
+    model: SirenPINNChiral, mu_batch: torch.Tensor, loss_fn: ChiralFSMLoss
+) -> None:
+    baseline, baseline_metrics = loss_fn(model, (mu_batch,), 1)
+    loss, metrics = ChiralFSMLoss(PROBLEM, consistency_weight=0.0)(
+        model, (mu_batch,), 1
+    )
+    torch.testing.assert_close(metrics, baseline_metrics)
+    torch.testing.assert_close(loss, metrics["fsm"])
+    assert baseline.item() > loss.item()
+
+    u, v = model(mu_batch)
+    h_v, ht_u, _ = chiral_rayleigh_terms(
+        mu_batch, u, v, hopping=HOPPING, pairing=PAIRING
+    )
+    fsm = h_v.square().mean() + ht_u.square().mean()
+    parameters = tuple(model.parameters())
+    torch.testing.assert_close(
+        torch.autograd.grad(loss, parameters), torch.autograd.grad(fsm, parameters)
+    )
 
 
 class _ExactSmallestTriple(torch.nn.Module):

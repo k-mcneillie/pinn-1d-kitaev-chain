@@ -1,7 +1,4 @@
-"""One-call rendering of the interpretability figure set.
-
-See README.md, Design notes: The xai report.
-"""
+"""One-call rendering of the interpretability figure set."""
 
 from __future__ import annotations
 
@@ -54,8 +51,6 @@ def shared_dispersion_ylim(
 ) -> tuple[float, float] | None:
     """Return a common ``(low, high)`` log-axis range across several dispersions.
 
-    See README.md, Design notes: shared_dispersion_ylim.
-
     Args:
         dispersions: The per-model seed dispersions to span.
 
@@ -86,7 +81,6 @@ def save_xai_report(
     analysis: XaiAnalysis,
     out_dir: str | Path,
     *,
-    hopping: float,
     dpi: int = 300,
 ) -> dict[str, Path]:
     """Render and save every interpretability figure the analysis supports.
@@ -97,7 +91,6 @@ def save_xai_report(
     Args:
         analysis: The computed :class:`XaiAnalysis`.
         out_dir: Directory to write the PNGs into, created if absent.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         dpi: Resolution used when saving.
 
     Returns:
@@ -120,7 +113,6 @@ def save_xai_report(
         paths["conditioning"] = out_dir / "conditioning.png"
         plot_conditioning(
             list(analysis.conditioning.values()),
-            hopping=hopping,
             save_path=paths["conditioning"],
             dpi=dpi,
         )
@@ -129,7 +121,6 @@ def save_xai_report(
         paths["residual_field"] = out_dir / "residual_field.png"
         plot_residual_field(
             list(analysis.residual_fields.values()),
-            hopping=hopping,
             save_path=paths["residual_field"],
             dpi=dpi,
         )
@@ -140,7 +131,6 @@ def save_xai_report(
         paths[key] = out_dir / f"{key}.png"
         plot_seed_dispersion(
             dispersion,
-            hopping=hopping,
             model_label=name,
             ylim=dispersion_ylim,
             save_path=paths[key],

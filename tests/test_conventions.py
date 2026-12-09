@@ -1,4 +1,4 @@
-"""Check the package layout, module header, README and docstring conventions.
+"""Check the package layout, module header and docstring conventions.
 
 The ``__main__`` demos are run by ``tests/test_demos.py``.
 """
@@ -6,7 +6,6 @@ The ``__main__`` demos are run by ``tests/test_demos.py``.
 from __future__ import annotations
 
 import ast
-import importlib
 import posixpath
 import re
 import subprocess
@@ -21,7 +20,8 @@ SRC = REPO / "src"
 # Trees whose modules must stay under the line cap.
 LINE_CAP_ROOTS = [SRC, REPO / "experiments"]
 LINE_CAP = 300
-PACKAGES = sorted(p for p in SRC.rglob("__init__.py") if "__pycache__" not in p.parts)
+# The user keeps the methods diagrams as one file, so it is exempt from the cap.
+LINE_CAP_EXEMPT = {"experiments/siren_lowest/methods_diagrams.py"}
 SECTION = re.compile(
     r"^\s*(Args|Arguments|Returns|Yields|Raises|Attributes|Examples?|Notes?"
     r"|Warns|Warnings?|See Also|Todo):\s*$"
@@ -94,16 +94,12 @@ def _tracked_files() -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
-def test_every_package_has_a_readme() -> None:
-    missing = [p.parent for p in PACKAGES if not (p.parent / "README.md").exists()]
-    assert [str(p.relative_to(SRC)) for p in missing] == []
-
-
 def test_modules_stay_under_the_line_cap() -> None:
     long = [
         (str(f.relative_to(REPO)), n)
         for root in LINE_CAP_ROOTS
         for f in _python_files(root)
+        if str(f.relative_to(REPO)) not in LINE_CAP_EXEMPT
         if (n := len(f.read_text().splitlines())) > LINE_CAP
     ]
     assert long == []
@@ -133,21 +129,6 @@ def test_docstring_prose_is_short() -> None:
                     name = getattr(node, "name", "<module>")
                     long.append(f"{f.relative_to(SRC)}:{name}")
     assert long == []
-
-
-def test_readme_mentions_every_exported_name() -> None:
-    missing = []
-    for init in PACKAGES:
-        package = ".".join(init.parent.relative_to(SRC).parts)
-        names = importlib.import_module(package).__all__
-        readme = init.parent / "README.md"
-        text = readme.read_text() if readme.exists() else ""
-        missing += [
-            f"{package}.{name}"
-            for name in names
-            if not re.search(rf"\b{re.escape(name)}\b", text)
-        ]
-    assert missing == []
 
 
 # ruff has no rule requiring an Args: section to exist (D417 only checks one

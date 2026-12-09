@@ -21,13 +21,13 @@ class TestSirenPINN(TestCase):
         self.assertEqual(model.net[0].omega_0, 30.0)
         self.assertEqual(model.net[1].omega_0, 1.0)
         self.assertEqual(model.net[2].omega_0, 1.0)
-        self.assertEqual(model.psi_head.out_features, 2)
+        self.assertEqual(model.psi_head.out_features, 4)
 
     def test_head_weight_initialisation(self):
         """Test psi_head weight initialisation."""
         model = SirenPINN(n_sites=2)
-        hidden_features = model.hidden_features
-        bound = np.sqrt(6.0 / hidden_features) / model.hidden_omega_0
+        hidden_features = model.psi_head.in_features
+        bound = np.sqrt(6.0 / hidden_features) / model.net[1].omega_0
         with torch.no_grad():
             self.assertTrue(
                 torch.all(torch.abs(model.psi_head.weight) <= bound * 1.0001)
@@ -38,7 +38,7 @@ class TestSirenPINN(TestCase):
         model = SirenPINN(n_sites=2)
         x = torch.randn(3, 1)
         output = model(x)
-        self.assertEqual(output.shape, (3, 2))
+        self.assertEqual(output.shape, (3, 4))
 
     def test_output_normalised(self):
         """Test eigenvector output normalisation."""
@@ -54,7 +54,6 @@ class TestSirenPINN(TestCase):
         """Test model with non-default parameters."""
         model = SirenPINN(
             n_sites=3,
-            in_features=2,
             hidden_features=16,
             hidden_layers=4,
         )
@@ -63,7 +62,8 @@ class TestSirenPINN(TestCase):
         self.assertEqual(model.net[0].omega_0, 30.0)
         self.assertEqual(model.net[1].omega_0, 1.0)
         self.assertEqual(model.net[-1].omega_0, 1.0)
-        self.assertEqual(model.psi_head.out_features, 3)
+        self.assertEqual(model.psi_head.out_features, 6)
+        self.assertEqual(model(torch.randn(7, 1)).shape, (7, 6))
 
     def test_differentiability(self):
         """Test output differentiability."""
@@ -88,7 +88,7 @@ class TestSirenPINN(TestCase):
         self.assertEqual(model.net[1].omega_0, 5.0)
         self.assertEqual(model.net[2].omega_0, 5.0)
 
-        bound = np.sqrt(6.0 / model.hidden_features) / 5.0
+        bound = np.sqrt(6.0 / model.psi_head.in_features) / 5.0
         with torch.no_grad():
             self.assertTrue(
                 torch.all(torch.abs(model.psi_head.weight) <= bound * 1.0001)
@@ -135,14 +135,14 @@ class TestRayleighEnergyAdapter(TestCase):
 
     def test_forward_shapes(self):
         """(E, psi) with E of shape (B, 1) and psi of shape (B, 2N)."""
-        model = SirenPINN(n_sites=2 * self.N_SITES)
+        model = SirenPINN(n_sites=self.N_SITES)
         e_pred, psi_pred = self._adapter(model)(torch.randn(4, 1))
         self.assertEqual(e_pred.shape, (4, 1))
         self.assertEqual(psi_pred.shape, (4, 2 * self.N_SITES))
 
     def test_psi_is_passed_through_unchanged(self):
         """psi_pred is exactly model(mu), still unit norm."""
-        model = SirenPINN(n_sites=2 * self.N_SITES)
+        model = SirenPINN(n_sites=self.N_SITES)
         x = torch.randn(6, 1)
         _, psi_pred = self._adapter(model)(x)
         self.assertTrue(torch.equal(psi_pred, model(x)))
@@ -151,7 +151,7 @@ class TestRayleighEnergyAdapter(TestCase):
 
     def test_energy_is_the_rayleigh_quotient(self):
         """E_pred equals psi^T H(mu) psi recomputed independently."""
-        model = SirenPINN(n_sites=2 * self.N_SITES)
+        model = SirenPINN(n_sites=self.N_SITES)
         x = torch.linspace(-4.0, 4.0, 9).unsqueeze(-1)
         e_pred, psi_pred = self._adapter(model)(x)
 
@@ -181,7 +181,7 @@ class TestRayleighEnergyAdapter(TestCase):
 
     def test_gradient_reaches_the_wrapped_model(self):
         """A gradient from E_pred flows into the wrapped model's parameters."""
-        model = SirenPINN(n_sites=2 * self.N_SITES)
+        model = SirenPINN(n_sites=self.N_SITES)
         adapter = self._adapter(model)
 
         e_pred, _ = adapter(torch.randn(4, 1))
@@ -193,7 +193,7 @@ class TestRayleighEnergyAdapter(TestCase):
 
     def test_shares_parameters_with_the_wrapped_model(self):
         """The adapter exposes the wrapped model's parameters, not copies."""
-        model = SirenPINN(n_sites=2 * self.N_SITES)
+        model = SirenPINN(n_sites=self.N_SITES)
         adapter = self._adapter(model)
         model_params = {id(p) for p in model.parameters()}
         self.assertTrue(model_params <= {id(p) for p in adapter.parameters()})

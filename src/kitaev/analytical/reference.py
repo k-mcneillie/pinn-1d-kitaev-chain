@@ -36,8 +36,6 @@ def exact_spectrum(
 ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Diagonalise ``H(mu)`` at every point of a mu grid.
 
-    See README.md, Design notes: The exact spectrum.
-
     Args:
         hamiltonian: The Hamiltonian to diagonalise.
         mu_grid: Chemical-potential values, any shape; flattened to
@@ -105,8 +103,6 @@ def exact_reference(
 
 def subspace_fidelity(near_zero: np.ndarray, psi_unit: np.ndarray) -> np.ndarray:
     """Return ``||P psi||``, the norm of each ``psi`` projected onto its subspace.
-
-    See README.md, Design notes: The exact reference.
 
     Args:
         near_zero: Orthonormal subspace bases, shape ``(n_mu, 2N, k)``, such as

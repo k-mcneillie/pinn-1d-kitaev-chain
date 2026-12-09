@@ -1,7 +1,4 @@
-"""Figures, evaluation sweeps and animations for trained models.
-
-See README.md.
-"""
+"""Figures, evaluation sweeps and animations for trained models."""
 
 from __future__ import annotations
 
@@ -28,9 +25,13 @@ from .evaluation import (
     det_sign_agreement,
     frame_dispersions,
     fsm_convergence_floor,
+    lowest_pair_metrics,
+    mean_variance_residual,
     model_dtype,
     near_zero_criteria,
     near_zero_pair_density,
+    positive_branch,
+    predict_eigenpair,
     predicted_pair_density,
     sweep_low_spectrum,
     sweep_majorana_densities,
@@ -39,7 +40,6 @@ from .evaluation import (
     sweep_spectrum,
     sweep_svd_spectrum,
     sweep_wavefunction_grid,
-    sweep_wavefunctions,
 )
 from .figures import (
     plot_budget_plateau,
@@ -62,7 +62,7 @@ from .figures import (
     plot_wavefunction_grid,
     plot_wavefunction_waterfall,
 )
-from .report import rerender_wavefunctions, save_run_figures
+from .report import STANDARD_FIGURES, save_run_figures
 from .run_figures import FigurePreset, FigureRun, save_figures
 from .style import (
     HOUSE,
@@ -101,9 +101,13 @@ __all__ = [
     "det_sign_agreement",
     "frame_dispersions",
     "fsm_convergence_floor",
+    "lowest_pair_metrics",
+    "mean_variance_residual",
     "model_dtype",
     "near_zero_criteria",
     "near_zero_pair_density",
+    "positive_branch",
+    "predict_eigenpair",
     "predicted_pair_density",
     "sweep_low_spectrum",
     "sweep_majorana_densities",
@@ -112,7 +116,6 @@ __all__ = [
     "sweep_spectrum",
     "sweep_svd_spectrum",
     "sweep_wavefunction_grid",
-    "sweep_wavefunctions",
     "plot_budget_plateau",
     "plot_det_sign",
     "plot_eigenvector_agreement",
@@ -132,7 +135,6 @@ __all__ = [
     "plot_spectral_fan",
     "plot_wavefunction_grid",
     "plot_wavefunction_waterfall",
-    "rerender_wavefunctions",
     "save_run_figures",
     "save_comparison_figures",
     "FigurePreset",
@@ -143,6 +145,7 @@ __all__ = [
     "IEEE",
     "PALETTE",
     "PHYS_REV_B",
+    "STANDARD_FIGURES",
     "add_journal_flag",
     "annotate_phases",
     "figure_size",

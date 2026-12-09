@@ -1,17 +1,42 @@
-"""One-dimensional Fourier neural operator layers.
-
-See README.md, Design notes: The FNO layers.
-"""
+"""One-dimensional Fourier neural operator layers."""
 
 from __future__ import annotations
 
-from typing import Literal
+import math
+from dataclasses import dataclass
 
 import torch
 from torch import nn
 from torch.nn import functional as F  # noqa: N812
 
-from .spectral import SpectralConv1d
+from .spectral import ModeBasis, SpectralConv1d
+
+
+@dataclass(frozen=True)
+class Padding:
+    """The zero padding per side of a latent field, as a rule in the chain length.
+
+    The padding of ``N`` sites is ``max(ceil(fraction * N), minimum)``; a
+    ``fraction`` of zero makes it the fixed ``minimum``.
+
+    Attributes:
+        fraction: Padding per side as a fraction of ``N``.
+        minimum: Lower bound on the padding per side, in sites.
+    """
+
+    fraction: float
+    minimum: int = 0
+
+    def __call__(self, n_sites: int) -> int:
+        """Return the padding per side for a chain of ``n_sites`` sites.
+
+        Args:
+            n_sites: Chain length ``N``.
+
+        Returns:
+            The padding, in sites.
+        """
+        return max(math.ceil(self.fraction * n_sites), self.minimum)
 
 
 class ChannelMLP(nn.Module):
@@ -110,31 +135,26 @@ class FNOBlock1d(nn.Module):
     def __init__(
         self,
         channels: int,
-        n_modes: int,
+        basis: ModeBasis,
         *,
         channel_mlp_expansion: float = 0.5,
         local_kernel: int | None = 3,
-        mode_basis: Literal["index", "wavenumber"] = "index",
         last: bool = False,
     ) -> None:
         """Initialise the block.
 
         Args:
             channels: Width of the latent field, in and out.
-            n_modes: Stored spectral weights per channel pair (see
-                :class:`SpectralConv1d`).
+            basis: Weight basis of the spectral convolution.
             channel_mlp_expansion: Hidden width of the channel MLP as a
                 fraction of ``channels``.
             local_kernel: Odd kernel size of the local convolution, or
                 ``None`` for the plain FNO block.
-            mode_basis: Weight basis of the spectral convolution.
             last: Drop both activations, as the reference model does on its
                 final block.
         """
         super().__init__()
-        self.spectral = SpectralConv1d(
-            channels, channels, n_modes, mode_basis=mode_basis
-        )
+        self.spectral = SpectralConv1d(channels, channels, basis)
         self.skip = nn.Conv1d(channels, channels, kernel_size=1, bias=False)
         self.local = (
             nn.Conv1d(
@@ -172,12 +192,11 @@ class FNOBlock1d(nn.Module):
 class FNOStack1d(nn.Module):
     """Lift, Fourier blocks and projection over a zero-padded grid.
 
-    See README.md, Design notes: FNOStack1d.
-
     Attributes:
         lifting: The lifting channel MLP.
         blocks: The Fourier blocks.
         projection: The projection channel MLP.
+        padding: The rule for the zero padding per side of the latent field.
     """
 
     def __init__(
@@ -187,9 +206,9 @@ class FNOStack1d(nn.Module):
         *,
         width: int,
         n_layers: int,
-        n_modes: int,
+        basis: ModeBasis,
         local_kernel: int | None,
-        mode_basis: Literal["index", "wavenumber"],
+        padding: Padding,
         lifting_ratio: float = 2.0,
         projection_ratio: float = 2.0,
         channel_mlp_expansion: float = 0.5,
@@ -201,11 +220,10 @@ class FNOStack1d(nn.Module):
             out_channels: Channels of the output field.
             width: Latent channel width.
             n_layers: Number of Fourier blocks.
-            n_modes: Stored spectral weights per block (see
-                :class:`SpectralConv1d`).
+            basis: Weight basis of every spectral convolution.
             local_kernel: Kernel size of each block's local path, or
                 ``None``.
-            mode_basis: Weight basis of every spectral convolution.
+            padding: Rule for the zero padding per side of the latent field.
             lifting_ratio: Lift hidden width as a multiple of ``width``.
             projection_ratio: Projection hidden width as a multiple of
                 ``width``.
@@ -217,10 +235,9 @@ class FNOStack1d(nn.Module):
         self.blocks = nn.ModuleList(
             FNOBlock1d(
                 width,
-                n_modes,
+                basis,
                 channel_mlp_expansion=channel_mlp_expansion,
                 local_kernel=local_kernel,
-                mode_basis=mode_basis,
                 last=index == n_layers - 1,
             )
             for index in range(n_layers)
@@ -228,19 +245,19 @@ class FNOStack1d(nn.Module):
         self.projection = ChannelMLP(
             width, out_channels, round(projection_ratio * width)
         )
+        self.padding = padding
 
-    def forward(self, field: torch.Tensor, padding: int) -> torch.Tensor:
+    def forward(self, field: torch.Tensor) -> torch.Tensor:
         """Map a ``(batch, in_channels, L)`` field to ``(batch, out_channels, L)``.
 
         Args:
             field: The input field.
-            padding: Zero padding per side of the latent field, in grid
-                points.
 
         Returns:
             The output field on the original ``L`` points.
         """
         length = field.shape[-1]
+        padding = self.padding(length)
         x = F.pad(self.lifting(field), (padding, padding))
         for block in self.blocks:
             x = block(x)

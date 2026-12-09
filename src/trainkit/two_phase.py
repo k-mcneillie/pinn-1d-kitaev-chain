@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 
 import torch.nn as nn
 import torch.optim as optim
@@ -48,15 +47,12 @@ def run_two_phase(
     base_config: TrainerConfig | None = None,
     callbacks: Sequence[Callback] = (),
     val_loader: DataLoader | None = None,
-    unlabeled_loader: DataLoader | None = None,
     lbfgs_train_loader: DataLoader | None = None,
-    lbfgs_unlabeled_loader: DataLoader | None = None,
-    lbfgs_callbacks: Sequence[Callback] | None = None,
 ) -> tuple[nn.Module, TrainingHistory]:
     """Run an AdamW warm-up, then an L-BFGS fine-tuning phase, on one model.
 
     Two :class:`UnifiedTrainer` runs over the same model, on one continuous
-    epoch axis. See README.md, Design notes: The two-phase schedule.
+    epoch axis.
 
     Args:
         session: The run's :class:`sesh.Session`.
@@ -67,33 +63,14 @@ def run_two_phase(
         train_loader: The training loader (frozen, streaming or labelled).
         two_phase: The two-phase schedule. Defaults to
             :class:`TwoPhaseConfig`.
-        base_config: Template :class:`TrainerConfig` for both phases; each
-            phase overrides ``epochs`` (and the L-BFGS phase disables
-            gradient clipping). Defaults to :class:`TrainerConfig`.
-        callbacks: Trainer callbacks forwarded to the AdamW phase (e.g. a
-            curriculum or adaptive sampler). They are forwarded to the L-BFGS
-            phase too *unless* ``lbfgs_train_loader`` is given (a fixed
-            objective is the whole point of passing a dedicated loader) or
-            ``lbfgs_callbacks`` is set, either of which replaces them for that
-            phase.
+        base_config: Template :class:`TrainerConfig` for both phases.
+            Defaults to :class:`TrainerConfig`.
+        callbacks: Trainer callbacks run in both phases.
         val_loader: Optional validation loader, used in both phases.
-        unlabeled_loader: Optional label-free loader concatenated onto the
-            train batch, for semi-supervised losses.
         lbfgs_train_loader: Optional loader for the L-BFGS phase only, so
             that phase optimises a stationary objective; pass a fixed,
-            large-batch :func:`trainkit.sampling.frozen` loader (for a
-            semi-supervised run, the labelled loader as one full batch).
-            Defaults to ``train_loader``.
-        lbfgs_unlabeled_loader: Optional label-free loader for the L-BFGS
-            phase only, the ``unlabeled_loader`` counterpart of
-            ``lbfgs_train_loader``; pass a single fixed
-            :func:`~trainkit.sampling.frozen` batch. Defaults to
-            ``unlabeled_loader``.
-        lbfgs_callbacks: Explicit callback list for the L-BFGS phase. Use it
-            to keep a diagnostic callback (e.g. an evaluation probe) running
-            in the second phase while dropping the streaming sampler that
-            came with ``callbacks``. When ``None`` (the default) the L-BFGS phase
-            uses ``callbacks``, or ``()`` if ``lbfgs_train_loader`` is set.
+            large-batch :func:`trainkit.sampling.frozen` loader. Defaults to
+            ``train_loader``.
 
     Returns:
         ``(model, history)``: the fine-tuned model and the two phases'
@@ -110,7 +87,6 @@ def run_two_phase(
     adam_scheduler = optim.lr_scheduler.CosineAnnealingLR(
         adam, T_max=max(1, two_phase.adam_epochs)
     )
-    adam_config = replace(base_config, epochs=two_phase.adam_epochs)
     phase_one = UnifiedTrainer(
         session=session,
         accelerator=accelerator,
@@ -118,14 +94,12 @@ def run_two_phase(
         loss_fn=loss_fn,
         optimiser=adam,
         scheduler=adam_scheduler,
-        config=adam_config,
+        config=base_config,
         callbacks=callbacks,
     )
     session.info("--- Two-phase: AdamW warm-up ---")
     model = phase_one.fit(
-        train_loader,
-        val_loader=val_loader,
-        unlabeled_loader=unlabeled_loader,
+        train_loader, val_loader=val_loader, epochs=two_phase.adam_epochs
     )
 
     if two_phase.lbfgs_epochs <= 0:
@@ -138,23 +112,9 @@ def run_two_phase(
         history_size=two_phase.lbfgs_history_size,
         line_search_fn=two_phase.lbfgs_line_search_fn,
     )
-    lbfgs_config = replace(
-        base_config, epochs=two_phase.lbfgs_epochs, grad_clip_norm=None
-    )
     lbfgs_loader = (
         lbfgs_train_loader if lbfgs_train_loader is not None else train_loader
     )
-    lbfgs_unlabeled = (
-        lbfgs_unlabeled_loader
-        if lbfgs_unlabeled_loader is not None
-        else unlabeled_loader
-    )
-    if lbfgs_callbacks is not None:
-        phase_two_callbacks: Sequence[Callback] = lbfgs_callbacks
-    elif lbfgs_train_loader is not None:
-        phase_two_callbacks = ()
-    else:
-        phase_two_callbacks = callbacks
     phase_two = UnifiedTrainer(
         session=session,
         accelerator=accelerator,
@@ -162,15 +122,13 @@ def run_two_phase(
         loss_fn=loss_fn,
         optimiser=lbfgs,
         scheduler=None,
-        config=lbfgs_config,
-        callbacks=phase_two_callbacks,
+        config=base_config,
+        callbacks=callbacks,
         start_epoch=two_phase.adam_epochs + 1,
     )
     session.info("--- Two-phase: L-BFGS fine-tuning ---")
     model = phase_two.fit(
-        lbfgs_loader,
-        val_loader=val_loader,
-        unlabeled_loader=lbfgs_unlabeled,
+        lbfgs_loader, val_loader=val_loader, epochs=two_phase.lbfgs_epochs
     )
 
     return model, _concat_histories(phase_one.history, phase_two.history)

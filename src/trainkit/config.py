@@ -9,10 +9,7 @@ from dataclasses import dataclass
 class TrainerConfig:
     """Settings for :class:`~trainkit.UnifiedTrainer`.
 
-    See README.md, Design notes: TrainerConfig.
-
     Attributes:
-        epochs: Maximum number of training epochs to run.
         print_freq: How often (in epochs) to log a progress line.
         patience: Number of epochs without validation improvement
             before early stopping triggers. ``None`` disables early
@@ -21,16 +18,15 @@ class TrainerConfig:
             (non-L-BFGS) optimiser steps. ``None`` disables clipping.
         restore_best: When ``True`` (the default) and a validation loader
             is used, the model returned by ``fit`` is rolled back to the
-            state that had the lowest validation loss. When ``False`` the
-            final-epoch state is returned instead, and the best epoch is
-            only recorded, not restored. Set ``False`` for fixed-budget
-            training where a plateaued validation loss (the folded
-            spectrum loss has a floor of the energy squared) would
-            otherwise freeze the model while the eigenvector is still
-            sharpening.
+            state that had the lowest validation loss, snapshotted at each
+            improvement. When ``False`` the final-epoch state is returned
+            instead, and the best epoch is only recorded, not restored. Set
+            ``False`` for fixed-budget training where a plateaued validation
+            loss (the folded spectrum loss has a floor of the energy
+            squared) would otherwise freeze the model while the eigenvector
+            is still sharpening.
     """
 
-    epochs: int = 3000
     print_freq: int = 500
     patience: int | None = None
     grad_clip_norm: float | None = 1.0
@@ -40,8 +36,6 @@ class TrainerConfig:
 @dataclass
 class TwoPhaseConfig:
     """Settings for the AdamW-then-L-BFGS schedule of ``run_two_phase``.
-
-    See README.md, Design notes: The two-phase schedule.
 
     Attributes:
         adam_epochs: Epochs of the AdamW warm-up phase. A cosine schedule

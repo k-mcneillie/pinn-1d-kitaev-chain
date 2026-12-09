@@ -65,6 +65,7 @@ fail_under = 80
 
 [tool.mypy]
 python_version = "3.12"
+mypy_path = "src:experiments/siren_lowest:experiments/siren_spectrum"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true

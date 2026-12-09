@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import torch
 
 from ..evaluation import OperatorCase
-from ..models import TwoScaleFNO1d
+from ..layers import Padding
+from ..models import ChainBranch, EdgeBranch, TwoScaleFNO1d
 from .defaults import N_HELD_OUT
 from .interface import OperatorPreset
 
@@ -24,21 +25,14 @@ TWO_SCALE_PROBE_CASES = (
 class TwoScaleFNO(OperatorPreset):
     """:class:`~operators.TwoScaleFNO1d` with both paths, or one for an ablation.
 
-    ``TwoScaleFNO(edge=False)`` is the chain path alone and
-    ``TwoScaleFNO(chain=False)`` the site path alone. See README.md, Design
-    notes: The presets.
+    ``TwoScaleFNO(edge=None)`` is the chain path alone and
+    ``TwoScaleFNO(chain=None)`` the site path alone.
 
     Attributes:
         width: Latent channels of each path.
         n_layers: Fourier blocks per path.
-        chain: Whether the chain-scale path is built.
-        edge: Whether the site-scale path is built.
-        chain_n_modes: Retained FFT bins of the chain path.
-        chain_padding_fraction: Chain-path padding, as a fraction of ``N``.
-        edge_n_modes: Wavenumber nodes of the site path.
-        edge_local_kernel: Local convolution width of the site path, or
-            ``None`` for none.
-        edge_padding: Site-path padding per side, in sites.
+        chain: The chain-scale path, or ``None`` to leave it out.
+        edge: The site-scale path, or ``None`` to leave it out.
         tie_reflection: Whether ``u = R v`` is imposed.
     """
 
@@ -46,13 +40,8 @@ class TwoScaleFNO(OperatorPreset):
     probe_cases: tuple[OperatorCase, ...] = TWO_SCALE_PROBE_CASES
     width: int = 48
     n_layers: int = 4
-    chain: bool = True
-    edge: bool = True
-    chain_n_modes: int = 16
-    chain_padding_fraction: float = 0.25
-    edge_n_modes: int = 13
-    edge_local_kernel: int | None = 3
-    edge_padding: int = 24
+    chain: ChainBranch | None = ChainBranch()
+    edge: EdgeBranch | None = EdgeBranch()
     tie_reflection: bool = True
 
     def build_operator(self) -> torch.nn.Module:
@@ -67,12 +56,7 @@ class TwoScaleFNO(OperatorPreset):
             n_layers=self.n_layers,
             chain=self.chain,
             edge=self.edge,
-            chain_n_modes=self.chain_n_modes,
-            chain_padding_fraction=self.chain_padding_fraction,
-            edge_n_modes=self.edge_n_modes,
-            edge_local_kernel=self.edge_local_kernel,
-            edge_padding=self.edge_padding,
-            represent=self.represent,
+            fold=self.fold,
             tie_reflection=self.tie_reflection,
         )
 
@@ -89,7 +73,7 @@ if __name__ == "__main__":
     preset = TwoScaleFNO(
         width=16,
         n_layers=2,
-        edge_padding=8,
+        edge=EdgeBranch(padding=Padding(0.0, 8)),
         probe_cases=(OperatorCase(12, 0.5),),
     )
     run = train(

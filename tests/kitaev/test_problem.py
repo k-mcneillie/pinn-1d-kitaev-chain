@@ -33,6 +33,18 @@ def test_transition_is_twice_the_hopping_magnitude() -> None:
     assert Problem(hopping=-0.75).transition == 1.5
 
 
+def test_transition_is_the_hamiltonians() -> None:
+    problem = Problem(hopping=-0.75)
+    assert problem.transition == problem.hamiltonian().transition
+
+
 def test_rejects_a_chain_without_a_bond() -> None:
     with pytest.raises(ValueError, match="n_sites"):
         Problem(n_sites=1)
+
+
+def test_the_probe_grid_is_240_points_over_the_study_range() -> None:
+    from kitaev import MU_GRID
+
+    assert MU_GRID.shape == (240,)
+    assert (MU_GRID[0], MU_GRID[-1]) == (-4.0, 4.0)

@@ -6,13 +6,11 @@ import torch
 
 from trainkit import Loss
 
-from .terms import _per_row_sq_norm, _rayleigh_terms
+from .terms import _functional_terms, _rayleigh_terms
 
 
 class ChiralOperatorFSMLoss(Loss):
     """Label-free chiral folded-spectrum loss over a family of chains.
-
-    See README.md, Design notes: ChiralOperatorFSMLoss.
 
     Attributes:
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -48,8 +46,7 @@ class ChiralOperatorFSMLoss(Loss):
         """
         del epoch
         u, v, h_v, ht_u, lam = _rayleigh_terms(model, batch[0], self.hopping)
-        loss_fsm = _per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)
-        loss_var = _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
+        loss_fsm, loss_var = _functional_terms(u, v, h_v, ht_u, lam)
         total = loss_fsm + loss_var
         return total, {
             "fsm": loss_fsm.detach(),
@@ -61,15 +58,24 @@ class ChiralOperatorFSMLoss(Loss):
 if __name__ == "__main__":
     from trainkit.sampling import SamplingRegion, stream
 
-    from ..models import ChiralFNO1d
+    from ..layers import Padding
+    from ..models import ChiralFNO1d, fold_from_negative
     from ..sampling import OperatorParamSampler
+    from ..spectral import IndexBasis
 
     torch.manual_seed(0)
     sampler = OperatorParamSampler(
-        [SamplingRegion(0.05, 4.0, 1.0)], [8, 12], (0.2, 0.8), labels=False
+        [SamplingRegion(0.05, 4.0, 1.0)], [8, 12], (0.2, 0.8)
     )
     batch = next(iter(stream(sampler, batch_size=16, steps_per_epoch=1)))
-    model = ChiralFNO1d(width=16, n_layers=2, n_modes=6)
+    model = ChiralFNO1d(
+        basis=IndexBasis(6),
+        padding=Padding(0.25, 8),
+        fold=fold_from_negative,
+        tie_reflection=False,
+        width=16,
+        n_layers=2,
+    )
     loss, metrics = ChiralOperatorFSMLoss()(model, batch, epoch=1)
     loss.backward()
     print(

@@ -16,10 +16,7 @@ from .interface import EigenpairPreset
 
 @dataclass(frozen=True, kw_only=True)
 class Structural(EigenpairPreset):
-    """``SirenPINNNambuFolded`` with ``NambuFSMLoss`` on the half domain.
-
-    See README.md, Design notes: The four presets.
-    """
+    """``SirenPINNNambuFolded`` with ``NambuFSMLoss`` on the half domain."""
 
     name: str = "structural_nambu"
     figures: FigureSpec = FigureSpec(
@@ -34,7 +31,7 @@ class Structural(EigenpairPreset):
         Returns:
             The untrained model, returning ``psi`` of shape ``(batch, 2N)``.
         """
-        return self._siren(SirenPINNNambuFolded, 2 * self.problem.n_sites)
+        return self._siren(SirenPINNNambuFolded)
 
     def build_loss(self, two_phase: TwoPhaseConfig) -> Loss:
         """Build the minimal Nambu folded-spectrum loss.

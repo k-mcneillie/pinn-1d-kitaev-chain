@@ -1,42 +1,22 @@
 r"""Full-SVD chiral PINN: the whole BdG spectrum and the individual Majoranas.
 
-Trains the ``ChiralSVD`` preset (``SirenPINNChiralFull`` + ``ChiralSVDLoss``)
-on the 1-D Kitaev chain (``N = 20``) and reports, per seed:
-
-- the shared lowest-pair columns of ``four_model_comparison.csv``
-  (``e_mae_{full,topological,trivial}``, ``subspace_infidelity_{mean,max}``,
-  ``edge_mae``, ``reflection_residual``, ``psi_norm``), computed through
-  ``ChiralFullToBdGAdapter`` with the same ``BdGEvaluationProbe``,
-  ``MU_GRID`` and Hamiltonian, so a row drops straight into that table; and
-- whole-spectrum columns only this model can produce:
-  ``spectrum_mae``, ``spectrum_mae_bulk``, ``spectrum_mae_nearzero``,
-  ``spectrum_max_abs`` and ``det_sign_agreement`` (fraction of the grid on
-  which the frame's ``sign(det h)`` matches the analytic value); then
-- after ``wall_seconds``, the run's environment from
-  ``trainkit.describe_environment``: ``torch``, ``numpy``, ``python``,
-  ``platform``, and the ``device`` and ``dtype`` the seed trained in.
-
-Per-seed figures: the ``2N`` predicted spectrum over exact diagonalisation,
-the reconstructed left/right Majorana densities across the topological
-phase, and the ``sign(det h)`` invariant with ``sigma_min(mu)``. With two or
-more seeds a frame-reproducibility panel contrasts the gauge-invariant
-per-triple density dispersion (expected ~0) with the gauge-dependent frame
-dispersion.
+Trains the ``ChiralSVD`` preset on the 20-site chain. Each seed reports the
+lowest-pair and full-spectrum errors, determinant-sign agreement, and the run
+environment. The figures show the spectrum, Majorana densities, and determinant
+sign. Runs with multiple seeds also compare density, raw frame, and sign-aligned
+frame dispersion.
 
     python experiments/siren_spectrum/chiral_svd_spectrum.py
     python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 1 2 \
         --epochs 3000
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
-        --gauge-weight 1e-3
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
-        --reweight-eps 1e-2
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --seeds 0 \
-        --curriculum-triples 2
     python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --sigma-source rayleigh --seeds 0
     python experiments/siren_spectrum/chiral_svd_spectrum.py \
+        --smoke --sigma-source signed_rayleigh
+    python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --sigma-source rayleigh --float64
-    python experiments/siren_spectrum/chiral_svd_spectrum.py --smoke
+    python experiments/siren_spectrum/chiral_svd_spectrum.py \
+        --preset chiral_svd_symmetrised --smoke
     python experiments/siren_spectrum/chiral_svd_spectrum.py \
         --figures-only results/logs/<session>
 """
@@ -44,25 +24,39 @@ dispersion.
 from __future__ import annotations
 
 import argparse
-import statistics
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
-from _figures import render_figures_only, save_frame_reproducibility, save_svd_figures
-from _metrics import (
-    lowest_pair_metrics,
-    physical_criteria,
-    spectrum_metrics,
-    write_rows,
+from _figures import (
+    PRESETS,
+    SIGMA_SOURCE_FILE,
+    render_figures_only,
+    save_frame_reproducibility,
+    save_svd_figures,
 )
+from _metrics import given, physical_criteria, spectrum_metrics, summarise
 from sesh import Session
 
 from analysis import save_figures
-from analysis.visualisation import add_journal_flag, style_dir, use_style
+from analysis.visualisation import (
+    add_journal_flag,
+    lowest_pair_metrics,
+    style_dir,
+    use_style,
+)
 from siren_lowest import BdGEvaluationProbe
-from siren_spectrum import ChiralSVD
-from trainkit import describe_environment, train
+from siren_spectrum import ChiralSVD, SigmaSource, SirenPINNChiralFull
+from trainkit import (
+    add_run_flags,
+    describe_environment,
+    open_session,
+    run_dtype,
+    save_checkpoint,
+    smoke_scope,
+    train,
+    write_csv,
+)
 from trainkit.preset import default_dtype
 
 
@@ -73,7 +67,7 @@ def train_one(
     *,
     dtype: torch.dtype = torch.float32,
     **overrides: Any,
-) -> tuple[dict[str, Any], torch.nn.Module]:
+) -> tuple[dict[str, Any], SirenPINNChiralFull]:
     """Train one seed and save its checkpoint and figures.
 
     Args:
@@ -86,11 +80,9 @@ def train_one(
     Returns:
         The seed's CSV row and the trained model.
     """
-    if dtype == torch.float64:
-        session.info("training in float64")
     epochs = overrides.get("adam_epochs", preset.two_phase.adam_epochs)
     session.info(
-        f"--- chiral_svd seed={seed} epochs={epochs} gauge={preset.gauge_weight} ---"
+        f"--- {preset.name} seed={seed} epochs={epochs} gauge={preset.gauge_weight} ---"
     )
     probe = BdGEvaluationProbe(
         preset.problem,
@@ -102,9 +94,9 @@ def train_one(
     run = train(
         preset, seed=seed, session=session, dtype=dtype, callbacks=[probe], **overrides
     )
-    trained, device = run.model, run.device
-    ckpt_dir = session.path("checkpoints", preset.name)
-    torch.save(trained.state_dict(), ckpt_dir / f"seed_{seed}.pt")
+    trained, device = cast(SirenPINNChiralFull, run.model), run.device
+    checkpoint = save_checkpoint(run, preset.name)
+    checkpoint.with_name(SIGMA_SOURCE_FILE).write_text(f"{preset.sigma_source.value}\n")
 
     # Score in the training dtype: not every helper takes its dtype from the model.
     with default_dtype(dtype):
@@ -112,24 +104,25 @@ def train_one(
         save_svd_figures(trained, fig_dir, preset, device)
 
         adapter = preset.adapt(trained).to(device)
-        reweight_eps = preset.reweight_eps
         row: dict[str, Any] = {
-            "model": "chiral_svd",
+            "model": preset.name,
             "seed": seed,
             "adam_epochs": run.two_phase.adam_epochs,
-            "sigma_source": preset.sigma_source,
+            "sigma_source": preset.sigma_source.value,
             "float64": dtype == torch.float64,
-            "gauge_weight": preset.gauge_weight,
-            "reweight_eps": reweight_eps if reweight_eps is not None else 0.0,
-            "curriculum_triples": preset.curriculum_triples,
+            "gauge_weight": preset.gauge_weight or 0.0,
+            "reweight_eps": preset.reweight_eps or 0.0,
+            "curriculum_triples": preset.curriculum_triples or 0,
         }
-        row.update(lowest_pair_metrics(run.history, adapter, str(device)))
+        row.update(
+            lowest_pair_metrics(adapter, preset.problem, preset.mu_grid, device=device)
+        )
         row.update(spectrum_metrics(run))
         row.update(physical_criteria(adapter, preset.mu_grid, device))
     row["wall_seconds"] = round(run.wall_seconds, 1)
     row.update(describe_environment(device, dtype))
     session.info(
-        f"[chiral_svd seed={seed}] E MAE full {row['e_mae_full']:.3e} | "
+        f"[{preset.name} seed={seed}] E MAE full {row['e_mae_full']:.3e} | "
         f"spectrum MAE {row['spectrum_mae']:.3e} "
         f"(bulk {row['spectrum_mae_bulk']:.3e}) | "
         f"topo infidelity {row['infidelity_topological']:.3e} | "
@@ -138,35 +131,6 @@ def train_one(
         f"det-sign agree {row['det_sign_agreement']:.3f}"
     )
     return row, trained
-
-
-def summarise(rows: list[dict[str, Any]]) -> str:
-    """Return the median over seeds of the headline columns as a table.
-
-    The physical near-zero criteria (topological subspace infidelity,
-    ``sigma_1 / sigma_2``, Majorana localisation) lead; the raw spectrum
-    MAE and its near-zero split follow as reference, since below the
-    finite-size splitting the latter measures precision rather than physics.
-
-    Args:
-        rows: One CSV row per seed.
-
-    Returns:
-        A two-line table: column names, then medians.
-    """
-    keys = (
-        "infidelity_topological",
-        "sigma_gap_ratio",
-        "majorana_localisation",
-        "det_sign_agreement",
-        "spectrum_mae_bulk",
-        "spectrum_mae",
-        "spectrum_mae_nearzero",
-        "e_mae_full",
-    )
-    head = "  ".join(f"{k:>22}" for k in keys)
-    cells = [f"{statistics.median(r[k] for r in rows):.3e}" for k in keys]
-    return head + "\n" + "  ".join(f"{c:>22}" for c in cells)
 
 
 def main() -> list[dict[str, Any]]:
@@ -181,49 +145,54 @@ def main() -> list[dict[str, Any]]:
         type=Path,
         default=None,
         metavar="SESSION_DIR",
-        help="skip training; re-render the custom figures from this session",
+        help="skip training; re-render every checkpoint-derived figure of this session",
+    )
+    parser.add_argument(
+        "--preset",
+        choices=tuple(PRESETS),
+        default="chiral_svd",
+        help="full SVD with a hard mu -> -mu fold (default) or the symmetrised one",
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
-    parser.add_argument("--epochs", type=int, default=3000)
     parser.add_argument(
-        "--sigma-source",
-        choices=("head", "rayleigh"),
-        default="head",
-        help="softplus head (default) or the Rayleigh readout |u_k^T h v_k|",
-    )
-    parser.add_argument(
-        "--float64",
-        action="store_true",
-        help="train in double precision (CPU only; raises the sigma_min floor)",
+        "--epochs",
+        type=int,
+        default=None,
+        help="AdamW epochs (default: the preset's)",
     )
     parser.add_argument(
         "--lbfgs-epochs",
         type=int,
-        default=300,
-        help="L-BFGS refinement epochs after AdamW (0 to skip; for fast pilots)",
+        default=None,
+        help="L-BFGS refinement epochs, 0 to skip (default: the preset's)",
     )
-    parser.add_argument("--gauge-weight", type=float, default=0.0)
+    parser.add_argument(
+        "--sigma-source",
+        type=SigmaSource,
+        choices=list(SigmaSource),
+        default=None,
+        metavar="{" + ",".join(s.value for s in SigmaSource) + "}",
+        help="softplus head, absolute Rayleigh or signed Rayleigh readout "
+        "(default: the preset's)",
+    )
+    parser.add_argument("--gauge-weight", type=float, default=None)
     parser.add_argument(
         "--reweight-eps",
         type=float,
         default=None,
         metavar="EPS",
-        help="per-column 1/max(sigma_k, EPS)^2 residual reweighting (default: off)",
+        help="per-column 1/(sigma_k^2 + EPS^2) residual reweighting (default: off)",
     )
     parser.add_argument(
         "--curriculum-triples",
         type=int,
-        default=0,
+        default=None,
         metavar="K",
-        help="down-weight the K smallest triples early in training (default: 0, off)",
+        help="down-weight the K smallest triples early in training (default: off)",
     )
-    parser.add_argument("--curriculum-hold", type=int, default=500)
-    parser.add_argument("--curriculum-ramp", type=int, default=1000)
-    parser.add_argument(
-        "--smoke",
-        action="store_true",
-        help="one seed, tiny budget, for an end-to-end shakedown",
-    )
+    parser.add_argument("--curriculum-hold", type=int, default=None)
+    parser.add_argument("--curriculum-ramp", type=int, default=None)
+    add_run_flags(parser)
     parser.add_argument("--out", type=Path, default=None)
     add_journal_flag(parser)
     args = parser.parse_args()
@@ -236,28 +205,24 @@ def main() -> list[dict[str, Any]]:
         print(f"re-rendered {len(written)} figures")
         return []
 
-    preset = ChiralSVD(
-        sigma_source=args.sigma_source,
-        gauge_weight=args.gauge_weight,
-        reweight_eps=args.reweight_eps,
-        curriculum_triples=args.curriculum_triples,
-        curriculum_hold=args.curriculum_hold,
-        curriculum_ramp=args.curriculum_ramp,
+    named = PRESETS[args.preset](
+        **given(
+            sigma_source=args.sigma_source,
+            gauge_weight=args.gauge_weight,
+            reweight_eps=args.reweight_eps,
+            curriculum_triples=args.curriculum_triples,
+            curriculum_hold=args.curriculum_hold,
+            curriculum_ramp=args.curriculum_ramp,
+        )
     )
-    # The smoke copy carries its own budget, curriculum schedule and probe interval.
-    budget = {"adam_epochs": args.epochs, "lbfgs_epochs": args.lbfgs_epochs}
-    if args.smoke:
-        preset, budget = preset.smoke(), {}
-    seeds = [0] if args.smoke else args.seeds
+    presets, seeds = smoke_scope({named.name: named}, args.seeds, smoke=args.smoke)
+    preset = presets[named.name]
+    budget = given(adam_epochs=args.epochs, lbfgs_epochs=args.lbfgs_epochs)
     epochs = budget.get("adam_epochs", preset.two_phase.adam_epochs)
-    dtype = torch.float64 if args.float64 else torch.float32
+    dtype = run_dtype(args.float64)
 
-    session = Session(
-        name="chiral-svd-spectrum",
-        output_root=Path(__file__).resolve().parents[2] / "results" / "logs",
-        enable_mlflow=False,
-    )
-    session.info(f"seeds={seeds} epochs={epochs} gauge_weight={args.gauge_weight}")
+    session = open_session("chiral-svd-spectrum", output_root=args.output_root)
+    session.info(f"seeds={seeds} epochs={epochs} gauge_weight={preset.gauge_weight}")
     session.log_params(
         {
             "t": preset.problem.hopping,
@@ -265,23 +230,25 @@ def main() -> list[dict[str, Any]]:
             "n_sites": preset.problem.n_sites,
             "seeds": seeds,
             "epochs": epochs,
-            "gauge_weight": args.gauge_weight,
-            "sigma_source": args.sigma_source,
+            "gauge_weight": preset.gauge_weight,
+            "preset": preset.name,
+            "sigma_source": preset.sigma_source.value,
             "float64": args.float64,
-            "reweight_eps": args.reweight_eps,
-            "curriculum_triples": args.curriculum_triples,
+            "reweight_eps": preset.reweight_eps,
+            "curriculum_triples": preset.curriculum_triples,
+            "smoke": args.smoke,
         }
     )
 
     rows: list[dict[str, Any]] = []
-    models: list[torch.nn.Module] = []
+    models: list[SirenPINNChiralFull] = []
     for seed in seeds:
         row, model = train_one(preset, seed, session, dtype=dtype, **budget)
         rows.append(row)
         models.append(model)
 
     out = args.out or (session.path() / "chiral_svd_spectrum.csv")
-    write_rows(rows, out)
+    write_csv(rows, out)
     session.info(f"wrote {out}")
 
     if len(rows) >= 2:

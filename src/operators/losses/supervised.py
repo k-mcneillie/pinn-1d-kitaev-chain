@@ -6,13 +6,11 @@ import torch
 
 from trainkit import Loss
 
-from .terms import _per_row_sq_norm, _rayleigh_terms, _sign_free_sq
+from .terms import _functional_terms, _rayleigh_terms, sign_free_sq
 
 
 class ChiralOperatorSupervisedLoss(Loss):
     """Supervised baseline: distance to the exact singular pair.
-
-    See README.md, Design notes: ChiralOperatorSupervisedLoss.
 
     Attributes:
         hopping: Nearest-neighbour hopping amplitude, ``t``.
@@ -56,13 +54,12 @@ class ChiralOperatorSupervisedLoss(Loss):
         u, v, h_v, ht_u, lam = _rayleigh_terms(model, params, self.hopping)
         n_sites = u.shape[1]
         u_star, v_star = psi[:, :n_sites], psi[:, n_sites:]
-        loss = _sign_free_sq(u, u_star).mean() + _sign_free_sq(v, v_star).mean()
+        loss = sign_free_sq(u, u_star).mean() + sign_free_sq(v, v_star).mean()
+        loss_fsm, loss_var = _functional_terms(u, v, h_v, ht_u, lam)
         metrics: dict[str, torch.Tensor | float] = {
             "data": loss.detach(),
-            "fsm": (_per_row_sq_norm(h_v) + _per_row_sq_norm(ht_u)).detach(),
-            "var": (
-                _per_row_sq_norm(h_v - lam * u) + _per_row_sq_norm(ht_u - lam * v)
-            ).detach(),
+            "fsm": loss_fsm.detach(),
+            "var": loss_var.detach(),
             "lam_mean": lam.abs().mean().detach(),
         }
         metrics["sigma_mae"] = (lam.abs() - energy).abs().mean().detach()
@@ -72,15 +69,27 @@ class ChiralOperatorSupervisedLoss(Loss):
 if __name__ == "__main__":
     from trainkit.sampling import SamplingRegion, stream
 
-    from ..models import ChiralFNO1d
+    from ..layers import Padding
+    from ..models import ChiralFNO1d, fold_from_negative
     from ..sampling import OperatorParamSampler
+    from ..spectral import IndexBasis
 
     torch.manual_seed(0)
     sampler = OperatorParamSampler(
-        [SamplingRegion(0.05, 4.0, 1.0)], [8, 12], (0.2, 0.8), labels=True
+        [SamplingRegion(0.05, 4.0, 1.0)],
+        [8, 12],
+        (0.2, 0.8),
+        label_pool_size=64,
     )
     batch = next(iter(stream(sampler, batch_size=16, steps_per_epoch=1)))
-    model = ChiralFNO1d(width=16, n_layers=2, n_modes=6)
+    model = ChiralFNO1d(
+        basis=IndexBasis(6),
+        padding=Padding(0.25, 8),
+        fold=fold_from_negative,
+        tie_reflection=False,
+        width=16,
+        n_layers=2,
+    )
     loss, metrics = ChiralOperatorSupervisedLoss()(model, batch, epoch=1)
     loss.backward()
     print(

@@ -2,54 +2,23 @@
 
 from __future__ import annotations
 
-import math
-from typing import Literal
-
 import torch
 from torch import nn
 
-from ..layers import FNOStack1d
+from ..layers import FNOStack1d, Padding
 from ..params import split_params
+from ..spectral import ModeBasis
 from .fields import _end_channels, _grid_channel, _pair_from_output, _scalar_channels
-from .fold import Representation, apply_mu_fold
-
-_LEGACY_FNO_PARTS = ("lifting", "blocks", "projection")
-
-
-def _rename_legacy_fno_keys(
-    module: nn.Module,
-    state_dict: dict[str, torch.Tensor],
-    prefix: str,
-    *args: object,
-) -> None:
-    """Load-state-dict pre-hook: map the pre-:class:`FNOStack1d` key layout.
-
-    :class:`ChiralFNO1d` once held its lift, blocks and projection directly
-    (``lifting.*``, ``blocks.*``, ``projection.*``); they now sit in
-    ``stack``. Checkpoints saved before the change load unchanged.
-    """
-    del module, args
-    for key in list(state_dict):
-        local = key[len(prefix) :]
-        if key.startswith(prefix) and local.split(".")[0] in _LEGACY_FNO_PARTS:
-            state_dict[f"{prefix}stack.{local}"] = state_dict.pop(key)
+from .fold import MuFold
 
 
 class ChiralFNO1d(nn.Module):
     """Fourier neural operator on the chain's site axis, ``-> (u, v)``.
 
-    See README.md, Design notes: ChiralFNO1d.
-
     Attributes:
-        width: Latent channel width.
-        n_modes: Stored spectral weights per channel pair: retained bins for
-            the index basis, wavenumber nodes on ``[0, pi]`` for the
-            wavenumber basis.
-        mode_basis: ``"index"`` or ``"wavenumber"``.
-        represent: Half of the ``mu`` axis the network represents.
+        fold: Maps the network's pair to ``mu`` (the half of the ``mu`` axis
+            the network represents).
         grid_embedding: Whether the grid coordinate is an input channel.
-        padding_fraction: Padding per side as a fraction of ``N``.
-        min_padding: Lower bound on the padding per side, in sites.
         mu_scale: Divides ``|mu|``.
         tie_reflection: Whether ``u = R v`` is imposed (one output channel).
         stack: The FNO body.
@@ -58,28 +27,30 @@ class ChiralFNO1d(nn.Module):
     def __init__(
         self,
         *,
+        basis: ModeBasis,
+        padding: Padding,
+        fold: MuFold,
+        tie_reflection: bool,
         width: int = 64,
         n_layers: int = 4,
-        n_modes: int = 16,
         local_kernel: int | None = 3,
         grid_embedding: bool = True,
         lifting_ratio: float = 2.0,
         projection_ratio: float = 2.0,
         channel_mlp_expansion: float = 0.5,
-        padding_fraction: float = 0.25,
-        min_padding: int = 8,
         mu_scale: float = 4.0,
-        mode_basis: Literal["index", "wavenumber"] = "index",
-        represent: Representation = "positive",
-        tie_reflection: bool = False,
     ) -> None:
         """Initialise the lift, the Fourier blocks and the projection.
 
         Args:
+            basis: Weight basis of every spectral convolution, which fixes the
+                stored modes per block.
+            padding: Rule for the zero padding per side.
+            fold: Maps the network's pair to ``mu``; see
+                :mod:`operators.models.fold`.
+            tie_reflection: Predict ``v`` only and set ``u = R v``.
             width: Latent channel width.
             n_layers: Number of Fourier blocks.
-            n_modes: Stored spectral weights per block (see the class
-                attributes).
             local_kernel: Kernel size of the local path, or ``None`` for the
                 plain FNO block.
             grid_embedding: Append the grid coordinate as an input channel.
@@ -88,23 +59,11 @@ class ChiralFNO1d(nn.Module):
                 ``width``.
             channel_mlp_expansion: Per-block channel-MLP width as a fraction
                 of ``width``.
-            padding_fraction: Padding per side as a fraction of ``N``.
-            min_padding: Minimum padding per side, in sites.
             mu_scale: Divides ``|mu|``; ``4.0`` matches ``mu`` in ``[0, 4t]``.
-            mode_basis: Weight basis of every spectral convolution.
-            represent: ``"positive"`` or ``"negative"``; see the module
-                docstring.
-            tie_reflection: Predict ``v`` only and set ``u = R v`` (see the
-                module docstring).
         """
         super().__init__()
-        self.width = width
-        self.mode_basis = mode_basis
-        self.represent: Representation = represent
-        self.n_modes = n_modes
+        self.fold = fold
         self.grid_embedding = grid_embedding
-        self.padding_fraction = padding_fraction
-        self.min_padding = min_padding
         self.mu_scale = mu_scale
         self.tie_reflection = tie_reflection
         self.stack = FNOStack1d(
@@ -112,25 +71,13 @@ class ChiralFNO1d(nn.Module):
             1 if tie_reflection else 2,
             width=width,
             n_layers=n_layers,
-            n_modes=n_modes,
+            basis=basis,
             local_kernel=local_kernel,
-            mode_basis=mode_basis,
+            padding=padding,
             lifting_ratio=lifting_ratio,
             projection_ratio=projection_ratio,
             channel_mlp_expansion=channel_mlp_expansion,
         )
-        self.register_load_state_dict_pre_hook(_rename_legacy_fno_keys)
-
-    def padding(self, n_sites: int) -> int:
-        """Return the zero padding per side for a chain of ``n_sites`` sites.
-
-        Args:
-            n_sites: Chain length ``N``.
-
-        Returns:
-            The padding, in sites.
-        """
-        return max(math.ceil(self.padding_fraction * n_sites), self.min_padding)
 
     def input_field(
         self, mu: torch.Tensor, pairing: torch.Tensor, n_sites: int
@@ -162,16 +109,25 @@ class ChiralFNO1d(nn.Module):
             ``(u, v)``, each of shape ``(batch_size, N)`` and unit norm.
         """
         mu, pairing, n_sites = split_params(params)
-        out = self.stack(self.input_field(mu, pairing, n_sites), self.padding(n_sites))
+        out = self.stack(self.input_field(mu, pairing, n_sites))
         u, v = _pair_from_output(out, tie_reflection=self.tie_reflection)
-        return apply_mu_fold(mu, u, v, represent=self.represent)
+        return self.fold(mu, u, v)
 
 
 if __name__ == "__main__":
     from ..params import make_params
+    from ..spectral import IndexBasis
+    from .fold import fold_from_negative
 
     torch.manual_seed(0)
-    model = ChiralFNO1d(width=16, n_layers=2, n_modes=6)
+    model = ChiralFNO1d(
+        basis=IndexBasis(6),
+        padding=Padding(0.25, 8),
+        fold=fold_from_negative,
+        tie_reflection=False,
+        width=16,
+        n_layers=2,
+    )
     mu = torch.linspace(0.05, 4.0, 5).unsqueeze(-1)
     for n_sites in (8, 13):  # one network, any chain length
         with torch.no_grad():

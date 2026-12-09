@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
 
-from kitaev.analytical import (
-    edge_sites,
-)
+
+def shared_transition(transitions: Iterable[float]) -> float:
+    """Return the one topological transition a set of results shares.
+
+    Args:
+        transitions: The ``transition`` of each result drawn together.
+
+    Returns:
+        The common value.
+
+    Raises:
+        ValueError: If the values differ, or there are none.
+    """
+    unique = set(transitions)
+    if len(unique) != 1:
+        raise ValueError(f"results must share one transition, got {sorted(unique)}")
+    return unique.pop()
 
 
 @dataclass
@@ -32,17 +46,11 @@ class WavefunctionSweep:
             projector diagonal of ``span{psi, Xi psi}`` halved, in the
             topological phase).
         hole_pred: Model hole-sector density, same convention.
-        manifold_density: Optional gauge-invariant near-zero manifold
-            density ``rho(n) = |psi_+(n)|^2 + |psi_-(n)|^2`` (un-halved)
-            split into ``[particle, hole]`` halves, shape
-            ``(len(probe_mus), 2, n_sites)``. Rows for trivial-phase mu
-            values (where the ``+-lambda_1`` pair is not degenerate) are
-            ``np.nan``. ``None`` when the sweep did not compute it (see
-            :func:`sweep_wavefunction_grid`).
+        transition: The topological transition, ``|mu| = 2t``.
         branch: Optional per-mu record of whether the raw model eigenvector
             was kept (``"keep"``) or particle/hole-swapped (``"Xi-flip"``)
-            to align its branch with the reference, one entry per probe mu.
-            ``None`` when no branch alignment was applied.
+            onto the non-negative Rayleigh-quotient branch, one entry per probe mu.
+            ``None`` when no branch rule was applied.
     """
 
     probe_mus: Sequence[float]
@@ -51,7 +59,7 @@ class WavefunctionSweep:
     hole_exact: npt.NDArray[np.float64]
     particle_pred: npt.NDArray[np.float64]
     hole_pred: npt.NDArray[np.float64]
-    manifold_density: npt.NDArray[np.float64] | None = None
+    transition: float
     branch: list[str] | None = None
 
 
@@ -66,11 +74,9 @@ class SpectralSweep:
     Attributes:
         mu: The mu grid swept over, shape ``(n_points,)``.
         energy_exact: Exact lowest non-negative eigenvalue at each mu.
-        energy_pred_signed: Model energy at each mu, sign as returned by the
-            adapter (a model without a resolved ``+-E`` branch may return
-            either sign).
-        energy_pred: ``|energy_pred_signed|`` -- ``E`` and ``-E`` are the
-            same physical state, so this is what the error is measured on.
+        energy_pred: ``|E|`` of the model energy at each mu -- ``E`` and
+            ``-E`` are the same physical state, so this is what the error
+            is measured on.
         abs_error: ``|energy_pred - energy_exact|`` at each mu.
         edge_weight_exact: Exact combined (particle + hole) weight on the
             outermost ``n_edge_sites`` sites of each end.
@@ -81,13 +87,12 @@ class SpectralSweep:
             smallest ``|E|`` -- the eigenvector-accuracy measure that stays
             well defined where the ``+-lambda_1`` pair is degenerate; in
             ``[0, 1]``.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
         n_edge_sites: Sites counted at each end for the edge weight.
     """
 
     mu: npt.NDArray[np.float64]
     energy_exact: npt.NDArray[np.float64]
-    energy_pred_signed: npt.NDArray[np.float64]
     energy_pred: npt.NDArray[np.float64]
     abs_error: npt.NDArray[np.float64]
     edge_weight_exact: npt.NDArray[np.float64]
@@ -101,13 +106,11 @@ class SpectralSweep:
 class LowSpectrumSweep:
     """The lowest few distinct exact levels ``sigma_k(mu)`` across a mu grid.
 
-    See README.md, Design notes: LowSpectrumSweep.
-
     Attributes:
         mu: The mu grid swept over, shape ``(n_points,)``.
         levels: The ``n_levels`` smallest ``sigma_k`` at each mu,
             ascending, shape ``(n_points, n_levels)``.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu: npt.NDArray[np.float64]
@@ -118,8 +121,6 @@ class LowSpectrumSweep:
 @dataclass
 class ModelErrorBand:
     """One model's ``|E_pred - E_exact|(mu)`` reduced over its seeds.
-
-    See README.md, Design notes: ModelErrorBand.
 
     Attributes:
         label: Short model name for legends and bar ticks.
@@ -132,7 +133,7 @@ class ModelErrorBand:
             2t``.
         mae_topological: Per-seed mean absolute energy error over ``|mu| <
             2t``.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
         n_seeds: Number of seeds the band was built from.
     """
 
@@ -158,28 +159,29 @@ class MuReflectionSweep:
         max_abs_diff: ``max |energy_pos - energy_neg|`` -- zero when
             evenness in ``mu`` is structural, small but non-zero when it is
             only learned.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu_half: npt.NDArray[np.float64]
     energy_pos: npt.NDArray[np.float64]
     energy_neg: npt.NDArray[np.float64]
     max_abs_diff: float
+    transition: float
 
 
 @dataclass
 class SeedDensitySweep:
     """Per-seed site densities of one model over a dense ``mu`` grid, two ways.
 
-    See README.md, Design notes: SeedDensitySweep.
-
     Attributes:
         mu: The chemical-potential grid, shape ``(n_mu,)``.
         sites: Physical site indices, shape ``(n_sites,)``.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
         model_label: Name of the model these seeds belong to.
         n_seeds: Number of seeds stacked.
         raw_particle: Raw particle-sector density per seed, shape
-            ``(n_seeds, n_mu, n_sites)``.
+            ``(n_seeds, n_mu, n_sites)``. Trivial-phase rows keep the
+            branch with a non-negative Rayleigh quotient.
         raw_hole: Raw hole-sector counterpart, same shape.
         raw_particle_exact: Reference raw particle density, shape
             ``(n_mu, n_sites)`` -- the single lowest non-negative ``eigh``
@@ -226,39 +228,59 @@ class SeedDensitySweep:
         """
         return (self.pair_particle + self.pair_hole).std(axis=0)
 
-    def edge_weight(
-        self, which: str, *, n_edge_sites: int = 2, end: str = "both"
-    ) -> npt.NDArray[np.float64]:
-        """Return the per-seed edge weight against ``mu``.
-
-        See README.md, Design notes: SeedDensitySweep.edge_weight.
+    def raw_left_weight(self, n_edge_sites: int = 2) -> npt.NDArray[np.float64]:
+        """Return the per-seed left-end weight of the raw densities against ``mu``.
 
         Args:
-            which: ``"raw"`` for the raw densities, ``"pair"`` for the
-                gauge-invariant pair densities.
-            n_edge_sites: Number of outermost sites counted at each end.
-            end: ``"both"``, ``"left"`` or ``"right"``.
+            n_edge_sites: Number of leftmost sites counted.
 
         Returns:
-            The total density on the chosen edge sites, shape
+            The total raw density on the leftmost sites, shape
             ``(n_seeds, n_mu)``.
-
-        Raises:
-            ValueError: If ``which`` or ``end`` is not one of the values above.
         """
-        n_sites = len(self.sites)
-        if end == "both":
-            cols = edge_sites(n_sites, n_edge_sites)
-        elif end == "left":
-            cols = np.arange(n_edge_sites)
-        elif end == "right":
-            cols = np.arange(n_sites - n_edge_sites, n_sites)
-        else:  # pragma: no cover - guard
-            raise ValueError(f"end must be 'both', 'left' or 'right', got {end!r}")
-        if which == "raw":
-            p, h = self.raw_particle, self.raw_hole
-        elif which == "pair":
-            p, h = self.pair_particle, self.pair_hole
-        else:  # pragma: no cover - guard
-            raise ValueError(f"which must be 'raw' or 'pair', got {which!r}")
-        return p[:, :, cols].sum(axis=2) + h[:, :, cols].sum(axis=2)
+        return _left_weight(self.raw_particle, self.raw_hole, n_edge_sites)
+
+    def pair_left_weight(self, n_edge_sites: int = 2) -> npt.NDArray[np.float64]:
+        """Return the per-seed left-end weight of the pair densities against ``mu``.
+
+        Args:
+            n_edge_sites: Number of leftmost sites counted.
+
+        Returns:
+            The total gauge-invariant pair density on the leftmost sites,
+            shape ``(n_seeds, n_mu)``.
+        """
+        return _left_weight(self.pair_particle, self.pair_hole, n_edge_sites)
+
+    def pair_left_weight_exact(self, n_edge_sites: int = 2) -> npt.NDArray[np.float64]:
+        """Return the exact left-end weight of the pair density against ``mu``.
+
+        Args:
+            n_edge_sites: Number of leftmost sites counted.
+
+        Returns:
+            The exact gauge-invariant pair density summed over the leftmost
+            sites, shape ``(n_mu,)``.
+        """
+        return _left_weight(
+            self.pair_particle_exact, self.pair_hole_exact, n_edge_sites
+        )
+
+
+def _left_weight(
+    particle: npt.NDArray[np.float64],
+    hole: npt.NDArray[np.float64],
+    n_edge_sites: int,
+) -> npt.NDArray[np.float64]:
+    """Sum two ``(..., n_sites)`` densities over the leftmost sites.
+
+    Args:
+        particle: The particle-sector densities.
+        hole: The hole-sector densities.
+        n_edge_sites: Number of leftmost sites counted.
+
+    Returns:
+        The summed density, shape ``(...)``.
+    """
+    cols = np.arange(n_edge_sites)
+    return particle[..., cols].sum(axis=-1) + hole[..., cols].sum(axis=-1)

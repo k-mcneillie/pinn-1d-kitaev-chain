@@ -12,10 +12,10 @@ import numpy.typing as npt
 import torch
 from matplotlib.animation import FuncAnimation
 
-from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
+from kitaev import RESIDUAL_TERMS, Basis, EigenpairModel, Problem, pointwise_residual
 from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
-from ..evaluation import model_dtype
+from ..evaluation import model_dtype, positive_branch, predict_eigenpair
 from ..style import (
     INK,
     SERIES_COLOURS,
@@ -24,30 +24,22 @@ from ..style import (
 )
 from .common import _finish, _HouseAnimation, _in_house_style, _subplots
 
-_VALID_BASES = ("nambu", "chiral")
-
 
 @dataclass(frozen=True)
 class MovieModel:
-    """One model's two handles for the wavefunction movie.
+    """One model of the wavefunction movie.
 
     Attributes:
         label: Short name for the legend.
         adapter: A model or adapter returning ``(E, psi)`` with ``psi`` a
-            ``(batch, 2N)`` Nambu-basis vector -- drives the density
-            panel.
-        residual_model: The raw model in its own basis (``psi`` for a
-            Nambu model, ``(u, v)`` for a chiral one) -- drives the
-            pointwise residual. For an ``(E, psi)`` model wrap it so
-            ``forward`` returns only ``psi`` (see
-            :func:`analysis.xai.loading.psi_only`).
-        basis: ``"nambu"`` or ``"chiral"``, selects the residual function.
+            ``(batch, 2N)`` Nambu-basis vector; it drives the density panel
+            and the pointwise residual.
+        basis: The basis the residual is expressed in.
     """
 
     label: str
-    adapter: torch.nn.Module
-    residual_model: torch.nn.Module
-    basis: str
+    adapter: EigenpairModel
+    basis: Basis
 
 
 @dataclass
@@ -71,29 +63,44 @@ class WavefunctionMovie:
         hole: Per-model predicted hole-sector density, same shape each.
         residuals: Per-model pointwise physics residual at each frame,
             shape ``(n_frames,)`` each.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu_frames: npt.NDArray[np.float64]
     particle_exact: npt.NDArray[np.float64]
     hole_exact: npt.NDArray[np.float64]
+    transition: float
     particle: dict[str, npt.NDArray[np.float64]] = field(default_factory=dict)
     hole: dict[str, npt.NDArray[np.float64]] = field(default_factory=dict)
     residuals: dict[str, npt.NDArray[np.float64]] = field(default_factory=dict)
-    transition: float = 4.0
 
 
 def _sector_densities(
-    psi: npt.NDArray[np.float64], n_sites: int
+    psi: npt.NDArray[np.floating[Any]],
+    hamiltonian: KitaevChainHamiltonian,
+    mu_frames: npt.NDArray[np.float64],
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """``(particle, hole)`` site densities of a unit-normalised ``(B, 2N)`` psi.
+    """``(particle, hole)`` site densities of unit-norm ``(B, 2N)`` vectors.
+
+    Each row takes the trivial-phase branch of :func:`positive_branch`,
+    chosen from the Hamiltonian alone.
+
+    Args:
+        psi: Unit-norm predicted eigenvectors, shape ``(B, 2N)``.
+        hamiltonian: The Hamiltonian the models were trained against.
+        mu_frames: The chemical potential of each row, shape ``(B,)``.
 
     Returns:
         Two arrays of shape ``(B, N)``.
     """
-    norm = np.linalg.norm(psi, axis=1, keepdims=True)
-    unit = psi / np.clip(norm, 1e-12, None)
-    return unit[:, :n_sites] ** 2, unit[:, n_sites:] ** 2
+    n_sites = hamiltonian.n_sites
+    branched = np.stack(
+        [
+            positive_branch(row, hamiltonian, float(mu))[0]
+            for row, mu in zip(psi, mu_frames, strict=True)
+        ]
+    )
+    return branched[:, :n_sites] ** 2, branched[:, n_sites:] ** 2
 
 
 def build_wavefunction_movie(
@@ -113,17 +120,7 @@ def build_wavefunction_movie(
 
     Returns:
         The populated :class:`WavefunctionMovie`.
-
-    Raises:
-        ValueError: If any model carries an unknown ``basis``.
     """
-    for model in models:
-        if model.basis not in _VALID_BASES:
-            raise ValueError(
-                f"{model.label!r} basis must be one of {_VALID_BASES}, "
-                f"got {model.basis!r}"
-            )
-
     mu_frames = np.asarray(mu_frames, dtype=float)
     n_sites = hamiltonian.n_sites
     problem = Problem(n_sites, hamiltonian.hopping, hamiltonian.pairing)
@@ -139,19 +136,15 @@ def build_wavefunction_movie(
     residuals: dict[str, npt.NDArray[np.float64]] = {}
     for model in models:
         model.adapter.to(device).eval()
-        model.residual_model.to(device).eval()
         mu_tensor = torch.tensor(
             mu_frames[:, None], dtype=model_dtype(model.adapter), device=device
         )
+        psi_pred = predict_eigenpair(model.adapter, mu_frames, device=device)[1]
         with torch.no_grad():
-            psi_pred = model.adapter(mu_tensor)[1].detach().cpu().numpy()
-            residual_fn = (
-                chiral_pointwise_residual
-                if model.basis == "chiral"
-                else nambu_pointwise_residual
+            residual = RESIDUAL_TERMS[model.basis] * pointwise_residual(
+                model.adapter, mu_tensor, problem
             )
-            residual = residual_fn(model.residual_model, mu_tensor, problem)
-        p_density, h_density = _sector_densities(psi_pred, n_sites)
+        p_density, h_density = _sector_densities(psi_pred, hamiltonian, mu_frames)
         particle[model.label] = p_density
         hole[model.label] = h_density
         residuals[model.label] = residual.detach().cpu().numpy()
@@ -160,10 +153,10 @@ def build_wavefunction_movie(
         mu_frames=mu_frames,
         particle_exact=particle_exact,
         hole_exact=hole_exact,
+        transition=problem.transition,
         particle=particle,
         hole=hole,
         residuals=residuals,
-        transition=problem.transition,
     )
 
 
@@ -171,7 +164,6 @@ def build_wavefunction_movie(
 def animate_wavefunction_residual(
     movie: WavefunctionMovie,
     *,
-    hopping: float,
     fps: int = 15,
     dpi: int | None = None,
     save_path: str | Path | None = None,
@@ -186,7 +178,6 @@ def animate_wavefunction_residual(
 
     Args:
         movie: The result of :func:`build_wavefunction_movie`.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         fps: Frames per second, used when saving.
         dpi: Figure dpi. Leave ``None`` for the house default; pass ~72
             to shrink an inline ``to_jshtml`` embed.
@@ -239,7 +230,10 @@ def animate_wavefunction_residual(
     ax_p.legend(loc="upper right", fontsize=7, ncol=2, framealpha=0.9)
 
     mu_max = float(np.abs(movie.mu_frames).max())
-    mark_transition(ax_r, hopping=hopping, mu_max=mu_max, two_sided=True)
+    two_sided = bool(movie.mu_frames.min() < 0)
+    mark_transition(
+        ax_r, transition=movie.transition, mu_max=mu_max, two_sided=two_sided
+    )
     for i, label in enumerate(labels):
         ax_r.plot(
             movie.mu_frames,

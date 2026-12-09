@@ -1,4 +1,4 @@
-"""The lowest-eigenpair SIREN models' training losses. See siren_lowest/README.md."""
+"""The lowest-eigenpair SIREN models' training losses."""
 
 from __future__ import annotations
 

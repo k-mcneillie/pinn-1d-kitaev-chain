@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev import FigureSpec, Problem
+from kitaev import MU_GRID, FigureSpec, Problem
 from trainkit import (
     Callback,
     LoaderConfig,
@@ -19,10 +19,12 @@ from trainkit import (
     TrainerConfig,
     TwoPhaseConfig,
 )
-from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
+from trainkit.preset import collocation_loaders
+from trainkit.sampling import MuSampler, SamplingRegion
 
 from ..loss import ChiralSVDLoss
 from ..probes import SpectrumEvaluationProbe
+from ..sigma_source import SigmaSource
 from ..siren_chiral_full import ChiralFullToBdGAdapter, SirenPINNChiralFull
 
 if TYPE_CHECKING:
@@ -35,19 +37,19 @@ SVD_REGIONS = (
     SamplingRegion(low=1.7, high=2.6, weight=1.5),
     SamplingRegion(low=2.0, high=4.0, weight=0.5),
 )
-#: The ``mu`` grid both probes and the figures evaluate on.
-MU_GRID = np.linspace(-4.0, 4.0, 240)
 
 
 def svd_trainer() -> TrainerConfig:
-    """Return the full-SVD run's trainer settings: fixed budget, best state restored.
+    """Return the full-SVD run's trainer settings: fixed budget, final state kept.
 
     Returns:
         A :class:`~trainkit.TrainerConfig` with no early stopping, gradient
         clipping at norm 1, a log line every 2000 epochs and
-        ``restore_best=True``.
+        ``restore_best=False``.
     """
-    return TrainerConfig(print_freq=2000, patience=None, grad_clip_norm=1.0)
+    return TrainerConfig(
+        print_freq=2000, patience=None, grad_clip_norm=1.0, restore_best=False
+    )
 
 
 def svd_two_phase() -> TwoPhaseConfig:
@@ -73,8 +75,7 @@ def svd_two_phase() -> TwoPhaseConfig:
 class ChiralSVD(Preset):
     """``SirenPINNChiralFull`` with ``ChiralSVDLoss`` on ``[0.05 t, 4 t]``.
 
-    ``problem`` is the one positional field. See README.md, Design notes:
-    ChiralSVD.
+    ``problem`` is the one positional field.
 
     Attributes:
         cpu_only: Class attribute; ``True`` when MPS is the only GPU, since
@@ -87,11 +88,11 @@ class ChiralSVD(Preset):
         hidden_features: Width of each hidden SIREN layer.
         hidden_layers: Number of hidden SIREN layers after the first.
         input_scale: Factor the SIREN divides ``|mu|`` by before its first layer.
-        sigma_source: The model's singular-value readout, ``"head"`` or
-            ``"rayleigh"``.
-        gauge_weight: Weight of the loss's frame-smoothness term.
+        sigma_source: The model's singular-value readout.
+        gauge_weight: Weight of the loss's frame-smoothness term, or ``None``.
         reweight_eps: Floor of the loss's per-column reweighting, or ``None``.
-        curriculum_triples: Smallest triples under the loss's curriculum.
+        curriculum_triples: Smallest triples under the loss's curriculum, or
+            ``None``.
         curriculum_hold: Epochs the curriculum weight is held.
         curriculum_ramp: Epochs the curriculum weight ramps over.
     """
@@ -106,7 +107,7 @@ class ChiralSVD(Preset):
         plot_label="chiral full SVD",
         component_keys=("svd",),
         structural_fold=True,
-        fsm_floor_factor=0.0,
+        has_fsm_floor=False,
         basis="chiral",
     )
     regions: tuple[SamplingRegion, ...] = SVD_REGIONS
@@ -117,10 +118,10 @@ class ChiralSVD(Preset):
     hidden_features: int = 64
     hidden_layers: int = 2
     input_scale: float = 4.0
-    sigma_source: Literal["head", "rayleigh"] = "head"
-    gauge_weight: float = 0.0
+    sigma_source: SigmaSource = SigmaSource.HEAD
+    gauge_weight: float | None = None
     reweight_eps: float | None = None
-    curriculum_triples: int = 0
+    curriculum_triples: int | None = None
     curriculum_hold: int = 500
     curriculum_ramp: int = 1000
     trainer: TrainerConfig = field(default_factory=svd_trainer)
@@ -169,23 +170,7 @@ class ChiralSVD(Preset):
         Returns:
             Label-free loaders yielding ``(mu,)``, ``mu`` of shape ``(rows, 1)``.
         """
-        return Loaders(
-            train=stream(
-                MuSampler(self.regions),
-                batch_size=config.batch_size,
-                steps_per_epoch=config.steps_per_epoch,
-            ),
-            val=frozen(
-                MuSampler(self.regions),
-                total_samples=config.val_size,
-                batch_size=config.val_size,
-            ),
-            lbfgs_train=frozen(
-                MuSampler(self.regions),
-                total_samples=config.lbfgs_size,
-                batch_size=config.lbfgs_size,
-            ),
-        )
+        return collocation_loaders(MuSampler(self.regions), config)
 
     def build_callbacks(self, session: Session) -> list[Callback]:
         """Build the probe that scores the whole ``2N`` spectrum on ``mu_grid``.

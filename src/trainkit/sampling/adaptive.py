@@ -20,7 +20,7 @@ class AdaptiveSampler(Sampler, Callback):
 
     Draws from ``regions`` alone until the first refinement. A trainer
     callback as well as a sampler: pass it to the loader and to
-    ``callbacks=[...]``. See README.md, Design notes: AdaptiveSampler.
+    ``callbacks=[...]``.
 
     Attributes:
         base: Sampler over ``regions``: the background distribution and the
@@ -43,8 +43,8 @@ class AdaptiveSampler(Sampler, Callback):
         Args:
             regions: Weighted intervals of the background mixture.
             residual_fn: Pointwise residual scored on the candidate pool, for
-                example ``functools.partial(chiral_pointwise_residual,
-                problem=problem)``.
+                example a function that adapts the model to ``(E, psi)`` and
+                calls ``kitaev.pointwise_residual``.
             config: Refinement settings; ``AdaptiveConfig()`` if omitted.
         """
         self.base = MuSampler(regions)

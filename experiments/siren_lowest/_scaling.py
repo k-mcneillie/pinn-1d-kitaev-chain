@@ -1,7 +1,4 @@
-"""The size ladder's decay fit and its two figures, built from the sweep's CSVs.
-
-See README.md, Design notes: The scaling fit.
-"""
+"""The size ladder's decay fit and its two figures, built from the sweep's CSVs."""
 
 from __future__ import annotations
 
@@ -13,26 +10,39 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-from _harness import T, write_csv
 
 from analysis.visualisation import PALETTE, plot_budget_plateau, plot_gauge_gap_scaling
+from kitaev import Problem
+from trainkit import write_csv
 
 __all__ = [
+    "BUDGET_CSV",
     "COLOURS",
+    "LADDER_CSV",
     "NOISE_FLOOR",
     "fit_decay_constant",
+    "read_rows",
     "render_budget_plateau_figure",
     "render_scaling_figure",
 ]
 
+#: The ladder's CSV in its session directory.
+LADDER_CSV = "chiral_n_sweep.csv"
+#: The ladder's budget sweep CSV in its session directory.
+BUDGET_CSV = "chiral_n_sweep_budget.csv"
+
 #: Below this, a measured ``gauge_gap`` is round-off, not signal (see §4 of the
 #: derivation *under-determination and N scaling*, local note, not published).
 NOISE_FLOOR = {"float64": 5e-13, "float32": 5e-7}
-#: Line colour per model on both figures.
-COLOURS = {"chiral": PALETTE["coral"], "structural_nambu": PALETTE["ink"]}
+#: Line colour per model on both figures; ``chiral`` keeps archived ladders drawable.
+COLOURS = {
+    "chiral": PALETTE["coral"],
+    "chiral_symmetrised": PALETTE["coral"],
+    "structural_nambu": PALETTE["ink"],
+}
 
 
-def _read_rows(csv_path: Path) -> list[dict[str, str]]:
+def read_rows(csv_path: Path) -> list[dict[str, str]]:
     """Return the rows of a sweep CSV.
 
     Args:
@@ -89,26 +99,31 @@ def fit_decay_constant(
     return statistics.median(slopes), min(slopes), max(slopes)
 
 
-def render_scaling_figure(csv_path: Path, out_dir: Path) -> Path:
+def render_scaling_figure(
+    csv_path: Path, out_dir: Path, delta: float | None = None
+) -> Path:
     """Draw ``scaling_gauge_gap.png`` and write ``scaling_fit.csv`` from a ladder CSV.
-
-    See README.md, Design notes: The scaling fit.
 
     Args:
         csv_path: A ``chiral_n_sweep.csv``; its ``delta`` and ``eval_dtype``
             set the prediction and the noise floor.
         out_dir: Directory for both outputs; created if absent.
+        delta: The pairing, for a CSV without a ``delta`` column.
 
     Returns:
         The path of the figure.
 
     Raises:
-        ValueError: If the CSV has no rows.
+        ValueError: If the CSV has no rows, or neither it nor ``delta`` gives
+            the pairing.
     """
-    rows = _read_rows(csv_path)
-    delta = float(rows[0]["delta"])
+    rows = read_rows(csv_path)
+    delta = float(rows[0]["delta"]) if "delta" in rows[0] else delta
+    if delta is None:
+        raise ValueError(f"{csv_path} has no delta column and none was given")
     floor = NOISE_FLOOR[rows[0].get("eval_dtype", "float32")]
-    predicted_slope = 2.0 * math.log((T + delta) / (T - delta))
+    hopping = Problem().hopping
+    predicted_slope = 2.0 * math.log((hopping + delta) / (hopping - delta))
 
     by_model: dict[str, dict[int, dict[int, float]]] = {}
     for r in rows:
@@ -163,7 +178,7 @@ def render_budget_plateau_figure(csv_path: Path, out_dir: Path) -> Path:
     Raises:
         ValueError: If the CSV has no rows.
     """
-    rows = _read_rows(csv_path)
+    rows = read_rows(csv_path)
     by_model: dict[str, dict[int, list[float]]] = {}
     for r in rows:
         by_model.setdefault(r["model"], {}).setdefault(

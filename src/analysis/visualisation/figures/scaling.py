@@ -44,8 +44,6 @@ def _band(
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], int]:
     """Return an IQR band's edges for a log axis, and how many points were dropped.
 
-    See README.md, Design notes: plot_gauge_gap_scaling.
-
     Args:
         q1: The lower quartile at each x.
         q3: The upper quartile at each x.
@@ -79,8 +77,6 @@ def plot_gauge_gap_scaling(
     dpi: int = 300,
 ) -> Figure:
     """Plot each model's seed-median gauge gap against ``N`` beside a predicted decay.
-
-    See README.md, Design notes: plot_gauge_gap_scaling.
 
     Args:
         gaps: ``gaps[model][n_sites][seed]``, the gauge gap of one run.
@@ -166,8 +162,6 @@ def plot_budget_plateau(
     dpi: int = 300,
 ) -> Figure:
     """Plot each model's seed-median gauge gap against the AdamW budget at one ``N``.
-
-    See README.md, Design notes: plot_budget_plateau.
 
     Args:
         gaps: ``gaps[model][adam_epochs]``, the gauge gap of every seed.

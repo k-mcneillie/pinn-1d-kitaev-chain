@@ -1,7 +1,4 @@
-"""Describe the software and hardware a run used, for its CSV rows and cards.
-
-See README.md, Design notes: describe_environment.
-"""
+"""Describe the software and hardware a run used, for its CSV rows and cards."""
 
 from __future__ import annotations
 

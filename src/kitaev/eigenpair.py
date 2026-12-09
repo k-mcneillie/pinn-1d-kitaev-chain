@@ -12,7 +12,7 @@ class EigenpairModel(nn.Module, ABC):
     """A model that returns the lowest non-negative BdG eigenpair of its input.
 
     Probes and figures depend on this interface only, so every architecture
-    is scored the same way. See README.md, Design notes: EigenpairModel.
+    is scored the same way.
     """
 
     @abstractmethod

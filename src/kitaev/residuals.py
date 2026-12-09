@@ -6,117 +6,127 @@ import torch
 
 from kitaev.analytical import bdg_block_batched, chiral_block_matvec
 
+from .eigenpair import EigenpairModel
 from .problem import Problem
 
 
-def chiral_pointwise_residual(
-    model: torch.nn.Module, mu: torch.Tensor, problem: Problem = Problem()
-) -> torch.Tensor:
-    """Return the chiral folded-spectrum residual of each ``mu``, unreduced.
-
-    The per-``mu`` form of :class:`siren_lowest.ChiralFSMLoss`.
-    See README.md, Design notes: Pointwise residuals.
+def chiral_rayleigh_terms(
+    mu: torch.Tensor,
+    u: torch.Tensor,
+    v: torch.Tensor,
+    *,
+    hopping: float,
+    pairing: float | torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Apply the chiral block and its transpose to a candidate pair.
 
     Args:
-        model: A chiral model returning unit-norm ``(u, v)``, each of shape
-            ``(batch_size, n_sites)``.
-        mu: Chemical-potential values, shape ``(batch_size, 1)``.
-        problem: The chain ``h(mu)`` is built for.
+        mu: Chemical potentials for the batch.
+        u: Left vectors of shape ``(batch, N)``.
+        v: Right vectors of shape ``(batch, N)``.
+        hopping: The hopping amplitude.
+        pairing: A shared pairing amplitude or one value per row.
 
     Returns:
-        Non-negative residuals, shape ``(batch_size,)``.
+        ``(h v, h^T u, u^T h v)`` for each row of the batch.
     """
-    u, v = model(mu)
-    h_v = chiral_block_matvec(mu, v, hopping=problem.hopping, pairing=problem.pairing)
-    ht_u = chiral_block_matvec(
-        mu, u, hopping=problem.hopping, pairing=problem.pairing, adjoint=True
-    )
-    lam = torch.sum(u * h_v, dim=1, keepdim=True)
-
-    fsm = (h_v**2).sum(dim=1) + (ht_u**2).sum(dim=1)
-    var = ((h_v - lam * u) ** 2).sum(dim=1) + ((ht_u - lam * v) ** 2).sum(dim=1)
-    residual: torch.Tensor = fsm + var
-    return residual
+    h_v = chiral_block_matvec(mu, v, hopping=hopping, pairing=pairing)
+    ht_u = chiral_block_matvec(mu, u, hopping=hopping, pairing=pairing, adjoint=True)
+    return h_v, ht_u, torch.sum(u * h_v, dim=1, keepdim=True)
 
 
-def nambu_pointwise_residual(
-    model: torch.nn.Module, mu: torch.Tensor, problem: Problem = Problem()
+def nambu_fsm_terms(
+    H_batch: torch.Tensor, psi: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute the folded-spectrum and eigenvector residual vectors.
+
+    Args:
+        H_batch: BdG Hamiltonians of shape ``(batch, 2N, 2N)``.
+        psi: Unit-norm candidate vectors of shape ``(batch, 2N)``.
+
+    Returns:
+        ``(H psi, E, H psi - E psi)`` with the Rayleigh energy ``E`` per row.
+    """
+    H_psi = torch.bmm(H_batch, psi.unsqueeze(-1)).squeeze(-1)
+    energy = torch.sum(psi * H_psi, dim=1, keepdim=True)
+    return H_psi, energy, H_psi - energy * psi
+
+
+def pointwise_residual(
+    model: EigenpairModel, mu: torch.Tensor, problem: Problem = Problem()
 ) -> torch.Tensor:
     """Return the Nambu-basis folded-spectrum residual of each ``mu``, unreduced.
 
-    The per-``mu`` form of :class:`siren_lowest.NambuFSMLoss`.
-    See README.md, Design notes: Pointwise residuals.
+    The per-``mu`` form of :class:`siren_lowest.NambuFSMLoss`, computed from the
+    model's ``psi`` alone. In the chiral basis the folded-spectrum residual is
+    :data:`kitaev.RESIDUAL_TERMS` times this value.
 
     Args:
-        model: A model returning a unit-norm Nambu eigenvector, shape
-            ``(batch_size, 2 * n_sites)``. Wrap an ``(energy, psi)`` model so
-            that it returns ``psi`` alone.
+        model: Any model presenting the ``(energy, psi)`` interface; only
+            ``psi`` is read.
         mu: Chemical-potential values, shape ``(batch_size, 1)``.
         problem: The chain ``H(mu)`` is built for.
 
     Returns:
         Non-negative residuals, shape ``(batch_size,)``.
     """
-    psi = model(mu)
+    _energy, psi = model(mu)
     h_batch = bdg_block_batched(mu, problem.n_sites, problem.hopping, problem.pairing)
 
-    h_psi = torch.bmm(h_batch, psi.unsqueeze(-1)).squeeze(-1)
-    e_rayleigh = torch.sum(psi * h_psi, dim=1, keepdim=True)
-
+    h_psi, _rayleigh, eigenvector_residual = nambu_fsm_terms(h_batch, psi)
     fsm = (h_psi**2).sum(dim=1)
-    var = ((h_psi - e_rayleigh * psi) ** 2).sum(dim=1)
+    var = (eigenvector_residual**2).sum(dim=1)
     residual: torch.Tensor = fsm + var
     return residual
 
 
 if __name__ == "__main__":
-    from kitaev.analytical import chiral_block_batched
+    from kitaev.analytical import chiral_block_batched, chiral_pair_to_bdg
 
     problem = Problem(n_sites=6)
 
-    class ExactChiral(torch.nn.Module):
-        """The exact smallest singular pair ``(u, v)`` of ``h(mu)``."""
+    class ExactChiral(EigenpairModel):
+        """The exact smallest singular pair of ``h(mu)``, as ``(E, psi)``."""
 
         def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            """Return ``(u, v)``, each of shape ``(batch_size, n_sites)``.
+            """Return the eigenpair built from the smallest singular pair.
 
             Args:
                 x: Chemical-potential values, shape ``(batch_size, 1)``.
 
             Returns:
-                The left and right singular vectors of ``sigma_1``.
+                ``(energy, psi)`` with ``psi`` of shape ``(batch_size, 2N)``.
             """
             h = chiral_block_batched(
                 x, problem.n_sites, problem.hopping, problem.pairing
             )
             u, _, vh = torch.linalg.svd(h)
-            return u[..., -1], vh[..., -1, :]
+            return chiral_pair_to_bdg(u[..., -1], vh[..., -1, :], h)
 
-    class ExactNambu(torch.nn.Module):
-        """An exact BdG eigenvector of smallest ``|E|``."""
+    class ExactNambu(EigenpairModel):
+        """An exact BdG eigenpair of smallest ``|E|``."""
 
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            """Return the eigenvector of ``+sigma_1``, shape ``(batch_size, 2N)``.
+        def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return the lowest non-negative eigenpair.
 
             Args:
                 x: Chemical-potential values, shape ``(batch_size, 1)``.
 
             Returns:
-                The unit-norm Nambu eigenvectors.
+                ``(energy, psi)`` with ``psi`` of shape ``(batch_size, 2N)``.
             """
             h = bdg_block_batched(x, problem.n_sites, problem.hopping, problem.pairing)
-            _, vectors = torch.linalg.eigh(h)
-            psi: torch.Tensor = vectors[..., problem.n_sites]
-            return psi
+            values, vectors = torch.linalg.eigh(h)
+            return values[:, problem.n_sites, None], vectors[..., problem.n_sites]
 
     mu = torch.linspace(0.05, 4.0, 5, dtype=torch.float64).unsqueeze(-1)
     h = chiral_block_batched(mu, problem.n_sites, problem.hopping, problem.pairing)
     sigma_1 = torch.linalg.svdvals(h)[:, -1]
-    chiral = chiral_pointwise_residual(ExactChiral(), mu, problem)
-    nambu = nambu_pointwise_residual(ExactNambu(), mu, problem)
+    chiral = pointwise_residual(ExactChiral(), mu, problem)
+    nambu = pointwise_residual(ExactNambu(), mu, problem)
     print("sigma_1(mu):     ", [f"{s:.3e}" for s in sigma_1.tolist()])
-    print("chiral residual: ", [f"{r:.3e}" for r in chiral.tolist()])
-    print("Nambu residual:  ", [f"{r:.3e}" for r in nambu.tolist()])
+    print("chiral state:    ", [f"{r:.3e}" for r in chiral.tolist()])
+    print("Nambu state:     ", [f"{r:.3e}" for r in nambu.tolist()])
     # At the exact state only the folded-spectrum floor remains.
-    assert torch.allclose(chiral, 2 * sigma_1**2, atol=1e-12)
+    assert torch.allclose(chiral, sigma_1**2, atol=1e-12)
     assert torch.allclose(nambu, sigma_1**2, atol=1e-12)

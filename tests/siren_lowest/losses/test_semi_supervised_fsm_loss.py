@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import bdg_operator_split
+from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import SemiSupervisedFSMLoss, SirenPINN
 
 from .test_nambu_fsm_loss import _ExactLowestEigenvector
@@ -24,7 +24,7 @@ METRIC_KEYS = {"e", "psi", "fsm", "var", "lam_mean", "physics_wt"}
 @pytest.fixture
 def model() -> SirenPINN:
     torch.manual_seed(0)
-    return SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    return SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
 
 
 @pytest.fixture
@@ -42,11 +42,11 @@ def _exact_labels(
     mu_values: torch.Tensor, n_sites: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Exact lowest non-negative ``(E, psi)`` for each mu, matching the helper."""
-    H_base, H_mu_diag, _ = bdg_operator_split(n_sites, hopping=HOPPING, pairing=PAIRING)
+    ham = KitaevChainHamiltonian(n_sites, HOPPING, PAIRING)
     energies = []
     vectors = []
     for mu in mu_values.reshape(-1).tolist():
-        h = (H_base + mu * H_mu_diag).numpy()
+        h = ham.build(mu)
         eigvals, eigvecs = np.linalg.eigh(h)
         energies.append([eigvals[n_sites]])
         vectors.append(eigvecs[:, n_sites])
@@ -139,7 +139,7 @@ def test_physics_weight_anneal_schedule(model, mu_batch) -> None:
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     """Label-free: the exact lowest eigenvector leaves fsm ~ lambda_1^2, var ~ 0."""
-    H_base, H_mu_diag, _ = bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = KitaevChainHamiltonian(N_SITES, HOPPING, PAIRING)
     exact = _ExactLowestEigenvector(N_SITES)
     mu_batch = torch.tensor([[0.5], [1.5], [2.5], [3.5]], dtype=torch.float64)
 
@@ -147,7 +147,7 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
 
     lambda1_sq = np.mean(
         [
-            np.linalg.eigvalsh((H_base + mu * H_mu_diag).numpy())[N_SITES] ** 2
+            np.linalg.eigvalsh(ham.build(mu))[N_SITES] ** 2
             for mu in mu_batch.reshape(-1).tolist()
         ]
     )
@@ -174,3 +174,8 @@ def test_gradients_flow_to_every_model_parameter(model, loss_fn) -> None:
 
 if __name__ == "__main__":
     pytest.main()
+
+
+def test_anneal_duration_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="anneal_duration"):
+        SemiSupervisedFSMLoss(Problem(N_SITES, HOPPING, PAIRING), anneal_duration=0)

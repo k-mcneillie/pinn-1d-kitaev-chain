@@ -1,4 +1,4 @@
-"""The operator losses, label-free and supervised. See README.md."""
+"""The operator losses, label-free and supervised."""
 
 from __future__ import annotations
 

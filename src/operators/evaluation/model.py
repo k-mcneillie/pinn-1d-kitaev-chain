@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-
-if TYPE_CHECKING:
-    pass
-
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -53,8 +48,10 @@ class OperatorCaseScore:
             where ``|lambda| >= sigma_2``.
         sin_theta: The true sine of the larger of the two angles between
             ``u``, ``v`` and the exact pair.
+        transition: The topological transition ``|mu| = 2 |t|`` of the case's
+            chain.
         transition_halfwidth: Half-width ``w`` of the transition window, in
-            units of ``t``.
+            the units of ``mu``.
     """
 
     case: OperatorCase
@@ -71,22 +68,23 @@ class OperatorCaseScore:
     residual: FloatArray
     wedin_bound: FloatArray
     sin_theta: FloatArray
-    transition_halfwidth: float = 0.2
+    transition: float
+    transition_halfwidth: float
 
     @property
-    def topological(self) -> npt.NDArray[np.bool_]:
-        """Mask of the grid points with ``|mu| < 2t`` (at ``t = 1``)."""
-        mask: npt.NDArray[np.bool_] = np.abs(self.mu_grid) < 2.0
+    def below_transition(self) -> npt.NDArray[np.bool_]:
+        """Mask of the grid points with ``|mu| < transition``."""
+        mask: npt.NDArray[np.bool_] = np.abs(self.mu_grid) < self.transition
         return mask
 
     @property
     def phase_regions(self) -> dict[str, npt.NDArray[np.bool_]]:
         """Disjoint masks ``topological``, ``transition`` and ``trivial``.
 
-        At ``t = 1``: ``|mu| < 2 - w``, ``|(|mu| - 2)| <= w`` and
-        ``|mu| > 2 + w``, with ``w`` the transition half-width.
+        With ``T`` the transition and ``w`` its half-width:
+        ``|mu| < T - w``, ``|(|mu| - T)| <= w`` and ``|mu| > T + w``.
         """
-        distance = np.abs(self.mu_grid) - 2.0
+        distance = np.abs(self.mu_grid) - self.transition
         width = self.transition_halfwidth
         return {
             "topological": distance < -width,
@@ -96,13 +94,17 @@ class OperatorCaseScore:
 
     @property
     def summary(self) -> dict[str, float]:
-        """Scalar summary: energy MAE (overall, per phase), infidelity, rel L2."""
+        """Scalar summary: energy MAE (overall, below and above the transition).
+
+        Also the infidelity and the relative L2 errors, the latter overall and
+        per phase region.
+        """
         abs_err = np.abs(self.e_pred - self.e_exact)
-        topo = self.topological
+        below = self.below_transition
         summary = {
             "e_mae": float(abs_err.mean()),
-            "e_mae_topological": _masked_mean(abs_err, topo),
-            "e_mae_trivial": _masked_mean(abs_err, ~topo),
+            "e_mae_below_transition": _masked_mean(abs_err, below),
+            "e_mae_above_transition": _masked_mean(abs_err, ~below),
             "infidelity": float(self.infidelity.mean()),
             "infidelity_max": float(self.infidelity.max()),
             "rel_l2": float(self.rel_l2.mean()),

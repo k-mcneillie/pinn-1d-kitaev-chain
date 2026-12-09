@@ -13,8 +13,6 @@ from torch import Tensor
 class SineLayer(nn.Module):
     """A single sinusoidal-activation layer, ``sin(omega_0 * (W x + b))``.
 
-    See README.md, Design notes: SineLayer.
-
     Attributes:
         omega_0: Frequency scaling factor applied before the sine
             activation.
@@ -56,10 +54,7 @@ class SineLayer(nn.Module):
         self.init_weights()
 
     def init_weights(self) -> None:
-        """Initialise the layer's weights by the SIREN scheme, in place.
-
-        See README.md, Design notes: SineLayer.
-        """
+        """Initialise the layer's weights by the SIREN scheme, in place."""
         with torch.no_grad():
             if self.is_first:
                 bound = 1.0 / self.in_features
@@ -116,7 +111,7 @@ def init_siren_head_(head: nn.Linear, hidden_omega_0: float) -> None:
     """Re-draw a linear output head's weight with the SIREN hidden-layer bound.
 
     ``weight ~ U(-b, b)`` with ``b = sqrt(6 / in_features) / hidden_omega_0``,
-    in place. See README.md, Design notes: Output heads.
+    in place.
 
     Args:
         head: The output layer; its bias is left as constructed.

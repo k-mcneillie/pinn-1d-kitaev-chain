@@ -61,6 +61,7 @@ def reflection() -> MuReflectionSweep:
         energy_pos=np.abs(mu_half),
         energy_neg=np.abs(mu_half) + 0.001,
         max_abs_diff=0.001,
+        transition=2.0,
     )
 
 
@@ -70,7 +71,6 @@ def spectral() -> SpectralSweep:
     return SpectralSweep(
         mu=mu,
         energy_exact=np.abs(mu),
-        energy_pred_signed=np.abs(mu) + 0.01,
         energy_pred=np.abs(mu) + 0.01,
         abs_error=np.full_like(mu, 0.01),
         edge_weight_exact=np.clip(1 - np.abs(mu) / 2, 0, 1),
@@ -155,8 +155,8 @@ def test_figures_take_the_width_of_the_active_style(
     style: FigureStyle, reflection: MuReflectionSweep, spectral: SpectralSweep
 ) -> None:
     use_style(style)
-    single = plot_mu_reflection(reflection, hopping=1.0)
-    double = plot_eigenvector_agreement(spectral, hopping=1.0, model_label="m")
+    single = plot_mu_reflection(reflection)
+    double = plot_eigenvector_agreement(spectral, model_label="m")
     widths = style.column_widths or (9.0, 12.0)
     assert single.get_size_inches()[0] == pytest.approx(widths[0])
     assert double.get_size_inches()[0] == pytest.approx(widths[1])
@@ -188,7 +188,7 @@ def test_a_journal_save_is_uncropped_with_a_vector_pdf(
 ) -> None:
     use_style(style)
     png = tmp_path / "reflection.png"
-    plot_mu_reflection(reflection, hopping=1.0, save_path=png)
+    plot_mu_reflection(reflection, save_path=png)
     assert style.column_widths is not None and style.dpi is not None
     with Image.open(png) as image:
         assert image.size[0] == round(style.column_widths[0] * style.dpi)
@@ -203,7 +203,7 @@ def test_a_house_save_writes_no_pdf(
     reflection: MuReflectionSweep, tmp_path: Path
 ) -> None:
     png = tmp_path / "reflection.png"
-    plot_mu_reflection(reflection, hopping=1.0, save_path=png)
+    plot_mu_reflection(reflection, save_path=png)
     assert png.exists() and not png.with_suffix(".pdf").exists()
 
 

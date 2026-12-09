@@ -59,7 +59,6 @@ def test_plot_conditioning(tmp_path: Path) -> None:
 
     fig = plot_conditioning(
         [_conditioning("nambu"), _conditioning("chiral")],
-        hopping=1.0,
         save_path=save_path,
     )
 
@@ -81,9 +80,7 @@ def test_plot_seed_dispersion(tmp_path: Path) -> None:
     )
     save_path = tmp_path / "dispersion.png"
 
-    fig = plot_seed_dispersion(
-        dispersion, hopping=1.0, model_label="chiral", save_path=save_path
-    )
+    fig = plot_seed_dispersion(dispersion, model_label="chiral", save_path=save_path)
 
     assert isinstance(fig, Figure)
     assert save_path.exists() and save_path.stat().st_size > 0
@@ -101,9 +98,7 @@ def test_plot_seed_dispersion_honours_shared_ylim() -> None:
         transition=2.0,
     )
 
-    fig = plot_seed_dispersion(
-        dispersion, hopping=1.0, model_label="chiral", ylim=(1e-9, 1e-1)
-    )
+    fig = plot_seed_dispersion(dispersion, model_label="chiral", ylim=(1e-9, 1e-1))
 
     assert fig.axes[0].get_ylim() == pytest.approx((1e-9, 1e-1))
 
@@ -135,7 +130,7 @@ def test_plot_residual_field(tmp_path: Path) -> None:
     ]
     save_path = tmp_path / "residual.png"
 
-    fig = plot_residual_field(fields, hopping=1.0, save_path=save_path)
+    fig = plot_residual_field(fields, save_path=save_path)
 
     assert isinstance(fig, Figure)
     assert save_path.exists() and save_path.stat().st_size > 0

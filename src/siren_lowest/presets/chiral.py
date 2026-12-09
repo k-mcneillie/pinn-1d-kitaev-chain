@@ -20,15 +20,16 @@ from .interface import EigenpairPreset
 class Chiral(EigenpairPreset):
     """``SirenPINNChiral`` with ``ChiralFSMLoss`` on the half domain ``[0.01 t, 4 t]``.
 
-    See README.md, Design notes: The four presets.
+    Attributes:
+        consistency_weight: Multiplier of the loss's eigenvector-consistency term.
     """
 
     name: str = "chiral"
+    consistency_weight: float = 1.0
     figures: FigureSpec = FigureSpec(
         plot_label="chiral PINN",
         component_keys=("fsm", "var", "lam_mean"),
         structural_fold=True,
-        fsm_floor_factor=2.0,
         basis="chiral",
     )
     two_phase: TwoPhaseConfig = field(
@@ -41,7 +42,7 @@ class Chiral(EigenpairPreset):
         Returns:
             The untrained model, returning ``(u, v)``, each ``(batch, N)``.
         """
-        return self._siren(SirenPINNChiral, self.problem.n_sites)
+        return self._siren(SirenPINNChiral)
 
     def build_loss(self, two_phase: TwoPhaseConfig) -> Loss:
         """Build the chiral folded-spectrum loss.
@@ -53,7 +54,7 @@ class Chiral(EigenpairPreset):
             A :class:`~siren_lowest.ChiralFSMLoss` for ``problem``.
         """
         del two_phase
-        return ChiralFSMLoss(self.problem)
+        return ChiralFSMLoss(self.problem, consistency_weight=self.consistency_weight)
 
     def adapt(self, model: torch.nn.Module) -> EigenpairModel:
         """Wrap the model in a :class:`~siren_lowest.ChiralToBdGAdapter`.

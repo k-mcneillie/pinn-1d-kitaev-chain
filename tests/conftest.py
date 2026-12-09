@@ -41,7 +41,7 @@ def tiny_model_factory(accelerator: Accelerator):
 
     def _make(n_sites: int = 2, hidden_features: int = 4) -> SirenPINN:
         model = SirenPINN(
-            n_sites=2 * n_sites, hidden_features=hidden_features, hidden_layers=1
+            n_sites=n_sites, hidden_features=hidden_features, hidden_layers=1
         )
         return model.to(accelerator.device)
 

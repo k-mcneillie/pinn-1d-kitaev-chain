@@ -88,7 +88,7 @@ architecture and then into the basis.
 | # | Model | Preset | Notebook |
 |---|---|---|---|
 | 1 | Semi-supervised: a few exact labels plus physics residuals | `SemiSupervised` | [semi-supervised-fsm](notebooks/siren_lowest/semi-supervised-fsm.ipynb) |
-| 2 | Nambu baseline: label-free, four-term penalty loss | `Nambu` | [nambu-fsm-baseline](notebooks/siren_lowest/nambu-fsm-baseline.ipynb) |
+| 2 | Nambu baseline: label-free, weighted variance and branch pinning | `Nambu` | [nambu-fsm-baseline](notebooks/siren_lowest/nambu-fsm-baseline.ipynb) |
 | 3 | Structural Nambu: redundant terms removed, $\mu$-parity in the architecture | `Structural` | [structural-nambu](notebooks/siren_lowest/structural-nambu.ipynb) |
 | 4 | Chiral: SVD of the tridiagonal chiral block, two-term loss | `Chiral` | [chiral-pinn-experiment](notebooks/siren_lowest/chiral-pinn-experiment.ipynb) |
 
@@ -109,9 +109,8 @@ walks through the exact solution and the phase diagram.
 | `notebooks/` | One notebook per model, plus analysis and animations |
 | `tests/` | Mirrors `src/` and `experiments/`; run in CI |
 
-Each package has its own README with the design rationale. `.importlinter`
-enforces the layering: the physics core imports nothing above it, and nothing
-imports `analysis`.
+`.importlinter` enforces the layering: the physics core imports nothing above
+it, and nothing imports `analysis`.
 
 ## Licence
 

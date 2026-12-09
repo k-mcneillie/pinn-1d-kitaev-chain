@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev import Problem
+from kitaev import MU_GRID, Problem
 from kitaev.analytical import exact_spectrum
 from trainkit import Callback, TrainingHistory
 
@@ -22,10 +22,7 @@ SpectrumMap = Callable[[torch.nn.Module, torch.Tensor], torch.Tensor]
 
 
 class SpectrumEvaluationProbe(Callback):
-    """Records the whole predicted BdG spectrum against ``eigvalsh``.
-
-    See README.md, Design notes: SpectrumEvaluationProbe.
-    """
+    """Records the whole predicted BdG spectrum against ``eigvalsh``."""
 
     def __init__(
         self,
@@ -33,7 +30,7 @@ class SpectrumEvaluationProbe(Callback):
         problem: Problem = Problem(),
         *,
         mu_grid: npt.NDArray[np.float64] | None = None,
-        every: int = 100,
+        every: int,
         session: Session | None = None,
     ) -> None:
         """Diagonalise the exact spectrum once and cache it.
@@ -44,8 +41,7 @@ class SpectrumEvaluationProbe(Callback):
                 full-SVD model pass ``lambda m, x: ChiralFullToBdGAdapter(
                 m, problem).full_spectrum(x)``.
             problem: The chain the model was trained on.
-            mu_grid: Grid to evaluate on. Defaults to 200 points spanning
-                ``[0.05, 4 t]``.
+            mu_grid: Grid to evaluate on. Defaults to :data:`kitaev.MU_GRID`.
             every: Epoch interval between evaluations. The first epoch is always
                 evaluated.
             session: Optional :class:`sesh.Session`; each evaluation is also
@@ -56,9 +52,7 @@ class SpectrumEvaluationProbe(Callback):
         self.every = every
         self.session = session
 
-        if mu_grid is None:
-            mu_grid = np.linspace(0.05, 4.0 * problem.hopping, 200)
-        self.mu_grid = np.asarray(mu_grid, dtype=float)
+        self.mu_grid = np.asarray(MU_GRID if mu_grid is None else mu_grid, dtype=float)
 
         n_sites = problem.n_sites
         hamiltonian = problem.hamiltonian()
@@ -68,7 +62,6 @@ class SpectrumEvaluationProbe(Callback):
         self._bulk_cols = np.array(
             [j for j in range(2 * n_sites) if j not in (n_sites - 1, n_sites)]
         )
-        self._calls = 0
 
     def on_epoch_end(
         self,
@@ -79,22 +72,21 @@ class SpectrumEvaluationProbe(Callback):
         """Evaluate and record on the first epoch and every ``every`` after.
 
         Args:
-            epoch: The current epoch (unused; the probe counts its own calls).
+            epoch: The trainer's 1-based epoch.
             model: The model under training, as the trainer passes it.
             history: The run's history, which receives the metrics.
         """
-        del epoch
-        self._calls += 1
-        if self._calls != 1 and self._calls % self.every != 0:
+        if epoch != 1 and epoch % self.every != 0:
             return
-        self._evaluate(model, history)
+        self._evaluate(model, history, epoch)
 
     def _evaluate(
         self,
         model: torch.nn.Module,
         history: TrainingHistory,
+        epoch: int,
     ) -> None:
-        """Run one forward sweep and append the ``probe_spectrum_*`` metrics."""
+        """Run one forward sweep at ``epoch``, appending ``probe_spectrum_*``."""
         was_training = model.training
         model.eval()
         param = next(model.parameters())
@@ -110,7 +102,7 @@ class SpectrumEvaluationProbe(Callback):
         abs_err = np.abs(spectrum_pred - self._spectrum_exact)
 
         metrics = {
-            "probe_spectrum_epoch": float(self._calls),
+            "probe_spectrum_epoch": float(epoch),
             "probe_spectrum_mae": float(abs_err.mean()),
             "probe_spectrum_mae_nearzero": float(
                 abs_err[:, self._near_zero_cols].mean()
@@ -123,7 +115,7 @@ class SpectrumEvaluationProbe(Callback):
 
         if self.session is not None:
             self.session.info(
-                f"spectrum probe | step {self._calls:>5d} | "
+                f"spectrum probe | step {epoch:>5d} | "
                 f"MAE {metrics['probe_spectrum_mae']:.3e} "
                 f"(near-zero {metrics['probe_spectrum_mae_nearzero']:.3e}, "
                 f"bulk {metrics['probe_spectrum_mae_bulk']:.3e}) | "
@@ -150,7 +142,7 @@ if __name__ == "__main__":
 
     history = TrainingHistory()
     probe = SpectrumEvaluationProbe(
-        exact_model, problem, mu_grid=np.linspace(0.1, 4, 20)
+        exact_model, problem, mu_grid=np.linspace(0.1, 4, 20), every=1
     )
     probe.on_epoch_end(1, torch.nn.Linear(1, 1, dtype=torch.float64), history)
     print(f"probe_spectrum_mae = {history['probe_spectrum_mae'][-1]:.1e}")

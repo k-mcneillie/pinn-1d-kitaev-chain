@@ -7,7 +7,7 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 
-from analysis.visualisation.report import rerender_wavefunctions, save_run_figures
+from analysis.visualisation.report import save_run_figures
 from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import ChiralToBdGAdapter, SirenPINNChiral
@@ -93,19 +93,30 @@ def test_save_run_figures_skips_probe_history_without_probe_series(
     plt.close("all")
 
 
-def test_rerender_wavefunctions_writes_only_the_density_figure(tmp_path: Path) -> None:
+def test_save_run_figures_without_a_history_skips_the_training_figures(
+    tmp_path: Path,
+) -> None:
     hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
 
-    path = rerender_wavefunctions(
+    paths = save_run_figures(
         adapter=_adapter(),
         hamiltonian=hamiltonian,
+        mu_grid=np.linspace(-4, 4, 24),
         out_dir=tmp_path / "seed_0",
-        two_sided=True,
+        model_label="chiral PINN",
     )
 
-    assert path == tmp_path / "seed_0" / "wavefunctions.png"
-    assert path.exists() and path.stat().st_size > 0
-    assert list((tmp_path / "seed_0").iterdir()) == [path]
+    assert set(paths) == {
+        "energy_sweep",
+        "eigenvector_agreement",
+        "wavefunctions",
+        "mu_reflection",
+    }
+    for path in paths.values():
+        assert path.exists() and path.stat().st_size > 0
+    assert sorted(p.name for p in (tmp_path / "seed_0").iterdir()) == sorted(
+        p.name for p in paths.values()
+    )
     plt.close("all")
 
 
@@ -123,8 +134,12 @@ def test_report_helpers_close_only_their_own_figures(tmp_path: Path) -> None:
         model_label="chiral PINN",
         component_keys=("fsm", "var"),
     )
-    rerender_wavefunctions(
-        adapter=_adapter(), hamiltonian=hamiltonian, out_dir=tmp_path / "seed_0"
+    save_run_figures(
+        adapter=_adapter(),
+        hamiltonian=hamiltonian,
+        mu_grid=np.linspace(-4, 4, 24),
+        out_dir=tmp_path / "seed_0",
+        model_label="chiral PINN",
     )
 
     assert set(plt.get_fignums()) == open_before

@@ -1,7 +1,4 @@
-"""The standard figures of a run returned by ``trainkit.train``.
-
-See README.md, Design notes: save_figures.
-"""
+"""The standard figures of a run returned by ``trainkit.train``."""
 
 from __future__ import annotations
 
@@ -148,14 +145,13 @@ def save_figures(
         out_dir = figures / preset.name / f"seed_{run.seed}"
     hamiltonian = preset.problem.hamiltonian()
     floor = None
-    if spec.fsm_floor_factor is not None:
+    if spec.has_fsm_floor:
         mu, weights = _mixture_quadrature(preset.regions)
-        per_site = 2 if spec.basis == "nambu" else 1
         floor = fsm_convergence_floor(
             hamiltonian,
             mu,
-            factor=spec.fsm_floor_factor,
-            components=per_site * preset.problem.n_sites,
+            factor=spec.fsm_residual_terms,
+            components=spec.entries_per_site * preset.problem.n_sites,
             weights=weights,
         )
     return save_run_figures(

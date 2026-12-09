@@ -1,7 +1,4 @@
-"""The figure styles (house, Phys. Rev. B, IEEE), the palette and axis decorations.
-
-See README.md.
-"""
+"""The figure styles (house, Phys. Rev. B, IEEE), the palette and axis decorations."""
 
 from __future__ import annotations
 

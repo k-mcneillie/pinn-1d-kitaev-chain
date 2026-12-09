@@ -12,7 +12,7 @@ class Loss(ABC):
 
     A loss holds everything it needs besides the batch (its physics, its
     weights and schedule), so the trainer passes only the model, the batch
-    and the epoch. See README.md, Design notes: Loss.
+    and the epoch.
     """
 
     @abstractmethod

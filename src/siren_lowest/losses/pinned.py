@@ -5,15 +5,13 @@ from __future__ import annotations
 import torch
 
 from kitaev import Problem
-from trainkit import Loss
-
-from .bdg import batched_hamiltonian, bdg_operators
+from kitaev.analytical import bdg_block_batched
+from kitaev.residuals import nambu_fsm_terms
+from trainkit import Loss, linear_ramp
 
 
 class PinnedFSMLoss(Loss):
     """Physics loss combining an FSM residual with a pinned-eigenstate term.
-
-    See README.md, Design notes: PinnedFSMLoss.
 
     Attributes:
         problem: The chain ``H(mu)`` is built for.
@@ -32,8 +30,13 @@ class PinnedFSMLoss(Loss):
         Args:
             problem: The chain ``H(mu)`` is built for.
             anneal_duration: Number of epochs over which ``pin_weight``
-                decays from ``1.0`` to ``0.01``.
+                decays from ``1.0`` to ``0.01``; at least ``1``.
+
+        Raises:
+            ValueError: If ``anneal_duration`` is below ``1``.
         """
+        if anneal_duration < 1:
+            raise ValueError("anneal_duration must be at least 1.")
         self.problem = problem
         self.anneal_duration = anneal_duration
 
@@ -54,57 +57,33 @@ class PinnedFSMLoss(Loss):
 
         Returns:
             Tuple of ``(total_loss, metrics)``, where ``metrics``
-            contains the individual loss components plus the current
+            contains the individual loss components, the mean absolute
+            Rayleigh-quotient energy (``lam_mean``) and the current
             ``pin_weight``.
         """
-        if epoch < self.anneal_duration:
-            pin_weight = 1.0 - 0.99 * (epoch / self.anneal_duration)
-        else:
-            pin_weight = 0.01
+        pin_weight = linear_ramp(
+            epoch, start=1.0, end=0.01, duration=self.anneal_duration
+        )
 
         mu = batch[0]
-        H_base, H_mu_diag, Xi = bdg_operators(self.problem, mu)
         psi_pred = model(mu)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
+        H_batch = bdg_block_batched(
+            mu, self.problem.n_sites, self.problem.hopping, self.problem.pairing
+        )
 
-        H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
+        H_psi, E_rayleigh, residual = nambu_fsm_terms(H_batch, psi_pred)
         loss_fsm = torch.mean(H_psi**2)
-
-        E_rayleigh = torch.sum(psi_pred * H_psi, dim=1, keepdim=True)
         loss_pin = torch.mean(torch.nn.functional.softplus(-E_rayleigh, beta=10.0))
-        loss_var = torch.mean((H_psi - E_rayleigh * psi_pred) ** 2)
+        loss_var = torch.mean(residual**2)
 
-        Xi_psi = torch.matmul(psi_pred, Xi.T)
-        H_Xi_psi = torch.bmm(H_batch, Xi_psi.unsqueeze(-1)).squeeze(-1)
-        PH_res = H_Xi_psi + E_rayleigh * Xi_psi
-        loss_ph = torch.mean(PH_res**2)
-
-        total_loss = loss_fsm + loss_var + 0.1 * loss_ph + pin_weight * loss_pin
+        # Xi anticommutes with H and preserves norms, so the particle-hole term
+        # equals the variance term; the 1.1 coefficient folds it in.
+        total_loss = loss_fsm + 1.1 * loss_var + pin_weight * loss_pin
 
         return total_loss, {
             "fsm": loss_fsm.detach(),
             "var": loss_var.detach(),
             "pin": loss_pin.detach(),
-            "ph": loss_ph.detach(),
+            "lam_mean": E_rayleigh.abs().mean().detach(),
             "pin_wt": pin_weight,
         }
-
-
-if __name__ == "__main__":
-    from trainkit.sampling import MuSampler, SamplingRegion
-
-    from ..models import SirenPINN
-
-    torch.manual_seed(0)
-    problem = Problem(n_sites=6)
-    model = SirenPINN(n_sites=12)
-    mu = MuSampler([SamplingRegion(0.05, 4.0, 1.0)]).sample(32)
-    loss, metrics = PinnedFSMLoss(problem)(model, (mu,), epoch=1)
-    loss.backward()
-    print(
-        f"loss {loss.item():.4f};",
-        ", ".join(f"{k} {float(v):.3g}" for k, v in metrics.items()),
-    )
-    assert loss.ndim == 0 and bool(torch.isfinite(loss))
-    assert set(metrics) == {"fsm", "var", "pin", "ph", "pin_wt"}
-    assert all(p.grad is not None for p in model.parameters())

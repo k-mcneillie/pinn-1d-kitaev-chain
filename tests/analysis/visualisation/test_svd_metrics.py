@@ -9,11 +9,13 @@ import torch
 from analysis.visualisation import (
     SVDSpectrumSweep,
     det_sign_agreement,
+    lowest_pair_metrics,
     near_zero_criteria,
     sweep_svd_spectrum,
 )
 from kitaev import Problem
 from kitaev.analytical import chiral_block_batched
+from siren_spectrum import SigmaSource
 
 PROBLEM = Problem(n_sites=8)
 TOPOLOGICAL_MU = np.array([0.2, 0.7, 1.2, 1.6])
@@ -21,6 +23,8 @@ TOPOLOGICAL_MU = np.array([0.2, 0.7, 1.2, 1.6])
 
 class ExactFrame(torch.nn.Module):
     """Return the exact SVD ``(U, sigma, V)`` of ``h(mu)``, in float64."""
+
+    sigma_source = SigmaSource.HEAD
 
     def __init__(self) -> None:
         super().__init__()
@@ -47,6 +51,27 @@ class ExactPair(torch.nn.Module):
             a, b = vecs[:, np.argsort(np.abs(w))[:2]].T
             psi.append(self.scale * (np.cos(self.angle) * a + np.sin(self.angle) * b))
         return x.reshape(-1), torch.tensor(np.array(psi), dtype=x.dtype)
+
+
+class ExactLowest(torch.nn.Module):
+    """Return the exact lowest non-negative eigenpair, with ``psi`` scaled."""
+
+    def __init__(self, scale: float = 3.0) -> None:
+        super().__init__()
+        self.anchor = torch.nn.Parameter(torch.zeros(1))
+        self.scale = scale
+        self.hamiltonian = PROBLEM.hamiltonian()
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        energy, psi = [], []
+        for mu in x.reshape(-1).tolist():
+            w, vecs = np.linalg.eigh(self.hamiltonian.build(mu))
+            energy.append(w[PROBLEM.n_sites])
+            psi.append(self.scale * vecs[:, PROBLEM.n_sites])
+        return (
+            torch.tensor(energy, dtype=x.dtype),
+            torch.tensor(np.array(psi), dtype=x.dtype),
+        )
 
 
 class FixedVector(ExactPair):
@@ -116,5 +141,36 @@ def test_det_sign_agreement_counts_matching_points() -> None:
         det_sign_exact=np.ones(n),
         sigma_min_pred=np.zeros(n),
         sigma_min_exact=np.zeros(n),
+        transition=2.0,
     )
     assert det_sign_agreement(partial) == 0.75
+
+
+def test_lowest_pair_metrics_score_an_exact_pair_as_perfect() -> None:
+    mu_grid = np.linspace(-3.0, 3.0, 25)
+
+    row = lowest_pair_metrics(ExactLowest(), PROBLEM, mu_grid)
+
+    assert list(row) == [
+        "e_mae_full",
+        "e_mae_topological",
+        "e_mae_trivial",
+        "subspace_infidelity_mean",
+        "subspace_infidelity_max",
+        "edge_mae",
+        "psi_norm",
+        "reflection_residual",
+    ]
+    for key in row:
+        if key != "psi_norm":
+            assert row[key] < 1e-5, key
+    assert row["psi_norm"] == pytest.approx(3.0, rel=1e-5)
+
+
+def test_lowest_pair_metrics_split_the_phases_on_the_magnitude_of_mu() -> None:
+    topological_only = np.linspace(-1.0, 1.0, 9)
+
+    row = lowest_pair_metrics(FixedVector(), PROBLEM, topological_only)
+
+    assert np.isnan(row["e_mae_trivial"])
+    assert row["e_mae_topological"] == pytest.approx(row["e_mae_full"])

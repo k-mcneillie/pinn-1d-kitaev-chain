@@ -1,7 +1,4 @@
-"""The lowest-eigenpair probe: scores a model against ``eigh`` during training.
-
-See README.md, Design notes: BdGEvaluationProbe.
-"""
+"""The lowest-eigenpair probe: scores a model against ``eigh`` during training."""
 
 from __future__ import annotations
 
@@ -28,7 +25,7 @@ class BdGEvaluationProbe(Callback):
 
     Evaluates the model on a fixed ``mu`` grid on the first epoch and every
     ``every`` epochs after, and appends the ``probe_*`` metrics to the run's
-    history. See README.md, Design notes: BdGEvaluationProbe.
+    history.
 
     Attributes:
         problem: The chain the exact references are diagonalised for.
@@ -78,8 +75,6 @@ class BdGEvaluationProbe(Callback):
             problem.hamiltonian(), self.mu_grid, n_edge_sites
         )
 
-        self._calls = 0
-
     def on_epoch_end(
         self,
         epoch: int,
@@ -89,22 +84,21 @@ class BdGEvaluationProbe(Callback):
         """Evaluate and record on the first epoch and every ``every`` after.
 
         Args:
-            epoch: The current epoch (unused; the probe counts its own calls).
+            epoch: The trainer's 1-based epoch.
             model: The model under training, as the trainer passes it.
             history: The run's history, which receives the metrics.
         """
-        del epoch
-        self._calls += 1
-        if self._calls != 1 and self._calls % self.every != 0:
+        if epoch != 1 and epoch % self.every != 0:
             return
-        self._evaluate(model, history)
+        self._evaluate(model, history, epoch)
 
     def _evaluate(
         self,
         model: torch.nn.Module,
         history: TrainingHistory,
+        epoch: int,
     ) -> None:
-        """Run one forward sweep and append the ``probe_*`` metrics."""
+        """Run one forward sweep at ``epoch`` and append the ``probe_*`` metrics."""
         eval_model = self.adapt(model) if self.adapt is not None else model
 
         was_training = model.training
@@ -141,7 +135,7 @@ class BdGEvaluationProbe(Callback):
         infidelity = 1.0 - subspace_fidelity(self._near_zero, psi_unit)
 
         metrics = {
-            "probe_epoch": float(self._calls),
+            "probe_epoch": float(epoch),
             "probe_e_mae": float(abs_err.mean()),
             "probe_e_mae_topological": _safe_mean(abs_err, topological),
             "probe_e_mae_trivial": _safe_mean(abs_err, trivial),
@@ -155,7 +149,7 @@ class BdGEvaluationProbe(Callback):
 
         if self.session is not None:
             self.session.info(
-                f"probe | step {self._calls:>5d} | "
+                f"probe | step {epoch:>5d} | "
                 f"E MAE {metrics['probe_e_mae']:.3e} "
                 f"(topo {metrics['probe_e_mae_topological']:.3e}, "
                 f"triv {metrics['probe_e_mae_trivial']:.3e}) | "
@@ -170,38 +164,3 @@ def _safe_mean(values: npt.NDArray[np.float64], mask: npt.NDArray[np.bool_]) -> 
     if not mask.any():
         return float("nan")
     return float(values[mask].mean())
-
-
-if __name__ == "__main__":
-    from kitaev.analytical import bdg_block_batched
-
-    problem = Problem(n_sites=8)
-
-    class Exact(EigenpairModel):
-        """The exact lowest non-negative eigenpair, by ``eigh`` per batch."""
-
-        def __init__(self) -> None:
-            """Hold one parameter, which the probe reads its device from."""
-            super().__init__()
-            self.anchor = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
-
-        def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            """Return ``(E, psi)`` of shapes ``(B, 1)`` and ``(B, 2N)``.
-
-            Args:
-                x: Chemical-potential values, shape ``(B, 1)``.
-
-            Returns:
-                The exact eigenpair at each ``mu``.
-            """
-            h = bdg_block_batched(x, problem.n_sites, problem.hopping, problem.pairing)
-            energies, vectors = torch.linalg.eigh(h)
-            n = problem.n_sites
-            return energies[:, n : n + 1], vectors[:, :, n]
-
-    history = TrainingHistory()
-    probe = BdGEvaluationProbe(problem, mu_grid=np.linspace(0.05, 4.0, 40))
-    probe.on_epoch_end(1, Exact(), history)
-    print({key: f"{history[key][-1]:.1e}" for key in ("probe_e_mae", "probe_edge_mae")})
-    assert history["probe_e_mae"][-1] < 1e-10  # an exact model scores zero
-    assert history["probe_subspace_infidelity_max"][-1] < 1e-10

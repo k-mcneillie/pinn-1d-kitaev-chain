@@ -8,12 +8,16 @@ import numpy as np
 
 from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
 
+#: The ``mu`` grid, in units of ``t``, that probes and the standard figures
+#: evaluate on: 240 points on ``[-4, 4]``.
+MU_GRID = np.linspace(-4.0, 4.0, 240)
+
 
 @dataclass(frozen=True)
 class Problem:
     """One open Kitaev chain: its length and couplings.
 
-    The defaults are the study's chain. See README.md, Design notes: Problem.
+    The defaults are the study's chain.
 
     Attributes:
         n_sites: Number of lattice sites, ``N``.
@@ -37,7 +41,7 @@ class Problem:
     @property
     def transition(self) -> float:
         """The topological transition, ``|mu| = 2 |t|``."""
-        return 2.0 * abs(self.hopping)
+        return self.hamiltonian().transition
 
     def hamiltonian(self) -> KitaevChainHamiltonian:
         """Return the exact BdG Hamiltonian builder for this chain.

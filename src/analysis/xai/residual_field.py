@@ -1,7 +1,4 @@
-"""A model's own physics residual, resolved per chemical potential.
-
-See README.md, Design notes: The residual field.
-"""
+"""A model's own physics residual, resolved per chemical potential."""
 
 from __future__ import annotations
 
@@ -13,9 +10,7 @@ import numpy.typing as npt
 import torch
 
 from analysis.visualisation.evaluation import model_dtype
-from kitaev import Problem, chiral_pointwise_residual, nambu_pointwise_residual
-
-_VALID_BASES = ("nambu", "chiral")
+from kitaev import RESIDUAL_TERMS, Basis, EigenpairModel, Problem, pointwise_residual
 
 
 @dataclass
@@ -29,9 +24,9 @@ class ResidualField:
         residual_min: Smallest residual across seeds at each ``mu``.
         residual_max: Largest residual across seeds at each ``mu``.
         n_seeds: Number of seeds the summary was taken over.
-        basis: ``"nambu"`` or ``"chiral"``, the residual form used.
+        basis: The basis the residual is expressed in.
         label: A short human-readable name for the model.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
     """
 
     mu: npt.NDArray[np.float64]
@@ -39,15 +34,15 @@ class ResidualField:
     residual_min: npt.NDArray[np.float64]
     residual_max: npt.NDArray[np.float64]
     n_seeds: int
-    basis: str
+    basis: Basis
     label: str
     transition: float
 
 
 def sweep_residual_field(
-    models: Sequence[torch.nn.Module],
+    models: Sequence[EigenpairModel],
     *,
-    basis: str,
+    basis: Basis,
     label: str,
     problem: Problem,
     mu_grid: npt.NDArray[np.float64],
@@ -56,14 +51,11 @@ def sweep_residual_field(
     """Evaluate every seed's pointwise residual across ``mu_grid`` and summarise.
 
     Args:
-        models: One trained model per seed, all of the same architecture.
-            For ``basis="chiral"`` each must return the ``(u, v)`` singular
-            pair. For ``basis="nambu"`` each must return the ``2N``
-            eigenvector directly, so an ``(E, psi)`` model has to be wrapped
-            (see :func:`analysis.xai.loading.psi_only`). A single model may
-            be passed as a one-element sequence, in which case the band
-            has zero width.
-        basis: ``"nambu"`` or ``"chiral"``.
+        models: One trained, adapted model per seed, all of the same
+            architecture. A single model may be passed as a one-element
+            sequence, in which case the band has zero width.
+        basis: The basis the residual is expressed in: the Nambu residual
+            of each model's ``psi``, times the basis's residual terms.
         label: A short name for the model, used in figures.
         problem: The chain the models were trained on.
         mu_grid: 1D array of chemical-potential values.
@@ -73,28 +65,22 @@ def sweep_residual_field(
         The populated :class:`ResidualField`.
 
     Raises:
-        ValueError: If ``basis`` is not one of ``"nambu"`` or ``"chiral"``,
-            or if ``models`` is empty.
+        ValueError: If ``models`` is empty.
     """
-    if basis not in _VALID_BASES:
-        raise ValueError(f"basis must be one of {_VALID_BASES}, got {basis!r}")
     if not models:
         raise ValueError("need at least one model")
 
     mu_grid = np.asarray(mu_grid, dtype=float)
-    residual_fn = (
-        chiral_pointwise_residual if basis == "chiral" else nambu_pointwise_residual
-    )
+    terms = RESIDUAL_TERMS[basis]
 
     curves = []
     for model in models:
-        if hasattr(model, "eval"):
-            model.eval()
+        model.eval()
         mu_tensor = torch.tensor(
             mu_grid[:, None], dtype=model_dtype(model), device=device
         )
         with torch.no_grad():
-            residual = residual_fn(model, mu_tensor, problem)
+            residual = terms * pointwise_residual(model, mu_tensor, problem)
         curves.append(residual.detach().cpu().numpy())
 
     stack = np.stack(curves)  # (n_seeds, n_mu)

@@ -9,9 +9,11 @@ import _scoring
 import numpy as np
 import pytest
 import torch
-from _harness import PRESETS, PROBLEM
+from _harness import PRESETS
 
 from kitaev import Problem
+
+PROBLEM = Problem()
 
 _BAND_COLUMNS = [
     "e_mae_topo_deep",
@@ -65,7 +67,9 @@ def _run(history: dict[str, list[float]], adam: int, lbfgs: int) -> Any:
 
 
 def test_topo_density_maes_vanish_for_the_exact_eigenvector() -> None:
-    pair_mae, raw_mae = _scoring.topo_density_maes(_ExactAdapter(), device="cpu")
+    pair_mae, raw_mae = _scoring.topo_density_maes(
+        _ExactAdapter(), problem=PROBLEM, device="cpu"
+    )
 
     assert pair_mae < 1e-6
     assert raw_mae < 1e-6
@@ -187,20 +191,8 @@ def test_provenance_flags_a_short_or_still_falling_run() -> None:
     assert columns["converged"] is False
 
 
-def test_comparison_columns_are_in_csv_order_and_read_the_final_probe() -> None:
-    probe = {
-        f"probe_{key}": [1.0, 0.5]
-        for key in (
-            "e_mae",
-            "e_mae_topological",
-            "e_mae_trivial",
-            "subspace_infidelity",
-            "subspace_infidelity_max",
-            "edge_mae",
-            "psi_norm",
-        )
-    }
-    run = _run({**_history(2), **probe}, adam=1, lbfgs=1)
+def test_comparison_columns_are_in_csv_order_and_rescore_the_final_model() -> None:
+    run = _run(_history(2), adam=1, lbfgs=1)
     run.device, run.wall_seconds = "cpu", 12.345
 
     columns = _scoring.comparison_columns(run, _ExactAdapter(), "fsm")
@@ -212,10 +204,10 @@ def test_comparison_columns_are_in_csv_order_and_read_the_final_probe() -> None:
         "subspace_infidelity_mean",
         "subspace_infidelity_max",
         "edge_mae",
-        "pair_density_mae_topo",
-        "raw_density_mae_topo",
         "psi_norm",
         "reflection_residual",
+        "pair_density_mae_topo",
+        "raw_density_mae_topo",
         "train_loss_final",
         "epochs",
         "wall_seconds",
@@ -223,9 +215,9 @@ def test_comparison_columns_are_in_csv_order_and_read_the_final_probe() -> None:
     provenance = list(_scoring.provenance(run, "fsm"))
     assert list(columns)[13:-6] == provenance
     assert list(columns)[-6:] == _BAND_COLUMNS
-    assert columns["e_mae_full"] == 0.5
-    assert columns["e_mae_topological"] == 0.5  # still the probe's, not the sweep's
-    assert columns["e_mae_topo_deep"] < 1e-6  # the exact adapter, in float32
+    assert columns["e_mae_full"] < 1e-6  # the exact adapter, in float32
+    assert columns["psi_norm"] == pytest.approx(1.0, abs=1e-6)
+    assert columns["e_mae_topo_deep"] < 1e-6
     assert columns["e_zero_mae_topo_deep"] == pytest.approx(6.08e-5, rel=1e-3)
     assert (columns["epochs"], columns["wall_seconds"]) == (2, 12.3)
     assert columns["reflection_residual"] < 1e-5

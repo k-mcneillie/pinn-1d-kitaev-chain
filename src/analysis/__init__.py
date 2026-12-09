@@ -1,4 +1,4 @@
-"""Figures and interpretability on top of the core and trainkit. See README.md."""
+"""Figures and interpretability on top of the core and trainkit."""
 
 from __future__ import annotations
 

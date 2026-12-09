@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import torch
+from torch.utils.data import DataLoader
 
 from kitaev.analytical import KitaevChainHamiltonian
 from kitaev.data.supervised import SupervisedKitaevDataset
@@ -23,7 +23,6 @@ def setup_supervised_dataset():
 def test_init_supervised_dataset(setup_supervised_dataset):
     dataset = setup_supervised_dataset
     assert len(dataset) == 10
-    assert dataset.dim == 4  # 2n_sites
 
 
 def test_getitem(setup_supervised_dataset):
@@ -35,11 +34,11 @@ def test_getitem(setup_supervised_dataset):
     assert psi.shape == (4,)
 
 
-def test_dataloader(setup_supervised_dataset):
-    dataset = setup_supervised_dataset
-    dataloader = dataset.dataloader(batch_size=4, shuffle=True)
-    assert isinstance(dataloader, torch.utils.data.DataLoader)
-    assert dataloader.batch_size == 4
+def test_a_dataloader_batches_the_triples(setup_supervised_dataset):
+    batches = list(DataLoader(setup_supervised_dataset, batch_size=4))
+    assert [len(batch[0]) for batch in batches] == [4, 4, 2]
+    mu, energy, psi = batches[0]
+    assert mu.shape == (4, 1) and energy.shape == (4, 1) and psi.shape == (4, 4)
 
 
 def test_compute_gauge_fixed_labels(setup_supervised_dataset):

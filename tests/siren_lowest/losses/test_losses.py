@@ -1,4 +1,4 @@
-"""Tests for siren_lowest.losses.pinned and the shared operators in bdg."""
+"""Tests for siren_lowest.losses.pinned."""
 
 from __future__ import annotations
 
@@ -8,21 +8,17 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import bdg_operator_split
 from siren_lowest import PinnedFSMLoss, SirenPINN
-from siren_lowest.losses.bdg import bdg_operators
 
 N_SITES = 2
 HIDDEN_FEATURES = 4
 PROBLEM = Problem(n_sites=N_SITES)
-METRIC_KEYS = {"fsm", "var", "pin", "ph", "pin_wt"}
+METRIC_KEYS = {"fsm", "var", "pin", "lam_mean", "pin_wt"}
 
 
 @pytest.fixture
 def tiny_model() -> SirenPINN:
-    return SirenPINN(
-        n_sites=2 * N_SITES, hidden_features=HIDDEN_FEATURES, hidden_layers=1
-    )
+    return SirenPINN(n_sites=N_SITES, hidden_features=HIDDEN_FEATURES, hidden_layers=1)
 
 
 @pytest.fixture
@@ -80,22 +76,6 @@ def test_gradients_flow_to_model_parameters(tiny_model, mu_batch) -> None:
     assert any(torch.any(grad != 0) for grad in grads)
 
 
-def test_bdg_operators_match_the_split_and_follow_the_input_dtype() -> None:
-    problem = Problem(n_sites=3, hopping=0.9, pairing=0.4)
-    like32 = torch.zeros(1)
-    like64 = torch.zeros(1, dtype=torch.float64)
-
-    ops32 = bdg_operators(problem, like32)
-    ops64 = bdg_operators(problem, like64)
-
-    for built, direct in zip(ops32, bdg_operator_split(3, 0.9, 0.4), strict=True):
-        assert torch.equal(built, direct)
-    assert all(op.dtype == torch.float64 for op in ops64)
-    assert ops64[0][0, 1].item() == -0.9  # built in float64, not cast from float32
-
-
-def test_bdg_operators_are_built_once_per_problem_device_and_dtype() -> None:
-    problem = Problem(n_sites=3)
-    first = bdg_operators(problem, torch.zeros(2))
-    again = bdg_operators(Problem(n_sites=3), torch.ones(5))
-    assert all(a is b for a, b in zip(first, again, strict=True))
+def test_anneal_duration_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="anneal_duration"):
+        PinnedFSMLoss(PROBLEM, anneal_duration=0)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
 import _figures
@@ -13,20 +12,14 @@ import pytest
 import torch
 
 from analysis.visualisation import PHYS_REV_B, near_zero_criteria, style_context
-from siren_spectrum import ChiralSVD
-from trainkit import TrainingHistory
+from siren_spectrum import (
+    ChiralSVD,
+    ChiralSVDSymmetrised,
+    SigmaSource,
+    SirenPINNChiralFullSymmetrised,
+)
 
 PRESET = ChiralSVD()
-
-PROBE_KEYS = (
-    "probe_e_mae",
-    "probe_e_mae_topological",
-    "probe_e_mae_trivial",
-    "probe_subspace_infidelity",
-    "probe_subspace_infidelity_max",
-    "probe_edge_mae",
-    "probe_psi_norm",
-)
 
 SUMMARY_KEYS = (
     "infidelity_topological",
@@ -46,38 +39,6 @@ def model() -> torch.nn.Module:
     return PRESET.build_model().eval()
 
 
-def _reflection_residual_before_phase_7(adapter: torch.nn.Module) -> float:
-    """The script's own reflection sweep, as it was before it used ``analysis``."""
-    adapter.eval()
-    half = np.linspace(0.0, 4.0, 200)[:, None]
-    with torch.no_grad():
-        pos = torch.tensor(half, dtype=torch.get_default_dtype())
-        e_pos = np.abs(adapter(pos)[0].detach().cpu().numpy().ravel())
-        e_neg = np.abs(adapter(-pos)[0].detach().cpu().numpy().ravel())
-    return float(np.abs(e_pos - e_neg).max())
-
-
-def test_lowest_pair_metrics_keeps_the_shared_columns(model: torch.nn.Module) -> None:
-    history = TrainingHistory()
-    for i, key in enumerate(PROBE_KEYS):
-        history.record(key, 99.0)
-        history.record(key, float(i))
-    adapter = PRESET.adapt(model)
-    row = _metrics.lowest_pair_metrics(history, adapter, "cpu")
-    assert list(row) == [
-        "e_mae_full",
-        "e_mae_topological",
-        "e_mae_trivial",
-        "subspace_infidelity_mean",
-        "subspace_infidelity_max",
-        "edge_mae",
-        "reflection_residual",
-        "psi_norm",
-    ]
-    assert row["e_mae_full"] == 0.0 and row["psi_norm"] == 6.0
-    assert row["reflection_residual"] == _reflection_residual_before_phase_7(adapter)
-
-
 def test_physical_criteria_scores_the_topological_points(
     model: torch.nn.Module,
 ) -> None:
@@ -89,14 +50,8 @@ def test_physical_criteria_scores_the_topological_points(
     assert 0.5 <= row["majorana_localisation"] <= 1.0
 
 
-def test_write_rows_and_summarise(tmp_path: Path) -> None:
+def test_summarise_takes_the_median_over_seeds() -> None:
     rows = [{key: float(seed) for key in SUMMARY_KEYS} for seed in range(3)]
-    rows = [{"model": "chiral_svd", "seed": i} | row for i, row in enumerate(rows)]
-    out = tmp_path / "rows.csv"
-    _metrics.write_rows(rows, out)
-    with open(out, newline="") as fh:
-        read = list(csv.DictReader(fh))
-    assert list(read[0]) == list(rows[0]) and len(read) == 3
     head, cells = script.summarise(rows).splitlines()
     assert head.split() == list(SUMMARY_KEYS)
     assert cells.split() == ["1.000e+00"] * len(SUMMARY_KEYS)
@@ -111,11 +66,17 @@ def test_render_figures_only_redraws_every_seed(
         torch.save(model.state_dict(), ckpt_dir / f"seed_{seed}.pt")
         (tmp_path / "figures" / "chiral_svd" / f"seed_{seed}").mkdir(parents=True)
     written = _figures.render_figures_only(tmp_path)
-    assert [p.name for p in written] == [
-        "full_spectrum_vs_eigh.png",
-        "majorana_left_right_densities.png",
-        "det_sign_invariant.png",
-    ] * 2 + ["frame_reproducibility.png"]
+    names = [p.name for p in written]
+    assert names[-1] == "frame_reproducibility.png"
+    for seed in (0, 1):
+        seed_names = {p.name for p in written if p.parent.name == f"seed_{seed}"}
+        assert seed_names >= {
+            "energy_sweep.png",
+            "full_spectrum_vs_eigh.png",
+            "majorana_left_right_densities.png",
+            "det_sign_invariant.png",
+        }
+        assert len(seed_names) == 7
     assert all(p.exists() for p in written)
     assert (tmp_path / "figures" / "chiral_svd" / "frame_reproducibility.csv").exists()
 
@@ -131,5 +92,57 @@ def test_render_figures_only_under_a_journal_writes_to_its_directory(
         written = _figures.render_figures_only(tmp_path)
 
     journal_dir = tmp_path / "figures" / "prb" / "chiral_svd" / "seed_0"
-    assert [p.parent for p in written] == [journal_dir] * 3
+    assert {p.parent for p in written} == {journal_dir}
+    assert len(written) == 7
     assert not (tmp_path / "figures" / "chiral_svd").exists()
+
+
+@pytest.mark.parametrize("sigma_source", list(SigmaSource))
+def test_checkpoint_restores_readout_and_dtype(
+    tmp_path: Path, sigma_source: SigmaSource
+) -> None:
+    preset = ChiralSVD(sigma_source=sigma_source)
+    model = preset.build_model().double()
+    checkpoint = tmp_path / "checkpoints" / "chiral_svd" / "seed_0.pt"
+    checkpoint.parent.mkdir(parents=True)
+    torch.save(model.state_dict(), checkpoint)
+    if sigma_source is SigmaSource.SIGNED_RAYLEIGH:
+        sidecar = checkpoint.with_name(_figures.SIGMA_SOURCE_FILE)
+        sidecar.write_text(f"{sigma_source.value}\n")
+
+    restored = _figures.load_model(checkpoint)
+    assert restored.sigma_source is sigma_source
+    mu = torch.tensor([[-1.0], [0.0], [1.0]], dtype=torch.float64)
+    with torch.no_grad():
+        torch.testing.assert_close(model(mu), restored(mu), rtol=0, atol=0)
+
+
+def test_symmetrised_checkpoint_round_trips_through_figures_only(
+    tmp_path: Path,
+) -> None:
+    preset = ChiralSVDSymmetrised(sigma_source=SigmaSource.RAYLEIGH)
+    model = preset.build_model().double()
+    ckpt_dir = tmp_path / "checkpoints" / preset.name
+    ckpt_dir.mkdir(parents=True)
+    (ckpt_dir / _figures.SIGMA_SOURCE_FILE).write_text("rayleigh\n")
+    for seed in (0, 1):
+        torch.save(model.state_dict(), ckpt_dir / f"seed_{seed}.pt")
+
+    restored = _figures.load_model(ckpt_dir / "seed_0.pt")
+    assert isinstance(restored, SirenPINNChiralFullSymmetrised)
+    assert restored.sigma_source is SigmaSource.RAYLEIGH
+    mu = torch.tensor([[-1.0], [0.0], [1.0]], dtype=torch.float64)
+    with torch.no_grad():
+        torch.testing.assert_close(model(mu), restored(mu), rtol=0, atol=0)
+
+    written = _figures.render_figures_only(tmp_path)
+    assert len(written) == 15 and all(p.exists() for p in written)
+    assert (tmp_path / "figures" / preset.name / "seed_1").is_dir()
+
+
+def test_unknown_checkpoint_directory_is_rejected(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoints" / "other" / "seed_0.pt"
+    checkpoint.parent.mkdir(parents=True)
+    torch.save({}, checkpoint)
+    with pytest.raises(ValueError, match="Unknown preset"):
+        _figures.load_model(checkpoint)

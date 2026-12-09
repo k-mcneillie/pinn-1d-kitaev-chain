@@ -29,7 +29,7 @@ class _SpyCallback(Callback):
         self.calls.append(("end", epoch))
 
 
-def _trainer(accelerator, make_session, callbacks, epochs: int = 3) -> UnifiedTrainer:
+def _trainer(accelerator, make_session, callbacks) -> UnifiedTrainer:
     model = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     return UnifiedTrainer(
         session=make_session(),
@@ -37,7 +37,7 @@ def _trainer(accelerator, make_session, callbacks, epochs: int = 3) -> UnifiedTr
         model=model,
         loss_fn=ChiralFSMLoss(Problem(n_sites=N_SITES)),
         optimiser=torch.optim.AdamW(model.parameters(), lr=1e-3),
-        config=TrainerConfig(epochs=epochs, print_freq=100, patience=None),
+        config=TrainerConfig(print_freq=100, patience=None),
         callbacks=callbacks,
     )
 
@@ -48,7 +48,7 @@ def test_trainer_invokes_callbacks_each_epoch_in_order(
     spy = _SpyCallback()
     trainer = _trainer(accelerator, make_session, [spy])
     loader = stream(MuSampler(REGIONS), batch_size=32, steps_per_epoch=2)
-    trainer.fit(loader)
+    trainer.fit(loader, epochs=3)
 
     assert spy.calls == [
         ("start", 1),
@@ -64,8 +64,8 @@ def test_trainer_advances_a_curriculum_sampler(accelerator, make_session) -> Non
     curriculum = CurriculumSampler(
         [(1, (SamplingRegion(low=0.0, high=1.0, weight=1.0),)), (2, REGIONS)]
     )
-    trainer = _trainer(accelerator, make_session, [curriculum], epochs=2)
+    trainer = _trainer(accelerator, make_session, [curriculum])
     loader = stream(curriculum, batch_size=32, steps_per_epoch=2)
-    trainer.fit(loader)
+    trainer.fit(loader, epochs=2)
 
     assert curriculum._active is curriculum.stages[1][1]

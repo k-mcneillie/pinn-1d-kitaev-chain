@@ -1,7 +1,4 @@
-"""The chiral block at ``mu = 0``: the parity of ``N`` decides ``sigma_1(0)``.
-
-See src/siren_lowest/models/README.md, Design notes: SirenPINNChiral.
-"""
+"""The chiral block at ``mu = 0``: the parity of ``N`` decides ``sigma_1(0)``."""
 
 from __future__ import annotations
 

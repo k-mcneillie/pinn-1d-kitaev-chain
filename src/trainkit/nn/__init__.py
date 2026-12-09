@@ -1,4 +1,4 @@
-"""The SIREN layers every model in the project builds on. See README.md."""
+"""The SIREN layers every model in the project builds on."""
 
 from __future__ import annotations
 

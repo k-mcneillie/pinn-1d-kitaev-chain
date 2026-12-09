@@ -28,6 +28,7 @@ from analysis.visualisation.figures import (
     plot_wavefunction_grid,
     plot_wavefunction_waterfall,
 )
+from analysis.visualisation.figures.common import _difference_ceiling
 from trainkit import TrainingHistory
 
 matplotlib.use("Agg")  # headless backend, must be set before pyplot is imported
@@ -69,7 +70,6 @@ def spectral_sweep() -> SpectralSweep:
     return SpectralSweep(
         mu=mu,
         energy_exact=np.abs(mu),
-        energy_pred_signed=np.abs(mu) + 0.01,
         energy_pred=np.abs(mu) + 0.01,
         abs_error=np.full_like(mu, 0.01),
         edge_weight_exact=np.clip(1 - np.abs(mu) / 2, 0, 1),
@@ -85,8 +85,6 @@ def wavefunction_sweep() -> WavefunctionSweep:
     sites = np.arange(5)
     probe_mus = [-3.0, 1.0, 3.0]
     shape = (len(probe_mus), len(sites))
-    density = np.full((len(probe_mus), 2, len(sites)), np.nan)
-    density[1] = 0.4  # only the topological column carries a manifold density
     return WavefunctionSweep(
         probe_mus=probe_mus,
         sites=sites,
@@ -94,7 +92,7 @@ def wavefunction_sweep() -> WavefunctionSweep:
         hole_exact=np.full(shape, 0.2),
         particle_pred=np.full(shape, 0.19),
         hole_pred=np.full(shape, 0.21),
-        manifold_density=density,
+        transition=2.0,
         branch=["keep", "keep", "Xi-flip"],
     )
 
@@ -107,6 +105,7 @@ def mu_reflection_sweep() -> MuReflectionSweep:
         energy_pos=np.abs(mu_half),
         energy_neg=np.abs(mu_half) + 0.001,
         max_abs_diff=0.001,
+        transition=2.0,
     )
 
 
@@ -141,21 +140,19 @@ def test_plot_probe_history_returns_figure(history, tmp_path: Path) -> None:
 
 def test_plot_energy_sweep_returns_figure(spectral_sweep, tmp_path: Path) -> None:
     save_path = tmp_path / "energy.png"
-    fig = plot_energy_sweep(
-        spectral_sweep, hopping=1.0, model_label="test", save_path=save_path
-    )
+    fig = plot_energy_sweep(spectral_sweep, model_label="test", save_path=save_path)
     assert isinstance(fig, Figure)
     assert save_path.exists() and save_path.stat().st_size > 0
 
 
 def test_plot_eigenvector_agreement_returns_figure(spectral_sweep) -> None:
-    fig = plot_eigenvector_agreement(spectral_sweep, hopping=1.0, model_label="test")
+    fig = plot_eigenvector_agreement(spectral_sweep, model_label="test")
     assert isinstance(fig, Figure)
     assert len(fig.axes) == 2
 
 
 def test_plot_wavefunction_grid_one_column_per_probe(wavefunction_sweep) -> None:
-    fig = plot_wavefunction_grid(wavefunction_sweep, hopping=1.0)
+    fig = plot_wavefunction_grid(wavefunction_sweep)
     assert isinstance(fig, Figure)
     assert len(fig.axes) == 2 * len(wavefunction_sweep.probe_mus)
 
@@ -169,19 +166,16 @@ def test_plot_wavefunction_grid_handles_single_probe() -> None:
         hole_exact=np.full((1, 4), 0.25),
         particle_pred=np.full((1, 4), 0.24),
         hole_pred=np.full((1, 4), 0.26),
+        transition=2.0,
     )
-    fig = plot_wavefunction_grid(sweep, hopping=1.0)
+    fig = plot_wavefunction_grid(sweep)
     assert isinstance(fig, Figure)
     assert len(fig.axes) == 2
 
 
 def test_plot_mu_reflection_title_tracks_structural_flag(mu_reflection_sweep) -> None:
-    learned = plot_mu_reflection(
-        mu_reflection_sweep, hopping=1.0, structural_fold=False
-    )
-    structural = plot_mu_reflection(
-        mu_reflection_sweep, hopping=1.0, structural_fold=True
-    )
+    learned = plot_mu_reflection(mu_reflection_sweep, structural_fold=False)
+    structural = plot_mu_reflection(mu_reflection_sweep, structural_fold=True)
     assert "Learned" in learned.axes[0].get_title()
     assert "construction" in structural.axes[0].get_title()
 
@@ -211,13 +205,21 @@ def test_plot_model_comparison_two_panels_and_ticks(tmp_path: Path) -> None:
     bands = [_error_band("chiral", 1e-5), _error_band("nambu", 4e-3)]
     save_path = tmp_path / "comparison.png"
 
-    fig = plot_model_comparison(bands, hopping=1.0, save_path=save_path)
+    fig = plot_model_comparison(bands, save_path=save_path)
 
     assert isinstance(fig, Figure)
     assert len(fig.axes) == 2
     tick_labels = [t.get_text() for t in fig.axes[1].get_xticklabels()]
     assert tick_labels == ["chiral", "nambu"]
     assert save_path.exists() and save_path.stat().st_size > 0
+
+
+def test_plot_model_comparison_rejects_bands_on_different_chains() -> None:
+    bands = [_error_band("chiral", 1e-5), _error_band("nambu", 4e-3)]
+    bands[1].transition = 3.0
+
+    with pytest.raises(ValueError, match="share one transition"):
+        plot_model_comparison(bands)
 
 
 def test_plot_wavefunction_waterfall_three_panels() -> None:
@@ -231,9 +233,10 @@ def test_plot_wavefunction_waterfall_three_panels() -> None:
         hole_exact=np.full(shape, 0.1),
         particle_pred=np.full(shape, 0.09),
         hole_pred=np.full(shape, 0.11),
+        transition=2.0,
     )
 
-    fig = plot_wavefunction_waterfall(sweep, hopping=1.0, model_label="chiral")
+    fig = plot_wavefunction_waterfall(sweep, model_label="chiral")
 
     assert isinstance(fig, Figure)
     # 2 rows x 3 cols of image axes, one shared density colourbar, one diff bar
@@ -260,12 +263,11 @@ def test_plot_pair_density_waterfall_is_gauge_invariant_combination(
         hole_exact=np.full(shape, 0.2),
         particle_pred=particle_a,
         hole_pred=hole_a,
+        transition=2.0,
     )
     save_path = tmp_path / "pair.png"
 
-    fig = plot_pair_density_waterfall(
-        sweep, hopping=1.0, model_label="chiral", save_path=save_path
-    )
+    fig = plot_pair_density_waterfall(sweep, model_label="chiral", save_path=save_path)
 
     assert isinstance(fig, Figure)
     # model, exact, |diff| image axes + two colourbars
@@ -284,12 +286,17 @@ def test_plot_spectral_fan_with_and_without_predicted(spectral_sweep) -> None:
         transition=2.0,
     )
 
-    bare = plot_spectral_fan(low, hopping=1.0)
-    overlaid = plot_spectral_fan(
-        low, hopping=1.0, predicted=spectral_sweep, model_label="chiral"
-    )
+    bare = plot_spectral_fan(low)
+    overlaid = plot_spectral_fan(low, predicted=spectral_sweep, model_label="chiral")
 
     assert isinstance(bare, Figure)
     assert isinstance(overlaid, Figure)
     labels = [line.get_label() for line in overlaid.axes[0].get_lines()]
     assert any("chiral branch" in str(label) for label in labels)
+
+
+def test_difference_ceiling_is_positive_when_the_error_is_exactly_zero() -> None:
+    zero = np.zeros((4, 3))
+
+    assert _difference_ceiling(zero, zero) == 1.0
+    assert _difference_ceiling(zero, np.full((4, 3), 0.5)) == 0.5

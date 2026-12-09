@@ -8,10 +8,7 @@ from torch import Tensor
 
 
 class Sampler(ABC):
-    """A source of training inputs, drawn afresh on every call.
-
-    See README.md, Design notes: Sampler.
-    """
+    """A source of training inputs, drawn afresh on every call."""
 
     @abstractmethod
     def sample(self, n: int) -> Tensor | tuple[Tensor, ...]:
