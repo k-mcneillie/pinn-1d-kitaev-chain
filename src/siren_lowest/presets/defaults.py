@@ -1,18 +1,10 @@
-"""The study's shared defaults: schedule, trainer settings, probe grid and smoke budget.
-
-See README.md, Design notes: The study defaults and Smoke runs.
-"""
+"""The study's shared defaults: schedule, trainer, probe interval and smoke budget."""
 
 from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from trainkit import TrainerConfig, TwoPhaseConfig
-
-#: The ``mu`` grid the probe and the standard figures evaluate on.
-MU_GRID = np.linspace(-4.0, 4.0, 240)
 
 #: Probe interval of a full run, in epochs.
 PROBE_EVERY = 50
@@ -24,6 +16,8 @@ SMOKE_TWO_PHASE: dict[str, Any] = {
     "lbfgs_max_iter": 5,
     "lbfgs_history_size": 10,
 }
+#: AdamW epochs of a smoke ``--budget-sweep``.
+SMOKE_BUDGET_SWEEP = (4, 8)
 #: Training batches per epoch of a smoke run.
 SMOKE_STEPS_PER_EPOCH = 3
 #: Probe interval of a smoke run, in epochs.

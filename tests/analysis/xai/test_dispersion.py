@@ -11,6 +11,8 @@ from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import ChiralToBdGAdapter, SirenPINNChiral
 
+from ..visualisation.test_evaluation import _ExactModel
+
 N_SITES = 6
 
 
@@ -51,3 +53,15 @@ def test_float64_adapters_are_fed_a_float64_grid() -> None:
     dispersion = sweep_seed_dispersion(adapters, hamiltonian, np.linspace(-3, 3, 5))
 
     assert np.all(np.isfinite(dispersion.energy_std))
+
+
+def test_trivial_phase_density_spread_ignores_the_branch_gauge() -> None:
+    hamiltonian = KitaevChainHamiltonian(n_sites=N_SITES, hopping=1.0, pairing=0.5)
+    models = [
+        _ExactModel(hamiltonian, swapped=False),
+        _ExactModel(hamiltonian, swapped=True),
+    ]
+
+    dispersion = sweep_seed_dispersion(models, hamiltonian, np.array([-3.0, 3.0]))
+
+    assert dispersion.density_std_max == pytest.approx(np.zeros(2), abs=1e-6)

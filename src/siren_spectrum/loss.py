@@ -5,89 +5,81 @@ from __future__ import annotations
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import chiral_block_batched
-from trainkit import Loss
+from trainkit import Loss, linear_ramp
+
+from .residuals import _svd_residual
 
 
 class ChiralSVDLoss(Loss):
     """Single Frobenius residual for the full SVD of the chiral block.
 
-    See README.md, Design notes: ChiralSVDLoss.
+    Each optional term is off when its argument is ``None``.
 
     Attributes:
         problem: The chain ``h(mu)`` is built for.
-        gauge_weight: Weight of the optional frame-smoothness term.
-        gauge_delta: Finite-difference step in ``mu`` for that term.
+        gauge_weight: Weight of the frame-smoothness term, or ``None``.
         reweight_eps: Floor for the per-column ``1 / sigma_k^2``
-            reweighting, or ``None`` to disable it.
+            reweighting, or ``None``.
         curriculum_triples: Number of smallest triples under the curriculum
-            weight, or ``0`` to disable the curriculum.
-        curriculum_hold: Epochs the curriculum weight is held at
-            ``curriculum_start``.
+            weight, or ``None``.
+        curriculum_hold: Epochs the curriculum weight is held at ``0``.
         curriculum_ramp: Epochs over which the curriculum weight rises to
             ``1.0``.
-        curriculum_start: The held (initial) curriculum weight, in
-            ``[0, 1]``.
     """
 
     def __init__(
         self,
         problem: Problem = Problem(),
         *,
-        gauge_weight: float = 0.0,
-        gauge_delta: float = 1e-2,
+        gauge_weight: float | None = None,
         reweight_eps: float | None = None,
-        curriculum_triples: int = 0,
+        curriculum_triples: int | None = None,
         curriculum_hold: int = 500,
         curriculum_ramp: int = 1000,
-        curriculum_start: float = 0.0,
     ) -> None:
         """Initialise the loss with its chain and its optional terms.
 
         Args:
             problem: The chain ``h(mu)`` is built for.
             gauge_weight: Weight of the finite-difference frame-smoothness
-                term. ``0.0`` (the default) disables it entirely.
-            gauge_delta: Step in ``mu`` used by the smoothness term.
+                term, which compares the frames at ``mu`` and
+                ``mu + 0.01``. ``None`` (the default) disables it.
             reweight_eps: Positive floor for the per-column
                 ``1 / (sigma_k^2 + reweight_eps^2)`` reweighting.
                 ``None`` (the default) disables the reweighting.
             curriculum_triples: Number of smallest predicted triples placed
-                under the epoch-keyed curriculum weight. ``0`` (the
+                under the epoch-keyed curriculum weight. ``None`` (the
                 default) disables the curriculum.
-            curriculum_hold: Epochs to hold the curriculum weight at
-                ``curriculum_start`` before ramping.
+            curriculum_hold: Epochs to hold the curriculum weight at ``0``
+                before ramping.
             curriculum_ramp: Epochs over which the curriculum weight rises
-                linearly from ``curriculum_start`` to ``1.0``.
-            curriculum_start: The held (initial) curriculum weight, in
-                ``[0, 1]``.
+                linearly from ``0`` to ``1.0``.
 
         Raises:
-            ValueError: If ``reweight_eps`` is not positive, if
-                ``curriculum_triples`` is outside ``[0, n_sites]``, if
-                ``curriculum_hold`` is negative, if ``curriculum_ramp`` is
-                below ``1``, or if ``curriculum_start`` is outside
-                ``[0, 1]``.
+            ValueError: If ``gauge_weight`` or ``reweight_eps`` is set and
+                not positive, if ``curriculum_triples`` is set outside
+                ``[1, n_sites]``, if ``curriculum_hold`` is negative, or if
+                ``curriculum_ramp`` is below ``1``.
         """
+        if gauge_weight is not None and gauge_weight <= 0.0:
+            raise ValueError("gauge_weight must be positive when set.")
         if reweight_eps is not None and reweight_eps <= 0.0:
             raise ValueError("reweight_eps must be positive when set.")
-        if not 0 <= curriculum_triples <= problem.n_sites:
-            raise ValueError("curriculum_triples must lie in [0, n_sites].")
+        if curriculum_triples is not None and not (
+            1 <= curriculum_triples <= problem.n_sites
+        ):
+            raise ValueError("curriculum_triples must lie in [1, n_sites] when set.")
         if curriculum_hold < 0:
             raise ValueError("curriculum_hold must be non-negative.")
         if curriculum_ramp < 1:
             raise ValueError("curriculum_ramp must be at least 1.")
-        if not 0.0 <= curriculum_start <= 1.0:
-            raise ValueError("curriculum_start must lie in [0, 1].")
 
         self.problem = problem
         self.gauge_weight = gauge_weight
-        self.gauge_delta = gauge_delta
         self.reweight_eps = reweight_eps
         self.curriculum_triples = curriculum_triples
         self.curriculum_hold = curriculum_hold
         self.curriculum_ramp = curriculum_ramp
-        self.curriculum_start = curriculum_start
 
     def _curriculum_fraction(self, epoch: int) -> float:
         """Return the curriculum weight on the smallest triples at ``epoch``.
@@ -96,18 +88,16 @@ class ChiralSVDLoss(Loss):
             epoch: The 1-based epoch.
 
         Returns:
-            ``1.0`` when the curriculum is disabled; otherwise
-            ``curriculum_start`` through the hold, then linear to ``1.0``
-            over ``curriculum_ramp`` epochs, then ``1.0``.
+            ``0.0`` through the hold, then linear to ``1.0`` over
+            ``curriculum_ramp`` epochs, then ``1.0``.
         """
-        if self.curriculum_triples == 0:
-            return 1.0
-        if epoch <= self.curriculum_hold:
-            return self.curriculum_start
-        progress = (epoch - self.curriculum_hold) / self.curriculum_ramp
-        if progress >= 1.0:
-            return 1.0
-        return self.curriculum_start + (1.0 - self.curriculum_start) * progress
+        return linear_ramp(
+            epoch,
+            start=0.0,
+            end=1.0,
+            duration=self.curriculum_ramp,
+            hold=self.curriculum_hold,
+        )
 
     def __call__(
         self,
@@ -121,41 +111,41 @@ class ChiralSVDLoss(Loss):
             model: The model being trained. Must return an
                 ``(U, sigma, V)`` triple of shapes ``(batch_size, N, N)``,
                 ``(batch_size, N)`` and ``(batch_size, N, N)`` when called
-                on ``mu``.
+                on ``mu``. The reconstruction uses the supplied diagonal signs.
             batch: ``(mu, ...)`` with ``mu`` of shape ``(batch_size, 1)``;
                 anything after ``mu`` is ignored.
             epoch: Drives the optional curriculum weight; ignored when
-                ``curriculum_triples == 0``.
+                ``curriculum_triples`` is ``None``.
 
         Returns:
             Tuple of ``(total_loss, metrics)``, where ``metrics`` holds the
             raw Frobenius residual (``svd``), the actually-minimised
             residual after any reweighting/curriculum (``svd_weighted``),
             the mean smallest and largest singular values, an orthogonality
-            tripwire for ``U``, the optional gauge term with its weight,
-            the reweighting floor and the current curriculum weight.
+            tripwire for ``U``, the frame-smoothness term (``gauge``, zero
+            when it is off) and the curriculum weight (``curriculum_wt``,
+            ``1.0`` when the curriculum is off).
         """
         mu = batch[0]
         n_sites = self.problem.n_sites
         u_mat, sigma, v_mat = model(mu)
-        h_batch = chiral_block_batched(
-            mu, n_sites, self.problem.hopping, self.problem.pairing
-        )
-
-        resid = torch.bmm(h_batch, v_mat) - u_mat * sigma.unsqueeze(1)
+        resid = _svd_residual(mu, u_mat, sigma, v_mat, self.problem)
         loss_resid = torch.mean(resid**2)
+        magnitudes = sigma.abs()
 
-        curriculum_frac = self._curriculum_fraction(epoch)
-        if self.reweight_eps is None and self.curriculum_triples == 0:
+        curriculum_frac = (
+            1.0 if self.curriculum_triples is None else self._curriculum_fraction(epoch)
+        )
+        if self.reweight_eps is None and self.curriculum_triples is None:
             loss_svd = loss_resid
         else:
             col_sq = (resid**2).sum(dim=1)  # (batch, N): per-column residual
             col_weight = torch.ones_like(col_sq)
             if self.reweight_eps is not None:
                 col_weight = col_weight / (sigma**2 + self.reweight_eps**2)
-            if self.curriculum_triples > 0:
+            if self.curriculum_triples is not None:
                 smallest = torch.topk(
-                    sigma, self.curriculum_triples, dim=1, largest=False
+                    magnitudes, self.curriculum_triples, dim=1, largest=False
                 ).indices
                 ramp = torch.ones_like(col_sq)
                 ramp.scatter_(1, smallest, curriculum_frac)
@@ -165,30 +155,30 @@ class ChiralSVDLoss(Loss):
         eye = torch.eye(n_sites, device=u_mat.device, dtype=u_mat.dtype)
         ortho_u = torch.mean((torch.bmm(u_mat.transpose(1, 2), u_mat) - eye) ** 2)
 
-        if self.gauge_weight > 0.0:
-            u_next, _sigma_next, v_next = model(mu + self.gauge_delta)
+        total_loss = loss_svd
+        if self.gauge_weight is not None:
+            u_next, _sigma_next, v_next = model(mu + 1e-2)
             loss_gauge = torch.mean((u_next - u_mat) ** 2) + torch.mean(
                 (v_next - v_mat) ** 2
             )
+            total_loss = loss_svd + self.gauge_weight * loss_gauge
         else:
             loss_gauge = mu.new_zeros(())
-
-        total_loss = loss_svd + self.gauge_weight * loss_gauge
 
         return total_loss, {
             "svd": loss_resid.detach(),
             "svd_weighted": loss_svd.detach(),
-            "sigma_min_mean": sigma.min(dim=1).values.mean().detach(),
-            "sigma_max_mean": sigma.max(dim=1).values.mean().detach(),
+            "sigma_min_mean": magnitudes.min(dim=1).values.mean().detach(),
+            "sigma_max_mean": magnitudes.max(dim=1).values.mean().detach(),
             "ortho_u": ortho_u.detach(),
             "gauge": loss_gauge.detach(),
-            "gauge_wt": self.gauge_weight,
-            "reweight_eps": self.reweight_eps if self.reweight_eps is not None else 0.0,
             "curriculum_wt": curriculum_frac,
         }
 
 
 if __name__ == "__main__":
+    from kitaev.analytical import chiral_block_batched
+
     problem = Problem(n_sites=6)
 
     class ExactSVD(torch.nn.Module):

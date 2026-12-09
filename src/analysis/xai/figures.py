@@ -1,7 +1,4 @@
-"""Figures for the interpretability pipeline, in the shared house style.
-
-See README.md, Design notes: The xai figures.
-"""
+"""Figures for the interpretability pipeline, in the shared house style."""
 
 from __future__ import annotations
 
@@ -12,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
 
+from analysis.visualisation.evaluation import shared_transition
 from analysis.visualisation.style import (
     CORAL,
     INK,
@@ -87,7 +85,6 @@ def plot_transparency_axis(
 def plot_conditioning(
     sweeps: Sequence[ConditioningSweep],
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
@@ -96,17 +93,21 @@ def plot_conditioning(
     Args:
         sweeps: One :class:`~analysis.xai.conditioning.ConditioningSweep` per
             basis.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A two-panel figure, condition number and smallest gap against
         ``mu``.
+
+    Raises:
+        ValueError: If the sweeps differ in ``transition``.
     """
     use_style()
     fig, axes = plt.subplots(1, 2, figsize=figure_size((12, 4.4), columns=2))
     mu_max = max(float(np.abs(s.mu).max()) for s in sweeps)
+    two_sided = min(float(s.mu.min()) for s in sweeps) < 0
+    transition = shared_transition(s.transition for s in sweeps)
 
     for ax, attr, title in (
         (
@@ -116,7 +117,7 @@ def plot_conditioning(
         ),
         (axes[1], "sigma_min", r"Smallest residual gap $\sigma_{\min}$"),
     ):
-        mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
+        mark_transition(ax, transition=transition, mu_max=mu_max, two_sided=two_sided)
         for sweep, colour in zip(sweeps, SERIES_COLOURS, strict=False):
             ax.plot(
                 sweep.mu, getattr(sweep, attr), color=colour, lw=1.8, label=sweep.basis
@@ -134,7 +135,6 @@ def plot_conditioning(
 def plot_seed_dispersion(
     dispersion: SeedDispersion,
     *,
-    hopping: float,
     model_label: str,
     ylim: tuple[float, float] | None = None,
     save_path: str | Path | None = None,
@@ -145,7 +145,6 @@ def plot_seed_dispersion(
     Args:
         dispersion: The result of
             :func:`analysis.xai.dispersion.sweep_seed_dispersion`.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         model_label: A short name for the model, used in the title.
         ylim: Optional ``(low, high)`` limits for the shared log axis.
             Pass the same tuple to every model's plot so the panels are
@@ -162,7 +161,10 @@ def plot_seed_dispersion(
     use_style()
     fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=1))
     mu_max = float(np.abs(dispersion.mu).max())
-    mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
+    two_sided = bool(dispersion.mu.min() < 0)
+    mark_transition(
+        ax, transition=dispersion.transition, mu_max=mu_max, two_sided=two_sided
+    )
 
     ax.plot(
         dispersion.mu,
@@ -212,7 +214,6 @@ def plot_seed_dispersion(
 def plot_residual_field(
     fields: Sequence[ResidualField],
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
@@ -225,18 +226,22 @@ def plot_residual_field(
     Args:
         fields: One :class:`~analysis.xai.residual_field.ResidualField` per
             model.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         A single-axis figure with one residual curve per model on a log
         scale.
+
+    Raises:
+        ValueError: If the fields differ in ``transition``.
     """
     use_style()
     fig, ax = plt.subplots(figsize=figure_size((9, 4.6), columns=1))
     mu_max = max(float(np.abs(f.mu).max()) for f in fields)
-    mark_transition(ax, hopping=hopping, mu_max=mu_max, two_sided=True)
+    two_sided = min(float(f.mu.min()) for f in fields) < 0
+    transition = shared_transition(f.transition for f in fields)
+    mark_transition(ax, transition=transition, mu_max=mu_max, two_sided=two_sided)
 
     for field, colour in zip(fields, SERIES_COLOURS, strict=False):
         band_label = (

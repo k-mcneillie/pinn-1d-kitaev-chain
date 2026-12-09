@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 
 from analysis.xai.conditioning import sweep_conditioning
-from kitaev import Problem
+from kitaev import Basis, Problem
 
 MU_GRID = np.linspace(-4.0, 4.0, 41)
 
 
 @pytest.mark.parametrize("basis", ["nambu", "chiral"])
-def test_shapes_and_condition_number_definition(basis: str) -> None:
+def test_shapes_and_condition_number_definition(basis: Basis) -> None:
     sweep = sweep_conditioning(basis=basis, problem=Problem(n_sites=8), mu_grid=MU_GRID)
 
     assert sweep.mu.shape == sweep.sigma_min.shape == (41,)
@@ -37,10 +37,3 @@ def test_chiral_gap_survives_where_the_nambu_gap_collapses() -> None:
     assert nambu.sigma_min[0] < 1e-2
     assert chiral.sigma_min[0] > 0.1
     assert chiral.sigma_min[0] > 10.0 * nambu.sigma_min[0]
-
-
-def test_rejects_unknown_basis() -> None:
-    with pytest.raises(ValueError, match="basis must be one of"):
-        sweep_conditioning(
-            basis="majorana", problem=Problem(n_sites=6), mu_grid=MU_GRID
-        )

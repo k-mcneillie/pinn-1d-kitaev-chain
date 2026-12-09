@@ -34,7 +34,6 @@ def plot_loss_history(
     weight_key: str | None = None,
     split_epoch: int | None = None,
     floor_value: float | None = None,
-    total_title: str = "Total loss",
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
@@ -58,7 +57,6 @@ def plot_loss_history(
             :func:`analysis.visualisation.evaluation.fsm_convergence_floor`).
             Makes "flat sits on the line, so it converged rather than
             stalled" legible.
-        total_title: Title for the left panel.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -80,7 +78,7 @@ def plot_loss_history(
             label="val",
         )
     axes[0].set_yscale("log")
-    axes[0].set_title(total_title)
+    axes[0].set_title("Total loss")
     axes[0].set_xlabel("epoch")
     if split_epoch is not None:
         mark_phase_split(axes[0], split_epoch)

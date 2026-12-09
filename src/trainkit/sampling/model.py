@@ -9,8 +9,6 @@ from dataclasses import dataclass
 class SamplingRegion:
     """One weighted interval of a mixture distribution over ``mu``.
 
-    See README.md, Design notes: SamplingRegion.
-
     Attributes:
         low: Lower bound of the interval (inclusive).
         high: Upper bound of the interval (exclusive).

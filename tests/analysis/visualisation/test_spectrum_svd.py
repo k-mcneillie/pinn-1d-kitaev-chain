@@ -19,8 +19,10 @@ from analysis.visualisation import (
     sweep_majorana_densities,
     sweep_svd_spectrum,
 )
+from analysis.visualisation.evaluation.svd import _majorana_pair
 from kitaev import Problem
 from kitaev.analytical import chiral_block_batched
+from siren_spectrum import ChiralSVDLoss, SigmaSource
 
 matplotlib.use("Agg")  # headless backend, must be set before pyplot is imported
 import matplotlib.pyplot as plt  # noqa: E402
@@ -31,6 +33,8 @@ MU = np.linspace(-3.5, 3.5, 15)
 
 class ExactFrame(torch.nn.Module):
     """Return the exact SVD ``(U, sigma, V)`` of ``h(mu)``, in float64."""
+
+    sigma_source = SigmaSource.HEAD
 
     def __init__(self) -> None:
         super().__init__()
@@ -75,11 +79,50 @@ class SignFlippedFrame(ExactFrame):
         return -u, s, -v
 
 
+class SignedFrame(ExactFrame):
+    """Place the sign of the largest singular triple in its diagonal entry."""
+
+    sigma_source = SigmaSource.SIGNED_RAYLEIGH
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        u, s, v = super().forward(x)
+        s[:, 0].neg_()
+        v[:, :, 0].neg_()
+        return u, s, v
+
+
+def test_sweeps_use_the_physical_spectrum_of_a_signed_frame() -> None:
+    hamiltonian = PROBLEM.hamiltonian()
+    model = SignedFrame()
+    spectrum = sweep_svd_spectrum(model, hamiltonian, MU)
+    np.testing.assert_allclose(
+        spectrum.spectrum_pred, spectrum.spectrum_exact, atol=1e-12
+    )
+    np.testing.assert_allclose(
+        spectrum.sigma_min_pred, spectrum.sigma_min_exact, atol=1e-12
+    )
+    np.testing.assert_array_equal(spectrum.det_sign_pred, spectrum.det_sign_exact)
+    end_modes = sweep_majorana_densities(model, hamiltonian, (0.3, 1.2))
+    np.testing.assert_allclose(end_modes.left_pred, end_modes.left_exact, atol=1e-10)
+    np.testing.assert_allclose(end_modes.right_pred, end_modes.right_exact, atol=1e-10)
+
+
 def test_frame_dispersions_vanish_for_frames_equal_up_to_sign() -> None:
-    density, frame = frame_dispersions([ExactFrame(), SignFlippedFrame()], MU)
+    pair = [ExactFrame(), SignFlippedFrame()]
+    density, frame = frame_dispersions(pair, MU)
     assert density == pytest.approx(0.0, abs=1e-12)
     assert frame == pytest.approx(0.0, abs=1e-8)
     assert frame_dispersions([ExactFrame()], MU)[1] == 0.0
+    raw_density, raw_frame = frame_dispersions(pair, MU, align_signs=False)
+    assert raw_density == density
+    assert raw_frame == pytest.approx(2 * np.sqrt(PROBLEM.n_sites))
+
+    mu = torch.tensor(MU[:, None])
+    loss = ChiralSVDLoss(PROBLEM, gauge_weight=1e-3)
+    _, reference = loss(pair[0], (mu,), 1)
+    _, flipped = loss(pair[1], (mu,), 1)
+    assert reference["gauge"] > 0
+    torch.testing.assert_close(reference["gauge"], flipped["gauge"])
 
 
 def test_figures_render_and_save(tmp_path: Path) -> None:
@@ -87,9 +130,9 @@ def test_figures_render_and_save(tmp_path: Path) -> None:
     spectrum = sweep_svd_spectrum(ExactFrame(), hamiltonian, MU)
     majoranas = sweep_majorana_densities(ExactFrame(), hamiltonian, (0.3,))
     figures = {
-        "full": plot_full_spectrum(spectrum, hopping=1.0, save_path=tmp_path / "a.png"),
+        "full": plot_full_spectrum(spectrum, save_path=tmp_path / "a.png"),
         "majorana": plot_majorana_densities(majoranas, save_path=tmp_path / "b.png"),
-        "det": plot_det_sign(spectrum, hopping=1.0, save_path=tmp_path / "c.png"),
+        "det": plot_det_sign(spectrum, save_path=tmp_path / "c.png"),
         "frame": plot_frame_reproducibility(
             0.01, 0.5, n_seeds=3, save_path=tmp_path / "d.png"
         ),
@@ -101,3 +144,20 @@ def test_figures_render_and_save(tmp_path: Path) -> None:
         "c.png",
         "d.png",
     ]
+
+
+def test_predicted_pair_is_ordered_by_its_own_left_weight() -> None:
+    left = np.array([0.4, 0.3, 0.2, 0.05, 0.03, 0.02])
+    right = left[::-1].copy()
+    exact_left, exact_right = np.roll(left, 1), np.roll(right, -1)
+
+    first = _majorana_pair(left, right, exact_left, exact_right)
+    swapped = _majorana_pair(right, left, exact_left, exact_right)
+
+    for a, b in zip(first, swapped, strict=True):
+        np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(first[0], left)
+    np.testing.assert_array_equal(first[1], right)
+    # An exact pair in the opposite order does not change the predicted order.
+    reversed_exact = _majorana_pair(left, right, exact_right, exact_left)
+    np.testing.assert_array_equal(reversed_exact[0], left)

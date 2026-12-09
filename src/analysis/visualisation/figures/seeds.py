@@ -32,19 +32,15 @@ _DEFAULT_SLICE_MUS_IN_T = (0.0, 0.6, 1.4, 2.6)
 def plot_seed_density_dispersion_maps(
     sweep: SeedDensitySweep,
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
     r"""Image the inter-seed spread of one model's site density, two ways.
 
-    See README.md, Design notes: plot_seed_density_dispersion_maps.
-
     Args:
         sweep: A
             :class:`~analysis.visualisation.evaluation.SeedDensitySweep`
             with two or more seeds.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -73,7 +69,9 @@ def plot_seed_density_dispersion_maps(
     images: list[Any] = []
     for ax, (title, data) in zip(axes, panels, strict=True):
         images.append(
-            _density_heatmap(ax, data, mu, hopping=hopping, cmap="magma", vmax=vmax)
+            _density_heatmap(
+                ax, data, mu, transition=sweep.transition, cmap="magma", vmax=vmax
+            )
         )
         ax.set_title(title)
         ax.set_ylabel("site $n$")
@@ -100,21 +98,18 @@ def plot_seed_density_dispersion_maps(
 def plot_seed_density_slices(
     sweep: SeedDensitySweep,
     *,
-    hopping: float,
     mu_values_in_t: Sequence[float] = _DEFAULT_SLICE_MUS_IN_T,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
     r"""Per-seed site-density profiles at a few fixed ``mu``, three rows.
 
-    See README.md, Design notes: plot_seed_density_slices.
-
     Args:
         sweep: A
             :class:`~analysis.visualisation.evaluation.SeedDensitySweep`.
-        hopping: The hopping amplitude ``t``.
-        mu_values_in_t: Slice positions in units of ``t``; the nearest
-            available grid point is used for each.
+        mu_values_in_t: Slice positions in units of ``t``, that is of
+            ``sweep.transition / 2``; the nearest available grid point is
+            used for each.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -124,11 +119,11 @@ def plot_seed_density_slices(
     use_style()
     mu = np.asarray(sweep.mu, dtype=float)
     sites = np.asarray(sweep.sites)
-    targets = [v * hopping for v in mu_values_in_t]
+    targets = [v * sweep.transition / 2.0 for v in mu_values_in_t]
     idxs = [int(np.argmin(np.abs(mu - t))) for t in targets]
     colours = seed_colours(sweep.n_seeds)
 
-    topological = np.abs(mu) < 2 * hopping
+    topological = np.abs(mu) < sweep.transition
     # Particle/hole rows: reference is rho_n/2 inside the phase (a single
     # representative is arbitrary there) and the lowest eigenvector's own
     # density outside it. The pair-density row is rho_n/2 everywhere.
@@ -211,20 +206,16 @@ def plot_seed_density_slices(
 def plot_seed_edge_weight_envelope(
     sweeps: Sequence[SeedDensitySweep],
     *,
-    hopping: float,
     n_edge_sites: int = 2,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
     r"""Cross-seed envelope of the left-end weight, raw vs gauge-invariant.
 
-    See README.md, Design notes: plot_seed_edge_weight_envelope.
-
     Args:
         sweeps: One
             :class:`~analysis.visualisation.evaluation.SeedDensitySweep`
             per model, in plot order.
-        hopping: The hopping amplitude ``t``.
         n_edge_sites: Sites counted at the left end of the chain.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
@@ -247,15 +238,14 @@ def plot_seed_edge_weight_envelope(
         squeeze=False,
     )
     flat = axes.ravel()
-    left = np.arange(n_edge_sites)
     for ax, sweep in zip(flat, sweeps, strict=False):
         mu = np.asarray(sweep.mu, dtype=float)
         mu_max = float(np.abs(mu).max())
-        for which, colour, name in (
-            ("raw", CORAL, "raw sectors"),
-            ("pair", TEAL, r"gauge-invariant $\rho_n/2$"),
+        for weight, colour, name in (
+            (sweep.raw_left_weight, CORAL, "raw sectors"),
+            (sweep.pair_left_weight, TEAL, r"gauge-invariant $\rho_n/2$"),
         ):
-            ew = sweep.edge_weight(which, n_edge_sites=n_edge_sites, end="left")
+            ew = weight(n_edge_sites)
             ax.fill_between(
                 mu,
                 ew.min(axis=0),
@@ -266,12 +256,13 @@ def plot_seed_edge_weight_envelope(
                 label=f"{name} (seed range)",
             )
             ax.plot(mu, np.median(ew, axis=0), color=colour, lw=1.4)
-        exact_ew = sweep.pair_particle_exact[:, left].sum(
-            axis=1
-        ) + sweep.pair_hole_exact[:, left].sum(axis=1)
+        exact_ew = sweep.pair_left_weight_exact(n_edge_sites)
         ax.plot(mu, exact_ew, color=INK, ls=(0, (4, 3)), lw=1.3, label="exact")
         mark_transition(
-            ax, hopping=hopping, mu_max=mu_max, two_sided=bool(mu.min() < 0)
+            ax,
+            transition=sweep.transition,
+            mu_max=mu_max,
+            two_sided=bool(mu.min() < 0),
         )
         ax.set_title(sweep.model_label, fontsize=font_size(11))
         ax.set_xlabel(r"$\mu / t$")

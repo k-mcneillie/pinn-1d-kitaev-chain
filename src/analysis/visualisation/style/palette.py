@@ -1,7 +1,4 @@
-"""The project's colours, shared by every style, figure and animation.
-
-See README.md.
-"""
+"""The project's colours, shared by every style, figure and animation."""
 
 from __future__ import annotations
 

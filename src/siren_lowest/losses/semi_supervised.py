@@ -5,15 +5,30 @@ from __future__ import annotations
 import torch
 
 from kitaev import Problem
-from trainkit import Loss
+from kitaev.analytical import bdg_block_batched
+from kitaev.residuals import nambu_fsm_terms
+from trainkit import Loss, linear_ramp
 
-from .bdg import align_sign, batched_hamiltonian, bdg_operators
+
+def _align_sign(psi_pred: torch.Tensor, psi_target: torch.Tensor) -> torch.Tensor:
+    """Return ``psi_target`` with each row's overall sign matched to ``psi_pred``.
+
+    Args:
+        psi_pred: Predicted eigenvectors, shape ``(batch_size, 2N)``.
+        psi_target: Target eigenvectors, the same shape.
+
+    Returns:
+        ``psi_target`` with rows negated where their overlap with
+        ``psi_pred`` is negative; the sign carries no gradient.
+    """
+    with torch.no_grad():
+        sign = torch.sign(torch.sum(psi_pred * psi_target, dim=1, keepdim=True))
+        sign = torch.where(sign == 0, torch.ones_like(sign), sign)
+    return sign * psi_target
 
 
 class SemiSupervisedFSMLoss(Loss):
     """Label-anchored folded-spectrum loss for a single-head Nambu model.
-
-    See README.md, Design notes: SemiSupervisedFSMLoss.
 
     Attributes:
         problem: The chain ``H(mu)`` is built for.
@@ -32,8 +47,13 @@ class SemiSupervisedFSMLoss(Loss):
         Args:
             problem: The chain ``H(mu)`` is built for.
             anneal_duration: Number of epochs over which ``w_phys`` rises
-                from ``0.01`` to ``1.0``.
+                from ``0.01`` to ``1.0``; at least ``1``.
+
+        Raises:
+            ValueError: If ``anneal_duration`` is below ``1``.
         """
+        if anneal_duration < 1:
+            raise ValueError("anneal_duration must be at least 1.")
         self.problem = problem
         self.anneal_duration = anneal_duration
 
@@ -62,28 +82,26 @@ class SemiSupervisedFSMLoss(Loss):
             Rayleigh-quotient energy (``lam_mean``) and the current
             ``physics_wt``.
         """
-        if epoch < self.anneal_duration:
-            physics_weight = 0.01 + 0.99 * (epoch / self.anneal_duration)
-        else:
-            physics_weight = 1.0
+        physics_weight = linear_ramp(
+            epoch, start=0.01, end=1.0, duration=self.anneal_duration
+        )
 
         mu = batch[0]
-        H_base, H_mu_diag, _Xi = bdg_operators(self.problem, mu)
         psi_pred = model(mu)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
+        H_batch = bdg_block_batched(
+            mu, self.problem.n_sites, self.problem.hopping, self.problem.pairing
+        )
 
-        H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
+        H_psi, E_rayleigh, residual = nambu_fsm_terms(H_batch, psi_pred)
         loss_fsm = torch.mean(H_psi**2)
-
-        E_rayleigh = torch.sum(psi_pred * H_psi, dim=1, keepdim=True)
-        loss_var = torch.mean((H_psi - E_rayleigh * psi_pred) ** 2)
+        loss_var = torch.mean(residual**2)
 
         if len(batch) >= 3:
             energy, psi = batch[1], batch[2]
             n_labeled = energy.shape[0]
             loss_e = torch.nn.functional.mse_loss(E_rayleigh[:n_labeled], energy)
             loss_psi = torch.nn.functional.mse_loss(
-                psi_pred[:n_labeled], align_sign(psi_pred[:n_labeled], psi)
+                psi_pred[:n_labeled], _align_sign(psi_pred[:n_labeled], psi)
             )
         else:
             loss_e = torch.zeros((), device=mu.device)
@@ -99,28 +117,3 @@ class SemiSupervisedFSMLoss(Loss):
             "lam_mean": E_rayleigh.abs().mean().detach(),
             "physics_wt": physics_weight,
         }
-
-
-if __name__ == "__main__":
-    from kitaev.data import SupervisedKitaevDataset
-    from trainkit.sampling import MuSampler, SamplingRegion
-
-    from ..models import SirenPINN
-
-    torch.manual_seed(0)
-    problem = Problem(n_sites=6)
-    sampler = MuSampler([SamplingRegion(0.05, 4.0, 1.0)])
-    labelled = SupervisedKitaevDataset(sampler, 16, problem.hamiltonian())
-    mu = torch.cat([labelled.mu, sampler.sample(16)])  # labelled rows first
-    model = SirenPINN(n_sites=12)
-    loss_fn = SemiSupervisedFSMLoss(problem)
-    loss, metrics = loss_fn(model, (mu, labelled.energy, labelled.psi), epoch=1)
-    loss.backward()
-    print(
-        f"loss {loss.item():.4f};",
-        ", ".join(f"{k} {float(v):.3g}" for k, v in metrics.items()),
-    )
-    assert loss.ndim == 0 and bool(torch.isfinite(loss))
-    assert set(metrics) == {"e", "psi", "fsm", "var", "lam_mean", "physics_wt"}
-    _, label_free = loss_fn(model, (mu,), epoch=1)  # a batch without labels
-    assert float(label_free["e"]) == float(label_free["psi"]) == 0.0  # no data terms

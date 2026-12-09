@@ -1,7 +1,4 @@
-"""The active figure style: activating it, and sizing, lettering and saving by it.
-
-See README.md, and ../README.md, Design notes: Journal styles.
-"""
+"""The active figure style: activating it, and sizing, lettering and saving by it."""
 
 from __future__ import annotations
 
@@ -85,8 +82,6 @@ def style_context(style: FigureStyle) -> Iterator[FigureStyle]:
 
 def style_dir(root: str | Path) -> Path:
     """Return the directory under ``root`` that the active style's figures go in.
-
-    See ../README.md, Design notes: Journal styles.
 
     Args:
         root: A figure directory, such as a session's ``figures/``.

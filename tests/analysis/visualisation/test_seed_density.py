@@ -24,6 +24,8 @@ from kitaev import Problem
 from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import RayleighEnergyAdapter, SirenPINN
 
+from .test_evaluation import _ExactModel
+
 matplotlib.use("Agg")  # headless backend, must be set before pyplot is imported
 import matplotlib.pyplot as plt  # noqa: E402
 
@@ -45,7 +47,7 @@ def _seed_models(n: int) -> list[RayleighEnergyAdapter]:
     models = []
     for seed in range(n):
         torch.manual_seed(seed)
-        nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+        nambu = SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
         models.append(RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)))
     return models
 
@@ -90,8 +92,12 @@ def test_sweep_seed_densities_shapes_and_normalisation(hamiltonian) -> None:
     assert np.allclose(pair_total, 1.0, atol=1e-6)
     assert sweep.raw_density_std().shape == (25, N_SITES)
     assert sweep.pair_density_std().shape == (25, N_SITES)
-    assert sweep.edge_weight("raw").shape == (3, 25)
-    assert sweep.edge_weight("pair").shape == (3, 25)
+    assert sweep.raw_left_weight().shape == (3, 25)
+    left = sweep.raw_particle[:, :, :2].sum(axis=2) + sweep.raw_hole[:, :, :2].sum(
+        axis=2
+    )
+    assert np.allclose(sweep.raw_left_weight(2), left)
+    assert sweep.pair_left_weight().shape == (3, 25)
 
 
 def test_sweep_seed_densities_requires_a_seed(hamiltonian) -> None:
@@ -101,7 +107,7 @@ def test_sweep_seed_densities_requires_a_seed(hamiltonian) -> None:
 
 def test_identical_seeds_have_zero_spread(hamiltonian) -> None:
     torch.manual_seed(0)
-    nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    nambu = SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     model = RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES))
     sweep = sweep_seed_densities(
         [model, model, model], hamiltonian, np.linspace(-4, 4, 9)
@@ -140,16 +146,29 @@ def test_publication_figures_render(hamiltonian) -> None:
         sweep_seed_densities(_seed_models(2), hamiltonian, mu, model_label="model b"),
     ]
 
-    assert isinstance(plot_seed_density_dispersion_maps(fans[0], hopping=1.0), Figure)
-    assert isinstance(plot_seed_density_slices(fans[0], hopping=1.0), Figure)
-    assert isinstance(plot_seed_edge_weight_envelope(fans, hopping=1.0), Figure)
+    assert isinstance(plot_seed_density_dispersion_maps(fans[0]), Figure)
+    assert isinstance(plot_seed_density_slices(fans[0]), Figure)
+    assert isinstance(plot_seed_edge_weight_envelope(fans), Figure)
 
 
 def test_density_slices_honours_requested_mu_positions(hamiltonian) -> None:
     mu = np.linspace(-4.0, 4.0, 41)
     sweep = sweep_seed_densities(_seed_models(2), hamiltonian, mu, model_label="m")
 
-    fig = plot_seed_density_slices(sweep, hopping=1.0, mu_values_in_t=(0.0, 1.0, 3.0))
+    fig = plot_seed_density_slices(sweep, mu_values_in_t=(0.0, 1.0, 3.0))
 
     # 3 rows (particle, hole, pair) x 3 requested slices
     assert len(fig.axes) >= 9
+
+
+def test_raw_rows_take_the_positive_branch_without_labels(hamiltonian) -> None:
+    mu_grid = np.array([-3.0, 3.0])  # trivial phase, where the branch is a choice
+
+    sweep = sweep_seed_densities(
+        [_ExactModel(hamiltonian, swapped=True)], hamiltonian, mu_grid
+    )
+
+    np.testing.assert_allclose(
+        sweep.raw_particle[0], sweep.raw_particle_exact, atol=1e-6
+    )
+    np.testing.assert_allclose(sweep.raw_hole[0], sweep.raw_hole_exact, atol=1e-6)

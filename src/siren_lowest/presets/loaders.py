@@ -1,14 +1,17 @@
-"""The study's collocation regions and the loaders the four presets train on.
-
-See README.md, Design notes: Sampling regions and Loaders.
-"""
+"""The study's collocation regions and the loaders the four presets train on."""
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+
+import torch
+from torch import Tensor
+from torch.utils.data import DataLoader, Dataset
 
 from kitaev import Problem
 from kitaev.data import SupervisedKitaevDataset
 from trainkit import LoaderConfig, Loaders
-from trainkit.sampling import MuSampler, SamplingRegion, frozen, stream
+from trainkit.sampling import MuSampler, SamplingRegion, frozen
 
 #: The folded models' mixture on ``[0.01 t, 4 t]``, dense on the transition
 #: shoulder and the deep interior.
@@ -37,36 +40,56 @@ def full_domain_config() -> LoaderConfig:
     return LoaderConfig(batch_size=2048, val_size=2048, lbfgs_size=4096)
 
 
-def unsupervised_loaders(
-    regions: tuple[SamplingRegion, ...], config: LoaderConfig
-) -> Loaders:
-    """Build a streaming collocation loader with frozen validation and L-BFGS pools.
+class _WithUnlabelled(Dataset[tuple[Tensor, ...]]):
+    """A labelled set whose every batch also carries the next label-free rows.
 
-    Args:
-        regions: The mixture every ``mu`` is drawn from.
-        config: The batch shape and pool sizes.
-
-    Returns:
-        :class:`~trainkit.Loaders` with ``train``, ``val`` and
-        ``lbfgs_train``, each yielding ``(mu,)`` with ``mu`` of shape
-        ``(rows, 1)``.
+    A batch is ``(cat[mu, unlabelled_mu], energy, psi)``, the label-free rows
+    coming from an endlessly cycled pool that each instance walks on its own.
+    Served in batches only and single-process: the live pool iterator can be
+    neither pickled (``num_workers > 0``) nor deep-copied.
     """
-    return Loaders(
-        train=stream(
-            MuSampler(regions),
-            batch_size=config.batch_size,
-            steps_per_epoch=config.steps_per_epoch,
-        ),
-        val=frozen(
-            MuSampler(regions),
-            total_samples=config.val_size,
-            batch_size=config.val_size,
-        ),
-        lbfgs_train=frozen(
-            MuSampler(regions),
-            total_samples=config.lbfgs_size,
-            batch_size=config.lbfgs_size,
-        ),
+
+    def __init__(self, labelled: SupervisedKitaevDataset, pool: DataLoader) -> None:
+        super().__init__()
+        self.labelled = labelled
+        self._cycle = _cycle(pool)
+
+    def __len__(self) -> int:
+        return len(self.labelled)
+
+    def __getitem__(self, index: int) -> tuple[Tensor, ...]:
+        raise TypeError("_WithUnlabelled is served in batches only (__getitems__).")
+
+    def __getitems__(self, indices: list[int]) -> tuple[Tensor, ...]:
+        """Return the labelled rows at ``indices`` with the next label-free batch."""
+        rows = torch.as_tensor(indices, dtype=torch.long)
+        unlabelled = next(self._cycle)[0]
+        return (
+            torch.cat([self.labelled.mu[rows], unlabelled]),
+            self.labelled.energy[rows],
+            self.labelled.psi[rows],
+        )
+
+
+def _cycle(loader: DataLoader) -> Iterator[tuple[Tensor, ...]]:
+    """Yield ``loader``'s batches forever, reshuffling each pass if it shuffles."""
+    while True:
+        yield from loader
+
+
+def _labelled_loader(
+    labelled: SupervisedKitaevDataset,
+    pool: DataLoader,
+    *,
+    batch_size: int,
+    shuffle: bool,
+) -> DataLoader:
+    """Return a loader of labelled batches, each followed by label-free rows."""
+    return DataLoader(
+        _WithUnlabelled(labelled, pool),
+        batch_size=batch_size,
+        shuffle=shuffle,
+        collate_fn=tuple,
     )
 
 
@@ -90,10 +113,26 @@ def semisupervised_loaders(
         labelled_batch_size: Labelled rows per training batch.
 
     Returns:
-        :class:`~trainkit.Loaders` whose ``train``, ``val`` and
-        ``lbfgs_train`` yield labelled ``(mu, energy, psi)`` and whose
-        ``unlabeled`` and ``lbfgs_unlabeled`` yield ``(mu,)``.
+        :class:`~trainkit.Loaders` whose ``train``, ``val`` and ``lbfgs_train``
+        yield ``(mu, energy, psi)``: the labelled rows' ``mu`` followed by
+        label-free rows, and their labels. ``train`` and ``val`` append
+        batches of ``config.batch_size`` rows from a pool of ``batch_size *
+        steps_per_epoch``; ``lbfgs_train`` appends one pool of
+        ``config.lbfgs_size`` rows, as its single batch, or is ``None`` when
+        ``lbfgs_size`` is 0 (the L-BFGS phase then reuses ``train``).
+
+    Raises:
+        ValueError: If ``config.val_size`` is 0 or ``config.lbfgs_size`` is
+            negative. Validation always carries label-free rows, so a size of
+            0 is refused; any other ``val_size`` is not read, as the labelled
+            validation set and ``config.batch_size`` fix the batch.
     """
+    if config.val_size == 0:
+        raise ValueError(
+            "The semi-supervised preset always validates, so val_size must not be 0."
+        )
+    if config.lbfgs_size < 0:
+        raise ValueError(f"lbfgs_size must not be negative, got {config.lbfgs_size}.")
     hamiltonian = problem.hamiltonian()
     train_set = SupervisedKitaevDataset(
         sampler=MuSampler(regions), total_samples=n_train, hamiltonian=hamiltonian
@@ -101,20 +140,25 @@ def semisupervised_loaders(
     val_set = SupervisedKitaevDataset(
         sampler=MuSampler(regions), total_samples=n_val, hamiltonian=hamiltonian
     )
-    unlabeled = frozen(
+    pool = frozen(
         MuSampler(regions),
         total_samples=config.batch_size * config.steps_per_epoch,
         batch_size=config.batch_size,
     )
-    lbfgs_unlabeled = frozen(
-        MuSampler(regions),
-        total_samples=config.lbfgs_size,
-        batch_size=config.lbfgs_size,
-    )
+    lbfgs_train = None
+    if config.lbfgs_size > 0:
+        lbfgs_pool = frozen(
+            MuSampler(regions),
+            total_samples=config.lbfgs_size,
+            batch_size=config.lbfgs_size,
+        )
+        lbfgs_train = _labelled_loader(
+            train_set, lbfgs_pool, batch_size=n_train, shuffle=False
+        )
     return Loaders(
-        train=train_set.dataloader(batch_size=labelled_batch_size, shuffle=True),
-        val=val_set.dataloader(batch_size=n_val, shuffle=False),
-        lbfgs_train=train_set.dataloader(batch_size=n_train, shuffle=False),
-        unlabeled=unlabeled,
-        lbfgs_unlabeled=lbfgs_unlabeled,
+        train=_labelled_loader(
+            train_set, pool, batch_size=labelled_batch_size, shuffle=True
+        ),
+        val=_labelled_loader(val_set, pool, batch_size=n_val, shuffle=False),
+        lbfgs_train=lbfgs_train,
     )

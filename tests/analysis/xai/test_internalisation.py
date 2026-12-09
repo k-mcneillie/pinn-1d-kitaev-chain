@@ -31,6 +31,7 @@ def test_chiral_internalises_the_most_and_the_nambu_pair_the_least() -> None:
 
 def test_structural_models_leave_the_least_to_the_loss() -> None:
     workload = {name: p.loss_workload for name, p in KITAEV_PROFILES.items()}
-    # Both fsm + var, unweighted; the soft-penalty baseline balances the most.
+    # Both fsm + var, unweighted; the soft-penalty models balance more.
     assert workload["chiral"] == workload["structural_nambu"] == 2
-    assert workload["nambu_baseline"] == max(workload.values())
+    assert workload["nambu_baseline"] > workload["chiral"]
+    assert workload["semi_supervised"] > workload["chiral"]

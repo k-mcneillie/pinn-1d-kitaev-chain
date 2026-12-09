@@ -81,10 +81,11 @@ def test_summarise_comparison_budgets_has_one_line_per_model_and_budget() -> Non
 
     lines = _summaries.summarise_comparison_budgets(rows).splitlines()
 
-    assert len(lines) == 3
-    assert lines[1].split()[:2] == ["chiral", "1000"]
-    assert lines[2].split()[:2] == ["chiral", "2000"]
-    assert lines[2].endswith("1/2")
+    assert len(lines) == 4
+    assert lines[0].endswith("converged")
+    assert lines[2].split()[:2] == ["chiral", "1000"]
+    assert lines[3].split()[:2] == ["chiral", "2000"]
+    assert lines[3].endswith("1/2")
 
 
 def test_summarise_ladder_reports_the_seed_spread_per_model_and_n() -> None:

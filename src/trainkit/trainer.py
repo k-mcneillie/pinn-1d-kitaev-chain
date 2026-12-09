@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 
 import torch
@@ -24,8 +25,6 @@ Metrics = dict[str, torch.Tensor | float]
 
 class UnifiedTrainer:
     """Train a model against a loss with one optimiser.
-
-    See README.md, Design notes: UnifiedTrainer.
 
     Attributes:
         history: Per-epoch history: ``epoch`` and the ``train_*``, ``val_*`` means.
@@ -65,9 +64,8 @@ class UnifiedTrainer:
         self.callbacks = tuple(callbacks)
         self.start_epoch = start_epoch
         self.history = TrainingHistory()
-        self._early_stopping = EarlyStopping(
-            self.config.patience, track_state=self.config.restore_best
-        )
+        self._early_stopping = EarlyStopping(self.config.patience)
+        self._best_state: dict[str, torch.Tensor] | None = None
 
         # Recorded before accelerator.prepare() wraps ``optimiser`` in an
         # AcceleratedOptimizer, since isinstance checks against the wrapped
@@ -86,7 +84,8 @@ class UnifiedTrainer:
         self,
         train_loader: DataLoader,
         val_loader: DataLoader | None = None,
-        unlabeled_loader: DataLoader | None = None,
+        *,
+        epochs: int,
     ) -> nn.Module:
         """Run the training loop and return the trained model.
 
@@ -94,8 +93,8 @@ class UnifiedTrainer:
             train_loader: Unprepared loader of tuples, the model input first
                 and any labels after; each batch reaches ``loss_fn`` as is.
             val_loader: Optional validation loader, batched the same way.
-            unlabeled_loader: Optional label-free loader; each step appends
-                one of its batches' inputs to the train or validation input.
+            epochs: Maximum number of epochs to run, numbered from
+                ``start_epoch``.
 
         Returns:
             The unwrapped model: the best validation state when
@@ -108,28 +107,12 @@ class UnifiedTrainer:
         train_loader = self.accelerator.prepare(train_loader)
         if val_loader is not None:
             val_loader = self.accelerator.prepare(val_loader)
-        if unlabeled_loader is not None:
-            unlabeled_loader = self.accelerator.prepare(unlabeled_loader)
 
-        # Independent cycles so draining one during training doesn't
-        # advance the other's position through val_loader's epochs.
-        train_unlabeled_cycle = (
-            self._cycle(unlabeled_loader) if unlabeled_loader is not None else None
-        )
-        val_unlabeled_cycle = (
-            self._cycle(unlabeled_loader) if unlabeled_loader is not None else None
-        )
-
-        final_epoch = self.start_epoch + self.config.epochs - 1
+        final_epoch = self.start_epoch + epochs - 1
         for epoch in range(self.start_epoch, final_epoch + 1):
             self._run_callbacks("on_epoch_start", epoch)
 
-            train_metrics = self._run_epoch(
-                train_loader,
-                train=True,
-                epoch=epoch,
-                unlabeled_cycle=train_unlabeled_cycle,
-            )
+            train_metrics = self._run_epoch(train_loader, train=True, epoch=epoch)
             self.history.record("epoch", float(epoch))
             self._record("train", train_metrics)
 
@@ -139,17 +122,13 @@ class UnifiedTrainer:
             val_metrics = None
             should_stop = False
             if val_loader is not None:
-                val_metrics = self._run_epoch(
-                    val_loader,
-                    train=False,
-                    epoch=epoch,
-                    unlabeled_cycle=val_unlabeled_cycle,
-                )
+                val_metrics = self._run_epoch(val_loader, train=False, epoch=epoch)
                 self._record("val", val_metrics)
-                unwrapped_model = self.accelerator.unwrap_model(self.model)
-                should_stop = self._early_stopping.step(
-                    val_metrics["loss"], epoch, unwrapped_model
-                )
+                should_stop = self._early_stopping.step(val_metrics["loss"], epoch)
+                if self.config.restore_best and self._early_stopping.improved:
+                    self._best_state = copy.deepcopy(
+                        self.accelerator.unwrap_model(self.model).state_dict()
+                    )
 
             self._run_callbacks("on_epoch_end", epoch)
 
@@ -167,12 +146,7 @@ class UnifiedTrainer:
         return self._finalise_model()
 
     def _run_epoch(
-        self,
-        data_loader: DataLoader,
-        *,
-        train: bool,
-        epoch: int,
-        unlabeled_cycle: Iterator[tuple[torch.Tensor, ...]] | None = None,
+        self, data_loader: DataLoader, *, train: bool, epoch: int
     ) -> dict[str, float]:
         """Run one pass over ``data_loader``, training or evaluating.
 
@@ -181,8 +155,6 @@ class UnifiedTrainer:
             train: Whether to take optimiser steps in train mode, or only
                 evaluate in eval mode under ``torch.no_grad()``.
             epoch: Current epoch number.
-            unlabeled_cycle: Optional endless label-free batch iterator;
-                one batch's first tensor is appended to each step's.
 
         Returns:
             The epoch's averaged metrics, including ``"loss"``.
@@ -194,9 +166,6 @@ class UnifiedTrainer:
             for loaded in data_loader:
                 # Already on the correct device via accelerate.
                 batch = tuple(loaded)
-                if unlabeled_cycle is not None:
-                    unlabeled = next(unlabeled_cycle)[0]
-                    batch = (torch.cat([batch[0], unlabeled], dim=0), *batch[1:])
                 evaluate = partial(self.loss_fn, self.model, batch, epoch)
 
                 if train:
@@ -211,8 +180,6 @@ class UnifiedTrainer:
         self, evaluate: Callable[[], tuple[torch.Tensor, Metrics]]
     ) -> tuple[torch.Tensor, Metrics]:
         """Take one optimiser step on the loss ``evaluate`` computes.
-
-        See README.md, Design notes: UnifiedTrainer.
 
         Args:
             evaluate: Computes ``(loss, metrics)`` for the current batch.
@@ -243,14 +210,6 @@ class UnifiedTrainer:
             self.optimiser.step()
         return loss_value, metrics
 
-    @staticmethod
-    def _cycle(
-        loader: DataLoader,
-    ) -> Iterator[tuple[torch.Tensor, ...]]:
-        """Yield ``loader``'s batches forever, reshuffling each pass if it shuffles."""
-        while True:
-            yield from loader
-
     def _run_callbacks(self, hook: str, epoch: int) -> None:
         """Call ``hook`` (``on_epoch_start`` or ``on_epoch_end``) on each callback."""
         if not self.callbacks:
@@ -276,15 +235,15 @@ class UnifiedTrainer:
     def _finalise_model(self) -> nn.Module:
         """Restore the best validation state, if one was kept, and unwrap.
 
-        With ``restore_best=False`` the best validation epoch is only
-        logged, for provenance.
+        With ``restore_best=False`` no state is kept and the best validation
+        epoch is only logged, for provenance.
 
         Returns:
             The unwrapped model.
         """
         unwrapped_model: nn.Module = self.accelerator.unwrap_model(self.model)
-        if self._early_stopping.best_state is not None:
-            unwrapped_model.load_state_dict(self._early_stopping.best_state)
+        if self._best_state is not None:
+            unwrapped_model.load_state_dict(self._best_state)
             self.session.info(
                 f"Loaded best model state from validation "
                 f"(epoch {self._early_stopping.best_epoch}, "

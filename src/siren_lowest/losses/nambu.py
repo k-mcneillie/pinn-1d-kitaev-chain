@@ -5,15 +5,13 @@ from __future__ import annotations
 import torch
 
 from kitaev import Problem
+from kitaev.analytical import bdg_block_batched
+from kitaev.residuals import nambu_fsm_terms
 from trainkit import Loss
-
-from .bdg import batched_hamiltonian, bdg_operators
 
 
 class NambuFSMLoss(Loss):
     """Minimal folded-spectrum loss on the Nambu-basis BdG Hamiltonian.
-
-    See README.md, Design notes: NambuFSMLoss.
 
     Attributes:
         problem: The chain ``H(mu)`` is built for.
@@ -51,15 +49,14 @@ class NambuFSMLoss(Loss):
         del epoch
 
         mu = batch[0]
-        H_base, H_mu_diag, _Xi = bdg_operators(self.problem, mu)
         psi_pred = model(mu)
-        H_batch = batched_hamiltonian(H_base, H_mu_diag, mu)
+        H_batch = bdg_block_batched(
+            mu, self.problem.n_sites, self.problem.hopping, self.problem.pairing
+        )
 
-        H_psi = torch.bmm(H_batch, psi_pred.unsqueeze(-1)).squeeze(-1)
+        H_psi, E_rayleigh, residual = nambu_fsm_terms(H_batch, psi_pred)
         loss_fsm = torch.mean(H_psi**2)
-
-        E_rayleigh = torch.sum(psi_pred * H_psi, dim=1, keepdim=True)
-        loss_var = torch.mean((H_psi - E_rayleigh * psi_pred) ** 2)
+        loss_var = torch.mean(residual**2)
 
         total_loss = loss_fsm + loss_var
 
@@ -68,23 +65,3 @@ class NambuFSMLoss(Loss):
             "var": loss_var.detach(),
             "lam_mean": E_rayleigh.abs().mean().detach(),
         }
-
-
-if __name__ == "__main__":
-    from trainkit.sampling import MuSampler, SamplingRegion
-
-    from ..models import SirenPINNNambuFolded
-
-    torch.manual_seed(0)
-    problem = Problem(n_sites=6)
-    model = SirenPINNNambuFolded(n_sites=12)
-    mu = MuSampler([SamplingRegion(0.05, 4.0, 1.0)]).sample(32)
-    loss, metrics = NambuFSMLoss(problem)(model, (mu,), epoch=1)
-    loss.backward()
-    print(
-        f"loss {loss.item():.4f};",
-        ", ".join(f"{k} {float(v):.3g}" for k, v in metrics.items()),
-    )
-    assert loss.ndim == 0 and bool(torch.isfinite(loss))
-    assert set(metrics) == {"fsm", "var", "lam_mean"}
-    assert all(p.grad is not None for p in model.parameters())

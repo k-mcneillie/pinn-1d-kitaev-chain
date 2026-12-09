@@ -7,13 +7,12 @@ from pathlib import Path
 
 import torch
 
-from analysis.xai.loading import load_seed_checkpoints, psi_only, read_comparison_errors
-from kitaev import Problem
-from siren_lowest import RayleighEnergyAdapter, SirenPINN
+from analysis.xai.loading import load_seed_checkpoints, read_comparison_errors
+from siren_lowest import SirenPINN
 
 
 def _build() -> SirenPINN:
-    return SirenPINN(n_sites=12, hidden_features=8, hidden_layers=1)
+    return SirenPINN(n_sites=6, hidden_features=8, hidden_layers=1)
 
 
 def test_read_comparison_errors_averages_over_seeds(tmp_path: Path) -> None:
@@ -100,14 +99,3 @@ def test_load_seed_checkpoints_orders_seeds_numerically(tmp_path: Path) -> None:
 
 def test_load_seed_checkpoints_missing_dir_is_empty(tmp_path: Path) -> None:
     assert load_seed_checkpoints(_build, tmp_path / "nothing_here") == []
-
-
-def test_psi_only_passthrough_and_unwrap() -> None:
-    plain = _build()
-    assert psi_only(plain) is plain
-
-    nambu = SirenPINN(n_sites=12, hidden_features=8, hidden_layers=1)
-    adapted = RayleighEnergyAdapter(nambu, Problem(n_sites=6))
-    wrapped = psi_only(adapted)
-    assert wrapped is not adapted
-    assert wrapped(torch.zeros(3, 1)).shape == (3, 12)

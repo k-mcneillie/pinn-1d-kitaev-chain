@@ -1,11 +1,9 @@
-"""The per-seed CSV columns of ``chiral_svd_spectrum.py`` and their writer."""
+"""The whole-spectrum CSV columns of ``chiral_svd_spectrum.py``."""
 
 from __future__ import annotations
 
-import csv
-from collections.abc import Mapping, Sequence
-from pathlib import Path
-from typing import Any
+import statistics
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -13,43 +11,10 @@ import torch
 from analysis.visualisation import (
     det_sign_agreement,
     near_zero_criteria,
-    sweep_mu_reflection,
     sweep_svd_spectrum,
 )
-from siren_spectrum import ChiralFullToBdGAdapter, ChiralSVD
-from trainkit import Run, TrainingHistory
-
-# mu points of the reflection residual over [0, 4].
-REFLECTION_POINTS = 200
-
-
-def lowest_pair_metrics(
-    history: TrainingHistory,
-    adapter: torch.nn.Module,
-    device: torch.device | str,
-) -> dict[str, float]:
-    """Return the columns shared with ``four_model_comparison.csv``.
-
-    Args:
-        history: The run history, holding the ``BdGEvaluationProbe`` series.
-        adapter: The model as a dual-head ``(E, psi)`` module.
-        device: Device for the reflection sweep.
-
-    Returns:
-        The last probe values plus ``reflection_residual``, the largest
-        ``| |E(mu)| - |E(-mu)| |`` over ``mu`` in ``[0, 4]``.
-    """
-    reflection = sweep_mu_reflection(adapter, device=device, n_points=REFLECTION_POINTS)
-    return {
-        "e_mae_full": history["probe_e_mae"][-1],
-        "e_mae_topological": history["probe_e_mae_topological"][-1],
-        "e_mae_trivial": history["probe_e_mae_trivial"][-1],
-        "subspace_infidelity_mean": history["probe_subspace_infidelity"][-1],
-        "subspace_infidelity_max": history["probe_subspace_infidelity_max"][-1],
-        "edge_mae": history["probe_edge_mae"][-1],
-        "reflection_residual": reflection.max_abs_diff,
-        "psi_norm": history["probe_psi_norm"][-1],
-    }
+from siren_spectrum import ChiralFullToBdGAdapter, ChiralSVD, SirenPINNChiralFull
+from trainkit import Run
 
 
 def spectrum_metrics(run: Run[ChiralSVD]) -> dict[str, float]:
@@ -64,7 +29,10 @@ def spectrum_metrics(run: Run[ChiralSVD]) -> dict[str, float]:
     """
     history, problem = run.history, run.preset.problem
     sweep = sweep_svd_spectrum(
-        run.model, problem.hamiltonian(), run.preset.mu_grid, device=run.device
+        cast(SirenPINNChiralFull, run.model),
+        problem.hamiltonian(),
+        run.preset.mu_grid,
+        device=run.device,
     )
     return {
         "spectrum_mae": history["probe_spectrum_mae"][-1],
@@ -98,14 +66,35 @@ def physical_criteria(
     )
 
 
-def write_rows(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
-    """Write the per-seed rows as a CSV, columns in the first row's order.
+def summarise(rows: list[dict[str, Any]]) -> str:
+    """Return the median over seeds of the headline columns as a table.
+
+    The physical near-zero criteria (topological subspace infidelity,
+    ``sigma_1 / sigma_2``, Majorana localisation) lead; the raw spectrum
+    MAE and its near-zero split follow as reference, since below the
+    finite-size splitting the latter measures precision rather than physics.
 
     Args:
-        rows: One mapping per seed, all with the same keys.
-        path: The CSV file to write.
+        rows: One CSV row per seed.
+
+    Returns:
+        A two-line table: column names, then medians.
     """
-    with open(path, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    keys = (
+        "infidelity_topological",
+        "sigma_gap_ratio",
+        "majorana_localisation",
+        "det_sign_agreement",
+        "spectrum_mae_bulk",
+        "spectrum_mae",
+        "spectrum_mae_nearzero",
+        "e_mae_full",
+    )
+    head = "  ".join(f"{k:>22}" for k in keys)
+    cells = [f"{statistics.median(r[k] for r in rows):.3e}" for k in keys]
+    return head + "\n" + "  ".join(f"{c:>22}" for c in cells)
+
+
+def given(**values: Any) -> dict[str, Any]:
+    """Return the keyword arguments that are not ``None``."""
+    return {k: v for k, v in values.items() if v is not None}

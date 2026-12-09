@@ -10,21 +10,27 @@ import torch
 
 from operators import (
     FNO,
+    ChainBranch,
     ChiralDeepONet,
     ChiralFNO1d,
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
     ChiralOperatorSupervisedLoss,
     DeepONet,
+    EdgeBranch,
     Functional,
+    IndexBasis,
     OperatorCase,
     OperatorEvaluationProbe,
     OperatorParamSampler,
     OperatorPreset,
+    Padding,
     Refinement,
     Supervised,
     TwoScaleFNO,
     TwoScaleFNO1d,
+    WavenumberBasis,
+    fold_from_negative,
 )
 from operators.presets.defaults import N_HELD_OUT, N_TRAIN, PROBE_CASES
 from operators.presets.two_scale_fno import TWO_SCALE_PROBE_CASES
@@ -33,8 +39,13 @@ from trainkit.sampling import SamplingRegion, stream
 
 SMALL = {
     DeepONet: {"n_basis": 4, "branch_hidden": 8, "trunk_hidden": 8},
-    FNO: {"width": 8, "n_layers": 2, "n_modes": 4},
-    TwoScaleFNO: {"width": 8, "n_layers": 2, "chain_n_modes": 4, "edge_n_modes": 5},
+    FNO: {"width": 8, "n_layers": 2, "basis": IndexBasis(4)},
+    TwoScaleFNO: {
+        "width": 8,
+        "n_layers": 2,
+        "chain": ChainBranch(n_modes=4),
+        "edge": EdgeBranch(n_modes=5),
+    },
 }
 MODELS = {DeepONet: ChiralDeepONet, FNO: ChiralFNO1d, TwoScaleFNO: TwoScaleFNO1d}
 
@@ -47,7 +58,7 @@ class _Quiet:
 @pytest.mark.parametrize("cls", list(MODELS))
 def test_each_preset_builds_its_operator_at_the_study_defaults(cls) -> None:
     preset = cls()
-    assert isinstance(preset, OperatorPreset) and preset.represent == "negative"
+    assert isinstance(preset, OperatorPreset) and preset.fold is fold_from_negative
     assert preset.objective == Functional() and preset.hopping == 1.0
     assert preset.n_train == N_TRAIN and preset.pairing_range == (0.2, 0.8)
     assert not set(N_HELD_OUT) & set(N_TRAIN) and len(N_TRAIN) == 21
@@ -62,7 +73,7 @@ def test_each_preset_builds_its_operator_at_the_study_defaults(cls) -> None:
 
     small = cls(**SMALL[cls])
     model = small.build_model()
-    assert isinstance(model, MODELS[cls]) and model.represent == "negative"
+    assert isinstance(model, MODELS[cls]) and model.fold is fold_from_negative
     u, v = model(torch.tensor([[0.5, 0.5, 10.0], [1.0, 0.3, 10.0]]))
     assert u.shape == v.shape == (2, 10)
 
@@ -71,26 +82,25 @@ def test_architecture_defaults_match_the_notebooks() -> None:
     deeponet = DeepONet()
     assert (deeponet.n_basis, deeponet.trunk_layers, deeponet.n_ref) == (64, 3, 32)
     fno = FNO()
-    assert (fno.width, fno.n_modes, fno.local_kernel, fno.mode_basis) == (
+    assert (fno.width, fno.basis, fno.local_kernel, fno.padding) == (
         64,
-        16,
+        IndexBasis(16),
         3,
-        "index",
+        Padding(0.25, 8),
     )
+    assert fno.tie_reflection is False
     two_scale = TwoScaleFNO()
-    assert (two_scale.width, two_scale.edge_padding, two_scale.tie_reflection) == (
-        48,
-        24,
-        True,
-    )
+    assert (two_scale.width, two_scale.tie_reflection) == (48, True)
+    assert two_scale.chain == ChainBranch(16, Padding(0.25))
+    assert two_scale.edge == EdgeBranch(13, 3, Padding(0.0, 24))
     assert deeponet.probe_cases == fno.probe_cases == PROBE_CASES
     assert two_scale.probe_cases == TWO_SCALE_PROBE_CASES
     assert {c.band for c in TWO_SCALE_PROBE_CASES} >= {"far"}
 
 
 def test_two_scale_ablations_drop_one_path() -> None:
-    chain_only = TwoScaleFNO(edge=False, **SMALL[TwoScaleFNO]).build_model()
-    site_only = TwoScaleFNO(chain=False, **SMALL[TwoScaleFNO]).build_model()
+    chain_only = TwoScaleFNO(**{**SMALL[TwoScaleFNO], "edge": None}).build_model()
+    site_only = TwoScaleFNO(**{**SMALL[TwoScaleFNO], "chain": None}).build_model()
     assert chain_only.edge is None and chain_only.chain is not None
     assert site_only.chain is None and site_only.edge is not None
 
@@ -113,6 +123,12 @@ def test_objective_picks_loss_and_sampler(objective, loss_cls, labelled) -> None
     assert loaders.val is None and loaders.lbfgs_train is None
 
 
+def test_fno_k_is_a_wavenumber_basis_preset() -> None:
+    preset = FNO(basis=WavenumberBasis(9), grid_embedding=False, width=8)
+    model = preset.build_operator()
+    assert model.stack.blocks[0].spectral.basis == WavenumberBasis(9)
+
+
 def test_refinement_fields_reach_the_loss() -> None:
     loss = Refinement(weight=0.5, steps=2, warmup_epochs=7).build_loss(1.0)
     assert (loss.weight, loss.steps, loss.warmup_epochs) == (0.5, 2, 7)
@@ -127,9 +143,7 @@ def test_supervised_pool_is_seeded_and_leaves_the_global_state() -> None:
     assert torch.equal(torch.get_rng_state(), before)
 
     torch.manual_seed(3)
-    reference = OperatorParamSampler(
-        regions, (6,), (0.2, 0.8), labels=True, label_pool_size=8
-    )
+    reference = OperatorParamSampler(regions, (6,), (0.2, 0.8), label_pool_size=8)
     assert torch.equal(sampler._pools[6][0], reference._pools[6][0])
 
 
@@ -141,7 +155,8 @@ def test_non_zero_pool_sizes_build_frozen_pools() -> None:
     (lbfgs_batch,) = list(loaders.lbfgs_train)
     assert lbfgs_batch[0].shape == (10, 3)
     first, again = next(iter(loaders.lbfgs_train)), next(iter(loaders.lbfgs_train))
-    assert torch.equal(first[0], again[0])
+    # One pool, reshuffled every epoch.
+    assert torch.equal(first[0].sort(0).values, again[0].sort(0).values)
 
 
 def test_callbacks_are_one_probe_over_the_probe_fields() -> None:
@@ -167,7 +182,7 @@ def test_start_weights_are_loaded_into_a_fresh_operator() -> None:
 
 
 def test_start_of_another_architecture_is_refused() -> None:
-    other = FNO(width=4, n_layers=2, n_modes=4).build_model()
+    other = FNO(width=4, n_layers=2, basis=IndexBasis(4)).build_model()
     with pytest.raises(RuntimeError):
         FNO(**SMALL[FNO], start=other).build_model()
 
@@ -194,7 +209,14 @@ def test_train_matches_the_direct_wiring_of_the_notebooks() -> None:
     _, history = run_two_phase(
         _Quiet(),
         Accelerator(cpu=True),
-        ChiralFNO1d(width=8, n_layers=2, n_modes=4, represent="negative"),
+        ChiralFNO1d(
+            basis=IndexBasis(4),
+            padding=Padding(0.25, 8),
+            fold=fold_from_negative,
+            tie_reflection=False,
+            width=8,
+            n_layers=2,
+        ),
         ChiralOperatorFSMLoss(),
         stream(sampler, batch_size=16, steps_per_epoch=2),
         two_phase=replace(preset.two_phase, adam_epochs=2),

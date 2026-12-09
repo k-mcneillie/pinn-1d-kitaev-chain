@@ -1,4 +1,4 @@
-"""The lowest-eigenpair SIREN thread: models, losses, probe, presets. See README.md."""
+"""The lowest-eigenpair SIREN thread: models, losses, probe, presets."""
 
 from __future__ import annotations
 

@@ -14,8 +14,6 @@ from .interface import OperatorPreset
 class DeepONet(OperatorPreset):
     """:class:`~operators.ChiralDeepONet` at the study's size.
 
-    See README.md, Design notes: The presets.
-
     Attributes:
         n_basis: Trunk basis functions, ``p``.
         branch_hidden: Width of the branch SIREN.
@@ -41,13 +39,13 @@ class DeepONet(OperatorPreset):
             ``(batch, N)``.
         """
         return ChiralDeepONet(
+            fold=self.fold,
             n_basis=self.n_basis,
             branch_hidden=self.branch_hidden,
             branch_layers=self.branch_layers,
             trunk_hidden=self.trunk_hidden,
             trunk_layers=self.trunk_layers,
             n_ref=self.n_ref,
-            represent=self.represent,
         )
 
 

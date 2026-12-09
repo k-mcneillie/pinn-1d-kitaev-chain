@@ -20,14 +20,13 @@ from .loaders import FULL_REGIONS, full_domain_config
 class Nambu(EigenpairPreset):
     """``SirenPINN`` with ``PinnedFSMLoss`` on the full domain ``[-4 t, 4 t]``.
 
-    The pin weight anneals over the first two thirds of ``adam_epochs``. See
-    README.md, Design notes: The four presets.
+    The pin weight anneals over the first two thirds of ``adam_epochs``.
     """
 
     name: str = "nambu_baseline"
     figures: FigureSpec = FigureSpec(
         plot_label="FSM baseline",
-        component_keys=("fsm", "var", "ph", "pin"),
+        component_keys=("fsm", "var", "pin"),
         weight_key="pin_wt",
     )
     regions: tuple[SamplingRegion, ...] = FULL_REGIONS
@@ -39,7 +38,7 @@ class Nambu(EigenpairPreset):
         Returns:
             The untrained model, returning ``psi`` of shape ``(batch, 2N)``.
         """
-        return self._siren(SirenPINN, 2 * self.problem.n_sites)
+        return self._siren(SirenPINN)
 
     def build_loss(self, two_phase: TwoPhaseConfig) -> Loss:
         """Build the pinned loss, its pin annealed over two thirds of AdamW.
@@ -50,7 +49,7 @@ class Nambu(EigenpairPreset):
         Returns:
             A :class:`~siren_lowest.PinnedFSMLoss` for ``problem``.
         """
-        anneal = max(1, int(two_phase.adam_epochs * 2 / 3))
+        anneal = max(1, 2 * two_phase.adam_epochs // 3)
         return PinnedFSMLoss(self.problem, anneal_duration=anneal)
 
     def adapt(self, model: torch.nn.Module) -> EigenpairModel:

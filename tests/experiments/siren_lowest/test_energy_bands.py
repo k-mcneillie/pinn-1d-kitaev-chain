@@ -8,9 +8,10 @@ from typing import Any
 import _energy_bands
 import numpy as np
 import pytest
-from _harness import MU_GRID, PROBLEM
 
-from kitaev import Problem
+from kitaev import MU_GRID, Problem
+
+PROBLEM = Problem()
 
 
 def _sweep(problem: Problem, mu: np.ndarray, energy_pred: np.ndarray) -> Any:

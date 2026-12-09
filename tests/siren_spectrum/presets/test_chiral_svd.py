@@ -10,10 +10,13 @@ from siren_spectrum import (
     ChiralFullToBdGAdapter,
     ChiralSVD,
     ChiralSVDLoss,
+    ChiralSVDSymmetrised,
+    SigmaSource,
     SirenPINNChiralFull,
+    SirenPINNChiralFullSymmetrised,
     SpectrumEvaluationProbe,
 )
-from trainkit import LoaderConfig, Preset, TwoPhaseConfig
+from trainkit import LoaderConfig, Preset, TwoPhaseConfig, train
 
 
 class _Quiet:
@@ -23,12 +26,12 @@ class _Quiet:
 
 def test_the_preset_builds_its_matched_parts() -> None:
     problem = Problem(n_sites=6)
-    preset = ChiralSVD(problem, sigma_source="rayleigh", hidden_features=16)
+    preset = ChiralSVD(problem, sigma_source=SigmaSource.RAYLEIGH, hidden_features=16)
     assert isinstance(preset, Preset) and preset.name == "chiral_svd"
     assert preset.problem is problem and isinstance(preset.figures, FigureSpec)
     model = preset.build_model()
     assert isinstance(model, SirenPINNChiralFull) and model.n_sites == 6
-    assert model.sigma_source == "rayleigh" and model.head_s is None
+    assert model.sigma_source is SigmaSource.RAYLEIGH and model.head_s is None
     adapter = preset.adapt(model)
     assert isinstance(adapter, ChiralFullToBdGAdapter)
     assert isinstance(adapter, EigenpairModel)
@@ -42,12 +45,12 @@ def test_the_defaults_are_the_scripts() -> None:
     assert (two_phase.adam_epochs, two_phase.lbfgs_epochs) == (3000, 300)
     assert (two_phase.lbfgs_max_iter, two_phase.lbfgs_history_size) == (25, 20)
     assert two_phase.adam_lr == 8e-4 and two_phase.adam_weight_decay == 1e-6
-    assert trainer.restore_best and trainer.patience is None
+    assert not trainer.restore_best and trainer.patience is None
     assert trainer.print_freq == 2000 and trainer.grad_clip_norm == 1.0
     assert preset.loaders == LoaderConfig()
     assert preset.regions[0].low == 0.05 and preset.probe_every == 50
     assert preset.figures.component_keys == ("svd",)
-    assert preset.figures.fsm_floor_factor == 0.0 and preset.figures.structural_fold
+    assert not preset.figures.has_fsm_floor and preset.figures.structural_fold
 
 
 def test_the_loss_carries_the_presets_options() -> None:
@@ -65,6 +68,17 @@ def test_the_loss_carries_the_presets_options() -> None:
     assert loss.curriculum_ramp == 9
 
 
+def test_every_optional_loss_term_is_off_by_default() -> None:
+    preset = ChiralSVD()
+    assert preset.sigma_source is SigmaSource.HEAD
+    assert preset.gauge_weight is None and preset.reweight_eps is None
+    assert preset.curriculum_triples is None
+    loss = preset.build_loss(TwoPhaseConfig())
+    assert isinstance(loss, ChiralSVDLoss)
+    assert loss.gauge_weight is None and loss.reweight_eps is None
+    assert loss.curriculum_triples is None
+
+
 def test_the_loaders_sample_from_five_hundredths_of_t() -> None:
     config = LoaderConfig(batch_size=32, steps_per_epoch=3, val_size=16, lbfgs_size=64)
     loaders = ChiralSVD().build_loaders(config)
@@ -73,7 +87,6 @@ def test_the_loaders_sample_from_five_hundredths_of_t() -> None:
     assert next(iter(loaders.val))[0].shape == (16, 1)
     lbfgs = next(iter(loaders.lbfgs_train))[0]
     assert lbfgs.shape == (64, 1) and float(lbfgs.min()) >= 0.05
-    assert loaders.unlabeled is None
 
 
 def test_the_probe_scores_the_whole_spectrum_on_the_presets_grid() -> None:
@@ -94,3 +107,31 @@ def test_smoke_matches_the_scripts_smoke_budget() -> None:
     assert (smoke.curriculum_hold, smoke.curriculum_ramp) == (5, 10)
     assert smoke.probe_every == 2 and smoke.gauge_weight == 1e-3
     assert smoke.loaders == full.loaders and full.two_phase.adam_epochs == 3000
+
+
+def test_the_symmetrised_preset_builds_and_trains() -> None:
+    problem = Problem(n_sites=6)
+    preset = ChiralSVDSymmetrised(problem, hidden_features=8, hidden_layers=1).smoke()
+    assert preset.name == "chiral_svd_symmetrised"
+    assert preset.figures.plot_label != ChiralSVD().figures.plot_label
+    model = preset.build_model()
+    assert isinstance(model, SirenPINNChiralFullSymmetrised)
+    assert isinstance(preset.adapt(model), ChiralFullToBdGAdapter)
+    run = train(
+        preset,
+        session=_Quiet(),
+        cpu=True,
+        adam_epochs=2,
+        lbfgs_epochs=0,
+        steps_per_epoch=1,
+        batch_size=32,
+        val_size=32,
+        lbfgs_size=32,
+    )
+    assert len(run.history["train_loss"]) == 2
+    assert torch.isfinite(torch.tensor(run.history["train_loss"])).all()
+
+
+def test_the_symmetrised_preset_inherits_the_fixed_budget_trainer() -> None:
+    assert ChiralSVDSymmetrised().trainer == ChiralSVD().trainer
+    assert not ChiralSVDSymmetrised().trainer.restore_best

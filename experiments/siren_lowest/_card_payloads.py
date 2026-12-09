@@ -1,43 +1,48 @@
-"""The computed blocks of the ``sesh`` cards: samplers, pools, grid, model, optimiser.
-
-See README.md, Design notes: The sesh cards.
-"""
+"""The computed blocks of the ``sesh`` cards: samplers, pools, grid, model."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import numpy as np
-import torch
-from _harness import MU_GRID, TRANSITION
+import numpy.typing as npt
 
+from siren_lowest import EigenpairPreset
 from trainkit import TrainerConfig, TwoPhaseConfig
-from trainkit.sampling import SamplingRegion
+from trainkit.sampling import MuSampler, SamplingRegion
 
 __all__ = [
     "eval_grid_metadata",
     "frozen_pool_metadata",
     "model_metadata",
     "optimiser_metadata",
+    "region_summary",
     "sampling_metadata",
+    "training_samples_metadata",
 ]
 
 
-def _allocate_counts(regions: tuple[SamplingRegion, ...], batch_size: int) -> list[int]:
-    """Return the per-region counts of a batch, split as ``MuSampler`` does."""
-    total = sum(r.weight for r in regions)
-    counts = [int(batch_size * r.weight / total) for r in regions]
-    counts[-1] += batch_size - sum(counts)
-    return counts
-
-
-def _phase_of(low: float, high: float) -> str:
+def _phase_of(low: float, high: float, transition: float) -> str:
     """Return the phase of an interval relative to the transition at ``|mu| = 2t``."""
-    if max(abs(low), abs(high)) < TRANSITION:
+    if max(abs(low), abs(high)) < transition:
         return "topological"
-    if min(abs(low), abs(high)) >= TRANSITION and low * high >= 0:
+    if min(abs(low), abs(high)) >= transition and low * high >= 0:
         return "trivial"
     return "transition/mixed"
+
+
+def region_summary(regions: tuple[SamplingRegion, ...]) -> str:
+    """Describe the weighted intervals of a sampler in one phrase.
+
+    Args:
+        regions: The sampler's regions.
+
+    Returns:
+        The intervals with their weights, separated by semicolons.
+    """
+    return "; ".join(
+        f"[{r.low:g}, {r.high:g}] t at weight {r.weight:g}" for r in regions
+    )
 
 
 def sampling_metadata(
@@ -45,7 +50,7 @@ def sampling_metadata(
     *,
     batch_size: int,
     steps_per_epoch: int,
-    adam_epochs: int,
+    transition: float,
 ) -> dict[str, Any]:
     """Describe the streaming train sampler, per region and in aggregate.
 
@@ -53,13 +58,13 @@ def sampling_metadata(
         regions: The sampler's regions.
         batch_size: Points per batch.
         steps_per_epoch: Batches per epoch.
-        adam_epochs: Epochs of the AdamW phase.
+        transition: The chain's ``|mu|`` transition, which sets each region's phase.
 
     Returns:
         The card block, with one ``regions`` entry per region.
     """
     total_w = sum(r.weight for r in regions)
-    counts = _allocate_counts(regions, batch_size)
+    counts = MuSampler(regions).allocate_counts(batch_size)
     per_region = []
     for r, c in zip(regions, counts, strict=True):
         width = r.high - r.low
@@ -71,10 +76,9 @@ def sampling_metadata(
                 "width": round(width, 6),
                 "weight": r.weight,
                 "weight_share": round(r.weight / total_w, 6),
-                "phase": _phase_of(r.low, r.high),
+                "phase": _phase_of(r.low, r.high, transition),
                 "samples_per_batch": c,
                 "samples_per_epoch": c * steps_per_epoch,
-                "samples_adam_phase": c * steps_per_epoch * adam_epochs,
                 "samples_per_unit_mu_per_batch": round(c / width, 3),
             }
         )
@@ -90,11 +94,32 @@ def sampling_metadata(
         "total_weight": total_w,
         "batch_size": batch_size,
         "steps_per_epoch": steps_per_epoch,
-        "adam_epochs": adam_epochs,
         "points_per_batch": batch_size,
         "points_per_epoch": batch_size * steps_per_epoch,
-        "points_adam_phase": batch_size * steps_per_epoch * adam_epochs,
         "regions": per_region,
+    }
+
+
+def training_samples_metadata(preset: EigenpairPreset) -> dict[str, Any]:
+    """Count the points one model's AdamW phase draws, per region and in total.
+
+    Args:
+        preset: The model, carrying its own sampler and AdamW budget.
+
+    Returns:
+        The card block.
+    """
+    batch_size = preset.loaders.batch_size
+    steps = preset.loaders.steps_per_epoch * preset.two_phase.adam_epochs
+    counts = MuSampler(preset.regions).allocate_counts(batch_size)
+    return {
+        "adam_epochs": preset.two_phase.adam_epochs,
+        "steps_per_epoch": preset.loaders.steps_per_epoch,
+        "points_adam_phase": batch_size * steps,
+        "points_adam_phase_per_region": {
+            f"[{r.low:g}, {r.high:g}]": c * steps
+            for r, c in zip(preset.regions, counts, strict=True)
+        },
     }
 
 
@@ -111,7 +136,7 @@ def frozen_pool_metadata(
     Returns:
         The card block.
     """
-    counts = _allocate_counts(regions, pool_size)
+    counts = MuSampler(regions).allocate_counts(pool_size)
     return {
         "purpose": purpose,
         "mode": "frozen (drawn once; identical batch reused every epoch)",
@@ -123,20 +148,27 @@ def frozen_pool_metadata(
     }
 
 
-def eval_grid_metadata() -> dict[str, Any]:
+def eval_grid_metadata(
+    mu_grid: npt.NDArray[np.float64], transition: float
+) -> dict[str, Any]:
     """Describe the fixed grid the probe scores on, independent of the sampler.
+
+    Args:
+        mu_grid: The probe's grid, shape ``(n_mu,)``, evenly spaced.
+        transition: The chain's ``|mu|`` transition.
 
     Returns:
         The card block.
     """
-    topo = int((np.abs(MU_GRID) < TRANSITION).sum())
+    topo = int((np.abs(mu_grid) < transition).sum())
     return {
-        "grid": "np.linspace(-4, 4, 240)",
-        "n_points": int(MU_GRID.size),
-        "spacing_mu": round(float(MU_GRID[1] - MU_GRID[0]), 6),
-        "span_t": [float(MU_GRID[0]), float(MU_GRID[-1])],
+        "grid": f"{mu_grid.size} evenly spaced points on "
+        f"[{mu_grid[0]:g}, {mu_grid[-1]:g}]",
+        "n_points": int(mu_grid.size),
+        "spacing_mu": round(float(mu_grid[1] - mu_grid[0]), 6),
+        "span_t": [float(mu_grid[0]), float(mu_grid[-1])],
         "n_topological": topo,
-        "n_trivial": int(MU_GRID.size) - topo,
+        "n_trivial": int(mu_grid.size) - topo,
         "reference": (
             "numpy.linalg.eigh(KitaevChainHamiltonian.build(mu)); the exact "
             "references are diagonalised once and cached at probe construction"
@@ -145,7 +177,7 @@ def eval_grid_metadata() -> dict[str, Any]:
     }
 
 
-def _layer_specs(model: torch.nn.Module) -> list[str]:
+def _layer_specs(model: Any) -> list[str]:
     """Return a SIREN's layers, then its heads, one line each."""
     specs = []
     for sine in model.net:  # Sequential of SineLayer
@@ -168,7 +200,7 @@ def _layer_specs(model: torch.nn.Module) -> list[str]:
     return specs
 
 
-def model_metadata(model: torch.nn.Module) -> dict[str, Any]:
+def model_metadata(model: Any) -> dict[str, Any]:
     """Read the architecture facts straight off an instantiated model.
 
     Args:
@@ -179,6 +211,8 @@ def model_metadata(model: torch.nn.Module) -> dict[str, Any]:
     """
     return {
         "class": type(model).__name__,
+        "first_layer_omega_0": model.net[0].omega_0,
+        "hidden_omega_0": model.net[1].omega_0,
         "param_count_total": sum(p.numel() for p in model.parameters()),
         "param_count_trainable": sum(
             p.numel() for p in model.parameters() if p.requires_grad
@@ -235,9 +269,15 @@ def optimiser_metadata(trainer: TrainerConfig, tp: TwoPhaseConfig) -> dict[str, 
                 "epoch-keyed schedule, so it is a no-op here)"
             ),
         },
-        "early_stopping": "disabled (patience=None); each phase runs its full budget",
+        "early_stopping": (
+            "disabled (patience=None); each phase runs its full budget"
+            if trainer.patience is None
+            else f"patience={trainer.patience} epochs without validation improvement"
+        ),
         "checkpoint_selection": (
-            "final-epoch state (restore_best=False); the best validation epoch "
-            "is recorded per run but not restored"
+            "best-validation state (restore_best=True)"
+            if trainer.restore_best
+            else "final-epoch state (restore_best=False); the best validation "
+            "epoch is recorded per run but not restored"
         ),
     }

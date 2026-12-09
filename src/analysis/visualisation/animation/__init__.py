@@ -1,7 +1,4 @@
-"""Animated, time-scrubbed views of the Kitaev-chain models.
-
-See README.md, Design notes: Wavefunction animations.
-"""
+"""Animated, time-scrubbed views of the Kitaev-chain models."""
 
 from __future__ import annotations
 

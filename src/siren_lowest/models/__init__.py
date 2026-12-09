@@ -1,8 +1,9 @@
-"""The lowest-eigenpair SIREN models and adapters. See siren_lowest/README.md."""
+"""The lowest-eigenpair SIREN models and adapters."""
 
 from __future__ import annotations
 
-from .siren_chiral import ChiralToBdGAdapter, SirenPINNChiral
+from .chiral_adapter import ChiralToBdGAdapter
+from .siren_chiral import SirenPINNChiral
 from .siren_chiral_symmetrised import SirenPINNChiralSymmetrised
 from .siren_folded import SirenPINNNambuFolded
 from .siren_single import RayleighEnergyAdapter, SirenPINN

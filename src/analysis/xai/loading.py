@@ -1,7 +1,4 @@
-"""Turn a completed comparison run's on-disk artefacts back into objects.
-
-See README.md, Design notes: Loading a run.
-"""
+"""Turn a completed comparison run's on-disk artefacts back into objects."""
 
 from __future__ import annotations
 
@@ -82,45 +79,3 @@ def load_seed_checkpoints(
         model.to(device).eval()
         models.append(model)
     return models
-
-
-class _PsiOnly(torch.nn.Module):
-    """Wraps an ``(E, psi)`` model so ``forward`` returns only the eigenvector."""
-
-    def __init__(self, model: torch.nn.Module) -> None:
-        super().__init__()
-        self.model = model
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Return the wrapped model's eigenvector.
-
-        Args:
-            x: Model input, shape ``(batch_size, in_features)``.
-
-        Returns:
-            The ``psi`` half of the model's ``(E, psi)`` output.
-        """
-        eigenvector: torch.Tensor = self.model(x)[1]
-        return eigenvector
-
-
-def psi_only(
-    model: torch.nn.Module, *, device: torch.device | str = "cpu"
-) -> torch.nn.Module:
-    """Return a model giving just ``psi``, unwrapping an ``(E, psi)`` model.
-
-    Args:
-        model: A model whose ``forward`` returns either ``psi`` or an
-            ``(E, psi)`` tuple.
-        device: Device the model is on, for the one-row probe forward pass.
-
-    Returns:
-        ``model`` unchanged when it already returns ``psi``, otherwise a
-        thin :class:`~torch.nn.Module` wrapper that selects the
-        eigenvector.
-    """
-    with torch.no_grad():
-        probe = model(torch.zeros(1, 1, device=device))
-    if isinstance(probe, tuple):
-        return _PsiOnly(model)
-    return model

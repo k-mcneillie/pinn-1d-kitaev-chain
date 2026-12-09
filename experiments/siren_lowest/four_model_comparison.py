@@ -1,7 +1,7 @@
 r"""Matched-conditions, multi-seed comparison of the four Kitaev-chain models.
 
 Trains each model to its own plateau under one evaluation harness, writes
-cards, checkpoints, figures and a CSV, and prints a seed summary. See README.md.
+cards, checkpoints, figures and a CSV, and prints a seed summary.
 
 Usage:
     python experiments/siren_lowest/four_model_comparison.py --smoke
@@ -9,7 +9,7 @@ Usage:
     python experiments/siren_lowest/four_model_comparison.py --float64 \
         --models structural_nambu
     python experiments/siren_lowest/four_model_comparison.py --budget-sweep \
-        --models chiral structural_nambu --seeds 0 1
+        --models chiral_symmetrised structural_nambu --seeds 0 1
     python experiments/siren_lowest/four_model_comparison.py --figures-only \
         results/logs/<session>
 """
@@ -18,49 +18,40 @@ from __future__ import annotations
 
 import argparse
 import itertools
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import torch
 from _cards import log_dataset_cards, log_model_card
-from _harness import (
-    DELTA,
-    MU_GRID,
-    PRESETS,
-    PROBLEM,
-    N,
-    T,
-    add_float64_flag,
-    base_schedule,
-    open_session,
-    run_dtype,
-    study_presets,
-    train_and_save,
-    write_csv,
-)
-from _rerender import (
-    comparison_checkpoints,
-    render_comparison_figures,
-    rerender_density_figures,
-)
+from _harness import PRESETS, train_and_save
+from _rerender import render_comparison_figures, rerender_comparison
 from _scoring import comparison_columns
 from _summaries import summarise_comparison, summarise_comparison_budgets
 from sesh import Session
 
 from analysis.visualisation import add_journal_flag, use_style
 from siren_lowest import EigenpairPreset
-from siren_lowest.presets.defaults import study_trainer
-
-#: Re-exported for the analysis notebooks, which import them from this script.
-__all__ = ["DELTA", "MU_GRID", "MODEL_ORDER", "N", "PROBLEM", "T"]
+from siren_lowest.presets.defaults import SMOKE_BUDGET_SWEEP
+from trainkit import (
+    add_run_flags,
+    open_session,
+    run_dtype,
+    smoke_scope,
+    write_csv,
+)
 
 #: The study's narrative order, the default ``--models`` and the summary order:
 #: remove crutches (labels), localise the failure (the structural control),
-#: then fix it by representation (chiral).
-MODEL_ORDER = ("semi_supervised", "nambu_baseline", "structural_nambu", "chiral")
+#: then fix it by representation (the chiral basis under the structural fold).
+MODEL_ORDER = (
+    "semi_supervised",
+    "nambu_baseline",
+    "structural_nambu",
+    "chiral_symmetrised",
+)
 #: AdamW budgets of the bare ``--budget-sweep`` flag; the L-BFGS tail is fixed.
 BUDGET_SWEEP_DEFAULT = (1000, 2000, 3000, 6000)
-SMOKE_BUDGET_SWEEP = (4, 8)
 
 
 def run_one(
@@ -111,28 +102,25 @@ def run_one(
 def run_budget_sweep(
     session: Session,
     *,
+    presets: dict[str, EigenpairPreset],
     models: list[str],
     seeds: list[int],
     budgets: tuple[int, ...],
-    smoke: bool,
     dtype: torch.dtype = torch.float32,
 ) -> list[dict]:
     """Train each (model, budget, seed) with a fixed L-BFGS tail.
 
-    See README.md, Design notes: The budget sweep.
-
     Args:
         session: The run's session.
+        presets: Every preset by name, at the smoke budget for a smoke run.
         models: Model names to sweep.
         seeds: Seeds per (model, budget).
         budgets: AdamW epoch counts to try.
-        smoke: Use the smoke L-BFGS tail and batch sizes.
         dtype: The training and evaluation dtype.
 
     Returns:
         One metric row per (model, budget, seed), each with ``adam_epochs``.
     """
-    presets = study_presets(smoke)
     rows: list[dict] = []
     for name, budget, seed in itertools.product(models, budgets, seeds):
         row = run_one(
@@ -153,18 +141,30 @@ def run_budget_sweep(
     return rows
 
 
+def _per_model(
+    presets: dict[str, EigenpairPreset],
+    models: list[str],
+    get: Callable[[EigenpairPreset], object],
+) -> str:
+    """Return ``get`` of each model's preset as ``name=value, ...``."""
+    return ", ".join(f"{name}={get(presets[name])}" for name in models)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--models",
         nargs="+",
-        default=list(MODEL_ORDER),
+        default=None,
         choices=sorted(PRESETS),
-        help="subset / reorder the models; default is the full journey order",
+        help=(
+            "subset / reorder the models; default is the full journey order "
+            f"({' '.join(MODEL_ORDER)}), or with --figures-only every model "
+            "the session directory holds checkpoints for"
+        ),
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
-    parser.add_argument("--smoke", action="store_true", help="tiny-budget wiring check")
-    add_float64_flag(parser)
+    add_run_flags(parser)
     add_journal_flag(parser)
     parser.add_argument(
         "--budget-sweep",
@@ -194,8 +194,9 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="SESSION_DIR",
         help=(
-            "skip training; re-render the cross-model comparison figures "
-            "from the checkpoints already in this session directory"
+            "skip training; re-render the cross-model comparison figures and "
+            "every per-seed checkpoint figure from the checkpoints already in "
+            "this session directory"
         ),
     )
     return parser
@@ -207,29 +208,37 @@ def main() -> list[dict]:
     Returns:
         One metric row per run; the CSV goes into the session directory by default.
     """
-    args = _parser().parse_args()
+    parser = _parser()
+    args = parser.parse_args()
     use_style(args.journal)
     if args.figures_only is not None:
-        runs = comparison_checkpoints(args.figures_only, args.models)
-        for path in rerender_density_figures(runs):
-            print(f"{'wavefunctions':<24} {path}")
-        paths = render_comparison_figures(args.figures_only, models=args.models)
-        for name, path in paths.items():
-            print(f"{name:<24} {path}")
+        try:
+            written = rerender_comparison(args.figures_only, args.models)
+        except ValueError as error:
+            parser.error(str(error))
+        for path in written:
+            print(f"{path.stem:<24} {path}")
         return []
 
+    args.models = args.models or list(MODEL_ORDER)
     sweep = args.budget_sweep is not None
     dtype = run_dtype(args.float64)
+    presets, seeds = smoke_scope(PRESETS, args.seeds, smoke=args.smoke)
     session = open_session(
-        "four-model-comparison-budget-sweep" if sweep else "four-model-comparison"
+        "four-model-comparison-budget-sweep" if sweep else "four-model-comparison",
+        output_root=args.output_root,
     )
     session_dir = session.path()  # session root -- the CSV lives here by default
-    base_tp = base_schedule(args.smoke)
-    chain = {"N": N, "t": T, "delta": DELTA}
+    problem = presets[args.models[0]].problem
+    chain = {"N": problem.n_sites, "t": problem.hopping, "delta": problem.pairing}
     tail = {
-        "lbfgs_epochs": base_tp.lbfgs_epochs,
-        "restore_best": study_trainer().restore_best,
-        "seeds": args.seeds,
+        "lbfgs_epochs": _per_model(
+            presets, args.models, lambda p: p.two_phase.lbfgs_epochs
+        ),
+        "restore_best": _per_model(
+            presets, args.models, lambda p: p.trainer.restore_best
+        ),
+        "seeds": seeds,
         "smoke": args.smoke,
         "float64": args.float64,
     }
@@ -239,16 +248,16 @@ def main() -> list[dict]:
             SMOKE_BUDGET_SWEEP if args.smoke else BUDGET_SWEEP_DEFAULT
         )
         session.info(
-            f"budget sweep: models={args.models} seeds={args.seeds} "
+            f"budget sweep: models={args.models} seeds={seeds} "
             f"budgets={budgets} smoke={args.smoke} dtype={dtype}"
         )
         session.log_params({**chain, "budget_sweep": list(budgets), **tail})
         rows = run_budget_sweep(
             session,
+            presets=presets,
             models=args.models,
-            seeds=args.seeds,
+            seeds=seeds,
             budgets=budgets,
-            smoke=args.smoke,
             dtype=dtype,
         )
         out = args.out or (session_dir / "four_model_comparison_budget_sweep.csv")
@@ -258,28 +267,19 @@ def main() -> list[dict]:
         print(f"budget-sweep rows: {out}")
         return rows
 
-    presets = study_presets(args.smoke)
-    budget_by_model = {n: presets[n].two_phase.adam_epochs for n in args.models}
+    adam = _per_model(presets, args.models, lambda p: p.two_phase.adam_epochs)
     session.info(
-        f"models={args.models} seeds={args.seeds} smoke={args.smoke} dtype={dtype} "
-        f"(adam {budget_by_model}, lbfgs {base_tp.lbfgs_epochs})"
+        f"models={args.models} seeds={seeds} smoke={args.smoke} dtype={dtype} "
+        f"(adam {adam}, lbfgs {tail['lbfgs_epochs']})"
     )
-    per_model = ", ".join(f"{k}={v}" for k, v in budget_by_model.items())
-    session.log_params(
-        {
-            **chain,
-            "adam_epochs": base_tp.adam_epochs,
-            "adam_epochs_per_model": per_model,
-            **tail,
-        }
-    )
-    log_dataset_cards(session, presets, adam_epochs=base_tp.adam_epochs)
+    session.log_params({**chain, "adam_epochs": adam, **tail})
+    log_dataset_cards(session, presets)
 
     rows = []
     for model_name in args.models:
         preset = presets[model_name]
-        log_model_card(session, preset, args.seeds, smoke=args.smoke, dtype=dtype)
-        for seed in args.seeds:
+        log_model_card(session, preset, seeds, smoke=args.smoke, dtype=dtype)
+        for seed in seeds:
             rows.append(run_one(preset, seed, session=session, dtype=dtype))
 
     out = args.out or (session_dir / "four_model_comparison.csv")

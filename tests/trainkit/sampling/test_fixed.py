@@ -37,7 +37,7 @@ def test_weights_need_not_sum_to_one():
     # batch regardless of its own weight's absolute value, since weights are
     # relative to the scheme's total, not fractions of it.
     sampler = MuSampler(regions=[SamplingRegion(low=-3.0, high=3.0, weight=0.5)])
-    counts = sampler._allocate_counts(10)
+    counts = sampler.allocate_counts(10)
     assert counts == [10]
 
 
@@ -50,16 +50,16 @@ def test_relative_weights_allocate_proportionally():
         SamplingRegion(low=0.0, high=3.0, weight=6.0),
     ]
     sampler = MuSampler(regions=regions)
-    counts = sampler._allocate_counts(80)
+    counts = sampler.allocate_counts(80)
     assert counts == [20, 60]
 
 
 def test_allocate_counts(mu_sampler):
     batch_size = 10
-    counts = mu_sampler._allocate_counts(batch_size)
+    counts = mu_sampler.allocate_counts(batch_size)
     assert sum(counts) == batch_size
     batch_size = 7
-    counts = mu_sampler._allocate_counts(batch_size)
+    counts = mu_sampler.allocate_counts(batch_size)
     assert sum(counts) == batch_size
 
 

@@ -25,7 +25,6 @@ class Preset(ABC):
     :func:`~trainkit.preset.train` calls the builders in a fixed order after
     seeding, and applies the caller's overrides to the three default configs.
     A subclass is a frozen dataclass; vary one with ``dataclasses.replace``.
-    See README.md, Design notes: Preset.
 
     Attributes:
         name: Names the run's session and its artefact paths.

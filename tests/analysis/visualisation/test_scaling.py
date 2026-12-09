@@ -85,6 +85,22 @@ def test_budget_plateau_draws_one_median_per_model() -> None:
     assert list(ax.get_lines()[0].get_ydata()) == [2e-3, 1e-3]
 
 
+def test_gauge_gap_limits_follow_the_measurements() -> None:
+    fig = plot_gauge_gap_scaling(
+        {"nambu": {5: {0: 1e-4}, 100: {0: 1e-5}}},
+        predicted_slope=2.2,
+        pairing=0.5,
+        noise_floor=5e-13,
+        anchor_model="nambu",
+    )
+
+    ax = fig.axes[0]
+    low, high = ax.get_ylim()
+    assert 1e-6 < low < 1e-5 and 1e-4 < high < 1e-3
+    prediction = ax.get_lines()[-1]
+    assert prediction.get_ydata()[-1] < low and prediction.get_clip_on()
+
+
 def test_scaling_figure_omits_non_positive_values_from_the_log_axis() -> None:
     gaps = _ladder()
     gaps["nambu"][8] = {0: -1e-6, 1: -2e-6, 2: 3e-6}  # the median and Q1 are < 0

@@ -9,13 +9,11 @@ from torch.nn import functional as F  # noqa: N812
 from trainkit.nn import init_siren_head_, siren_backbone
 
 from ..params import split_params
-from .fold import Representation, apply_mu_fold
+from .fold import MuFold
 
 
 class ModifiedMLP(nn.Module):
     """The gated "modified MLP" of Wang, Wang & Perdikaris (2022).
-
-    See README.md, Design notes: ModifiedMLP.
 
     Attributes:
         encoder_u: The ``U`` encoder.
@@ -74,20 +72,19 @@ class ModifiedMLP(nn.Module):
 class ChiralDeepONet(nn.Module):
     """DeepONet for ``(mu, pairing, N) -> (u, v)``.
 
-    See README.md, Design notes: ChiralDeepONet.
-
     Attributes:
         n_basis: Number of trunk basis functions, ``p``.
         n_ref: Reference chain length for scaling ``N`` and the edge
             distances; the largest training ``N`` is the natural choice.
         mu_scale: Divides ``|mu|`` before the branch.
-        represent: Half of the ``mu`` axis the network represents (see the
-            module docstring).
+        fold: Maps the network's pair to ``mu`` (the half of the ``mu`` axis
+            the network represents).
     """
 
     def __init__(
         self,
         *,
+        fold: MuFold,
         n_basis: int = 64,
         branch_hidden: int = 64,
         branch_layers: int = 3,
@@ -96,11 +93,12 @@ class ChiralDeepONet(nn.Module):
         trunk_layers: int = 3,
         n_ref: int = 32,
         mu_scale: float = 4.0,
-        represent: Representation = "positive",
     ) -> None:
         """Initialise the branch, trunk and output biases.
 
         Args:
+            fold: Maps the network's pair to ``mu``; see
+                :mod:`operators.models.fold`.
             n_basis: Number of trunk basis functions, ``p``.
             branch_hidden: Width of the branch SIREN.
             branch_layers: Hidden SIREN layers after the first.
@@ -109,12 +107,10 @@ class ChiralDeepONet(nn.Module):
             trunk_layers: Gated hidden layers of the trunk.
             n_ref: Reference chain length, see the class docstring.
             mu_scale: Divides ``|mu|``; ``4.0`` matches ``mu`` in ``[0, 4t]``.
-            represent: ``"positive"`` or ``"negative"``; see the module
-                docstring.
         """
         super().__init__()
         self.n_basis = n_basis
-        self.represent: Representation = represent
+        self.fold = fold
         self.n_ref = n_ref
         self.mu_scale = mu_scale
         self.branch = siren_backbone(3, branch_hidden, branch_layers, branch_omega_0)
@@ -174,14 +170,17 @@ class ChiralDeepONet(nn.Module):
         v = coeff[:, p:] @ basis.T + self.output_bias[1]
         u = F.normalize(u, p=2, dim=1, eps=1e-12)
         v = F.normalize(v, p=2, dim=1, eps=1e-12)
-        return apply_mu_fold(mu, u, v, represent=self.represent)
+        return self.fold(mu, u, v)
 
 
 if __name__ == "__main__":
     from ..params import make_params
+    from .fold import fold_from_negative
 
     torch.manual_seed(0)
-    model = ChiralDeepONet(n_basis=16, branch_hidden=16, trunk_hidden=16)
+    model = ChiralDeepONet(
+        fold=fold_from_negative, n_basis=16, branch_hidden=16, trunk_hidden=16
+    )
     mu = torch.linspace(0.05, 4.0, 5).unsqueeze(-1)
     for n_sites in (8, 13):  # one network, any chain length
         with torch.no_grad():

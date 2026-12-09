@@ -10,7 +10,8 @@ import _scaling
 import matplotlib
 import numpy as np
 import pytest
-from _harness import write_csv
+
+from trainkit import write_csv
 
 matplotlib.use("Agg")
 

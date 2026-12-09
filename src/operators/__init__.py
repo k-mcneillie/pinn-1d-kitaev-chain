@@ -1,4 +1,4 @@
-"""Neural operators for the Kitaev chain: (mu, pairing, N) to (u, v). See README.md."""
+"""Neural operators for the Kitaev chain: (mu, pairing, N) to (u, v)."""
 
 from __future__ import annotations
 
@@ -9,19 +9,23 @@ from .evaluation import (
     OperatorScorer,
     summarise_by_band,
 )
-from .layers import ChannelMLP, FNOBlock1d, FNOStack1d, SoftGating
+from .layers import ChannelMLP, FNOBlock1d, FNOStack1d, Padding, SoftGating
 from .losses import (
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
     ChiralOperatorSupervisedLoss,
 )
 from .models import (
+    ChainBranch,
     ChiralDeepONet,
     ChiralFNO1d,
+    EdgeBranch,
     ModifiedMLP,
+    MuFold,
     OperatorToBdGAdapter,
     TwoScaleFNO1d,
-    apply_mu_fold,
+    fold_from_negative,
+    fold_from_positive,
 )
 from .params import make_params, split_params
 from .presets import (
@@ -41,10 +45,11 @@ from .refinement import (
     rqi_refine,
 )
 from .sampling import OperatorParamSampler, exact_singular_pair
-from .spectral import SpectralConv1d
+from .spectral import IndexBasis, ModeBasis, SpectralConv1d, WavenumberBasis
 
 __all__ = [
     "FNO",
+    "ChainBranch",
     "ChannelMLP",
     "ChiralDeepONet",
     "ChiralFNO1d",
@@ -52,10 +57,14 @@ __all__ = [
     "ChiralOperatorRefinementLoss",
     "ChiralOperatorSupervisedLoss",
     "DeepONet",
+    "EdgeBranch",
     "FNOBlock1d",
     "FNOStack1d",
     "Functional",
+    "IndexBasis",
+    "ModeBasis",
     "ModifiedMLP",
+    "MuFold",
     "Objective",
     "OperatorCase",
     "OperatorCaseScore",
@@ -64,15 +73,18 @@ __all__ = [
     "OperatorPreset",
     "OperatorScorer",
     "OperatorToBdGAdapter",
+    "Padding",
     "Refinement",
     "SoftGating",
     "SpectralConv1d",
     "Supervised",
     "TwoScaleFNO",
     "TwoScaleFNO1d",
-    "apply_mu_fold",
+    "WavenumberBasis",
     "augmented_block",
     "exact_singular_pair",
+    "fold_from_negative",
+    "fold_from_positive",
     "folded_energy",
     "make_params",
     "refine_operator_output",

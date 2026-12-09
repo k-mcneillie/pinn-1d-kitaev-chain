@@ -19,8 +19,7 @@ class ChiralSymmetrised(Chiral):
     """``SirenPINNChiralSymmetrised`` with ``ChiralFSMLoss``, matched to ``Structural``.
 
     An ablation control, not a study model: the fold, sampling and AdamW
-    budget are ``Structural``'s, so the basis is the one difference. See
-    README.md, Design notes: The fold-matched chiral control.
+    budget are ``Structural``'s, so the basis is the one difference.
     """
 
     name: str = "chiral_symmetrised"
@@ -28,7 +27,6 @@ class ChiralSymmetrised(Chiral):
         plot_label="chiral PINN (symmetrised fold)",
         component_keys=("fsm", "var", "lam_mean"),
         structural_fold=True,
-        fsm_floor_factor=2.0,
         basis="chiral",
     )
     two_phase: TwoPhaseConfig = field(default_factory=study_two_phase)
@@ -38,11 +36,8 @@ class ChiralSymmetrised(Chiral):
 
         Returns:
             The untrained model, returning ``(u, v)``, each ``(batch, N)``.
-
-        Raises:
-            ValueError: If ``problem.n_sites`` is odd.
         """
-        return self._siren(SirenPINNChiralSymmetrised, self.problem.n_sites)
+        return self._siren(SirenPINNChiralSymmetrised)
 
 
 if __name__ == "__main__":

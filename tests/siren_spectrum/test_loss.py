@@ -27,8 +27,6 @@ METRIC_KEYS = {
     "sigma_max_mean",
     "ortho_u",
     "gauge",
-    "gauge_wt",
-    "reweight_eps",
     "curriculum_wt",
 }
 
@@ -127,12 +125,9 @@ def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> No
     assert torch.isfinite(total_loss)
     assert set(metrics) == METRIC_KEYS
     assert all(math.isfinite(value) for value in metrics.values())
-    assert metrics["gauge_wt"] == 0.0
     assert metrics["gauge"] == 0.0
-    # With both conditioning options off the weighted residual is the raw
-    # residual and the reporting knobs sit at their neutral values.
+    # With both conditioning options off the weighted residual is the raw one.
     assert metrics["svd_weighted"] == metrics["svd"]
-    assert metrics["reweight_eps"] == 0.0
     assert metrics["curriculum_wt"] == 1.0
 
 
@@ -181,7 +176,6 @@ def test_gauge_term_is_active_only_when_weighted(model, mu_batch) -> None:
     weighted = ChiralSVDLoss(PROBLEM, gauge_weight=1e-2)
     total_loss, metrics = weighted(model, (mu_batch,), 0)
 
-    assert metrics["gauge_wt"] == 1e-2
     assert metrics["gauge"] > 0.0
     assert total_loss.item() > metrics["svd"]
 
@@ -213,14 +207,14 @@ def test_pointwise_residual_rejects_bad_mu_shape(shape: tuple[int, ...]) -> None
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"gauge_weight": 0.0},
+        {"gauge_weight": -1e-3},
         {"reweight_eps": 0.0},
         {"reweight_eps": -1e-3},
-        {"curriculum_triples": -1},
+        {"curriculum_triples": 0},
         {"curriculum_triples": N_SITES + 1},
         {"curriculum_hold": -1},
         {"curriculum_ramp": 0},
-        {"curriculum_start": -0.1},
-        {"curriculum_start": 1.5},
     ],
 )
 def test_invalid_configuration_raises(kwargs) -> None:
@@ -238,8 +232,7 @@ def test_reweighting_leaves_the_raw_residual_and_the_exact_case_untouched() -> N
     _l_rw, m_rw = reweighted(corrupt, (mu_batch,), 0)
 
     # The reported raw Frobenius residual is independent of the reweighting.
-    assert m_rw["svd"] == pytest.approx(m_plain["svd"], rel=1e-9)
-    assert m_rw["reweight_eps"] == 1e-2
+    assert m_rw["svd"] == pytest.approx(float(m_plain["svd"]), rel=1e-9)
 
     # Exact frames still drive the weighted objective to zero.
     _l_exact, m_exact = reweighted(_ExactSVD(N_SITES), (mu_batch,), 0)
@@ -268,15 +261,8 @@ def test_reweighting_rebalances_error_away_from_the_large_sigma_column() -> None
 
 
 def test_curriculum_fraction_schedule() -> None:
-    disabled = ChiralSVDLoss(PROBLEM)
-    assert disabled._curriculum_fraction(0) == 1.0
-
     loss = ChiralSVDLoss(
-        PROBLEM,
-        curriculum_triples=2,
-        curriculum_hold=100,
-        curriculum_ramp=200,
-        curriculum_start=0.0,
+        PROBLEM, curriculum_triples=2, curriculum_hold=100, curriculum_ramp=200
     )
     assert loss._curriculum_fraction(50) == 0.0
     assert loss._curriculum_fraction(100) == 0.0
@@ -292,7 +278,6 @@ def test_curriculum_excludes_and_then_readmits_the_smallest_triple() -> None:
         curriculum_triples=1,
         curriculum_hold=100,
         curriculum_ramp=100,
-        curriculum_start=0.0,
     )
     small_bad = _PerturbedExactSVD(N_SITES, column=N_SITES - 1, delta=1e-1)
     big_bad = _PerturbedExactSVD(N_SITES, column=0, delta=1e-1)
@@ -308,13 +293,14 @@ def test_curriculum_excludes_and_then_readmits_the_smallest_triple() -> None:
     _l, m_hold_big = loss(big_bad, (mu_batch,), 0)
     _l, m_ref_big = ChiralSVDLoss(PROBLEM)(big_bad, (mu_batch,), 0)
     assert m_hold_big["svd_weighted"] == pytest.approx(
-        m_ref_big["svd_weighted"], rel=1e-9
+        float(m_ref_big["svd_weighted"]), rel=1e-9
     )
 
     # After the ramp every triple is back at full weight.
     _l, m_done = loss(small_bad, (mu_batch,), 10_000)
     assert m_done["curriculum_wt"] == 1.0
-    assert m_done["svd_weighted"] == pytest.approx(m_done["svd"], rel=1e-9)
+    assert loss._curriculum_fraction(10_000) == 1.0
+    assert m_done["svd_weighted"] == pytest.approx(float(m_done["svd"]), rel=1e-9)
 
 
 if __name__ == "__main__":

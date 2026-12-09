@@ -9,14 +9,17 @@ import torch
 from analysis.visualisation.evaluation import (
     build_model_error_band,
     fsm_convergence_floor,
+    mean_variance_residual,
+    near_zero_pair_density,
+    positive_branch,
+    predict_eigenpair,
     sweep_low_spectrum,
     sweep_mu_reflection,
     sweep_spectrum,
     sweep_wavefunction_grid,
-    sweep_wavefunctions,
 )
 from kitaev import Problem
-from kitaev.analytical import KitaevChainHamiltonian
+from kitaev.analytical import KitaevChainHamiltonian, exact_reference, exact_spectrum
 from siren_lowest import RayleighEnergyAdapter, SirenPINN
 
 N_SITES = 6  # large enough that the default n_edge_sites=2 windows don't overlap
@@ -29,7 +32,7 @@ def hamiltonian() -> KitaevChainHamiltonian:
 
 @pytest.fixture
 def e_psi_model() -> RayleighEnergyAdapter:
-    model = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    model = SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     return RayleighEnergyAdapter(model, Problem(n_sites=N_SITES))
 
 
@@ -57,12 +60,12 @@ def test_sweep_spectrum_edge_weight_pred_is_bounded_by_normalisation(
     assert np.all(sweep.edge_weight_pred <= 1.0 + 1e-5)
 
 
-def test_sweep_wavefunctions_shapes_and_probability_normalisation(
+def test_sweep_wavefunction_grid_shapes_and_probability_normalisation(
     e_psi_model, hamiltonian
 ) -> None:
     probe_mus = [-2.5, 0.0, 1.5]
 
-    sweep = sweep_wavefunctions(e_psi_model, hamiltonian, probe_mus)
+    sweep = sweep_wavefunction_grid(e_psi_model, hamiltonian, probe_mus)
 
     assert sweep.probe_mus == probe_mus
     assert sweep.sites.shape == (N_SITES,)
@@ -109,31 +112,63 @@ def test_sweep_spectrum_shapes_error_and_fidelity(e_psi_model, hamiltonian) -> N
     assert sweep.transition == pytest.approx(2.0)
 
 
-def test_sweep_wavefunction_grid_manifold_density_is_topological_only(
+def test_sweep_wavefunction_grid_records_one_branch_per_probe(
     e_psi_model, hamiltonian
 ) -> None:
     probe_mus = [-3.0, 0.5, 3.0]  # trivial, topological, trivial
 
     sweep = sweep_wavefunction_grid(e_psi_model, hamiltonian, probe_mus)
 
-    assert sweep.manifold_density.shape == (3, 2, N_SITES)
-    assert np.isnan(sweep.manifold_density[0]).all()  # |mu| > 2t
-    assert np.isfinite(sweep.manifold_density[1]).all()  # |mu| < 2t
-    assert np.isnan(sweep.manifold_density[2]).all()
-    # rho sums to 2 over the full 2N vector where it is defined.
-    assert sweep.manifold_density[1].sum() == pytest.approx(2.0, abs=1e-6)
     assert sweep.branch is not None and len(sweep.branch) == 3
+    assert sweep.branch[1] == "keep"  # topological: never flipped
     assert set(sweep.branch) <= {"keep", "Xi-flip"}
 
 
-def test_sweep_mu_reflection_shapes_and_non_negative_diff(e_psi_model) -> None:
-    sweep = sweep_mu_reflection(e_psi_model, mu_max=4.0, n_points=50)
+class _ExactModel(torch.nn.Module):
+    """Returns the exact lowest non-negative eigenvector, optionally Xi-swapped."""
+
+    def __init__(self, hamiltonian: KitaevChainHamiltonian, *, swapped: bool) -> None:
+        super().__init__()
+        self.hamiltonian, self.swapped = hamiltonian, swapped
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        n = self.hamiltonian.n_sites
+        rows = []
+        for mu in x.flatten().tolist():
+            psi = np.linalg.eigh(self.hamiltonian.build(mu))[1][:, n]
+            rows.append(np.concatenate([psi[n:], psi[:n]]) if self.swapped else psi)
+        return x, torch.tensor(np.array(rows), dtype=x.dtype)
+
+
+def test_sweep_wavefunction_grid_picks_the_positive_branch_without_labels(
+    hamiltonian,
+) -> None:
+    probe_mus = [-3.0, 3.0]  # trivial phase, where the branch is a real choice
+
+    plain = sweep_wavefunction_grid(
+        _ExactModel(hamiltonian, swapped=False), hamiltonian, probe_mus
+    )
+    swapped = sweep_wavefunction_grid(
+        _ExactModel(hamiltonian, swapped=True), hamiltonian, probe_mus
+    )
+
+    assert plain.branch == ["keep", "keep"]
+    assert swapped.branch == ["Xi-flip", "Xi-flip"]
+    np.testing.assert_allclose(swapped.particle_pred, swapped.particle_exact, atol=1e-8)
+    np.testing.assert_allclose(swapped.hole_pred, swapped.hole_exact, atol=1e-8)
+
+
+def test_sweep_mu_reflection_shapes_and_non_negative_diff(
+    e_psi_model, hamiltonian
+) -> None:
+    sweep = sweep_mu_reflection(e_psi_model, hamiltonian, mu_max=4.0, n_points=50)
 
     assert sweep.mu_half.shape == (50,)
     assert sweep.energy_pos.shape == (50,)
     assert sweep.energy_neg.shape == (50,)
     assert sweep.mu_half[0] == 0.0 and sweep.mu_half[-1] == pytest.approx(4.0)
     assert sweep.max_abs_diff >= 0.0
+    assert sweep.transition == hamiltonian.transition == 2.0
 
 
 class _EnergyOf(torch.nn.Module):
@@ -147,15 +182,17 @@ class _EnergyOf(torch.nn.Module):
         return self.fn(x.reshape(-1)), torch.zeros(x.shape[0], 2 * N_SITES)
 
 
-def test_sweep_mu_reflection_is_zero_for_an_even_energy() -> None:
-    sweep = sweep_mu_reflection(_EnergyOf(lambda mu: mu**2), n_points=200)
+def test_sweep_mu_reflection_is_zero_for_an_even_energy(hamiltonian) -> None:
+    sweep = sweep_mu_reflection(_EnergyOf(lambda mu: mu**2), hamiltonian, n_points=200)
 
     assert sweep.max_abs_diff == 0.0
 
 
-def test_sweep_mu_reflection_is_the_largest_parity_violation() -> None:
+def test_sweep_mu_reflection_is_the_largest_parity_violation(hamiltonian) -> None:
     # ||mu + 1| - |1 - mu|| on [0, 4] peaks at mu = 4: |5 - 3| = 2.
-    sweep = sweep_mu_reflection(_EnergyOf(lambda mu: mu + 1.0), n_points=200)
+    sweep = sweep_mu_reflection(
+        _EnergyOf(lambda mu: mu + 1.0), hamiltonian, n_points=200
+    )
 
     assert sweep.max_abs_diff == pytest.approx(2.0)
 
@@ -238,3 +275,84 @@ def test_fsm_convergence_floor_divides_by_components_and_weights_points(
 def test_fsm_convergence_floor_rejects_non_positive_components(hamiltonian) -> None:
     with pytest.raises(ValueError, match="components"):
         fsm_convergence_floor(hamiltonian, np.array([1.0]), components=0)
+
+
+def test_positive_branch_never_flips_in_the_topological_phase(hamiltonian) -> None:
+    n = N_SITES
+    for mu in (-1.5, 0.0, 0.5, 1.9):
+        psi = np.linalg.eigh(hamiltonian.build(mu))[1][:, n]
+        swapped = np.concatenate([psi[n:], psi[:n]])
+        for candidate in (psi, swapped):
+            out, flipped = positive_branch(candidate, hamiltonian, mu)
+            assert not flipped
+            assert out is candidate
+
+
+def test_positive_branch_returns_the_non_negative_rayleigh_branch(hamiltonian) -> None:
+    n = N_SITES
+    for mu in (-3.0, 3.0):
+        psi = np.linalg.eigh(hamiltonian.build(mu))[1][:, n]
+        swapped = np.concatenate([psi[n:], psi[:n]])
+        out, flipped = positive_branch(swapped, hamiltonian, mu)
+        assert flipped
+        np.testing.assert_allclose(out, psi)
+        out, flipped = positive_branch(psi, hamiltonian, mu)
+        assert not flipped
+
+
+def test_predict_eigenpair_returns_unit_rows_and_flat_energy(e_psi_model) -> None:
+    energy, psi = predict_eigenpair(e_psi_model, np.linspace(-3, 3, 7))
+
+    assert energy.shape == (7,)
+    assert psi.shape == (7, 2 * N_SITES)
+    np.testing.assert_allclose(np.linalg.norm(psi, axis=1), 1.0, atol=1e-6)
+
+
+def test_mean_variance_residual_vanishes_on_exact_eigenvectors(hamiltonian) -> None:
+    mu_grid = np.linspace(-3.0, 3.0, 9)
+    exact = _ExactModel(hamiltonian, swapped=False)
+    swapped = _ExactModel(hamiltonian, swapped=True)
+
+    # Xi psi is an eigenvector of H at -E, so the swapped branch also vanishes.
+    assert mean_variance_residual(exact, hamiltonian, mu_grid) == pytest.approx(
+        0.0, abs=1e-10
+    )
+    assert mean_variance_residual(swapped, hamiltonian, mu_grid) == pytest.approx(
+        0.0, abs=1e-10
+    )
+
+
+def test_mean_variance_residual_matches_the_definition(
+    e_psi_model, hamiltonian
+) -> None:
+    mu_grid = np.array([-2.0, 0.3, 1.7])
+    _, psi = predict_eigenpair(e_psi_model, mu_grid)
+
+    expected = 0.0
+    for mu, row in zip(mu_grid, psi.astype(np.float64), strict=True):
+        h = hamiltonian.build(float(mu))
+        r = h @ row - (row @ h @ row) * row
+        expected += r @ r / len(mu_grid)
+
+    assert mean_variance_residual(e_psi_model, hamiltonian, mu_grid) == pytest.approx(
+        expected
+    )
+
+
+def test_near_zero_pair_density_is_the_projector_diagonal_of_the_two_smallest(
+    hamiltonian,
+) -> None:
+    mu = np.linspace(-4.0, 4.0, 9)
+    eigenvalues, eigenvectors = exact_spectrum(hamiltonian, mu, eigenvectors=True)
+
+    particle, hole = near_zero_pair_density(exact_reference(hamiltonian, mu).near_zero)
+
+    for i in range(mu.size):
+        near = eigenvectors[i][:, np.argsort(np.abs(eigenvalues[i]))[:2]]
+        np.testing.assert_allclose(
+            particle[i], (near[:N_SITES] ** 2).sum(axis=1), atol=1e-12
+        )
+        np.testing.assert_allclose(
+            hole[i], (near[N_SITES:] ** 2).sum(axis=1), atol=1e-12
+        )
+    assert particle.shape == hole.shape == (mu.size, N_SITES)

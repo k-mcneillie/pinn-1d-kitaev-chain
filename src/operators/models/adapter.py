@@ -6,7 +6,10 @@ import torch
 from torch import nn
 
 from kitaev import EigenpairModel
-from kitaev.analytical import chiral_block_batched, resolve_singular_branch
+from kitaev.analytical import (
+    chiral_block_batched,
+    chiral_pair_to_bdg,
+)
 
 from ..params import split_params
 
@@ -16,8 +19,8 @@ class OperatorToBdGAdapter(EigenpairModel):
 
     The operator counterpart of :class:`siren_lowest.ChiralToBdGAdapter`:
     ``E`` is the Rayleigh quotient ``u^T h v`` placed on the ``E >= 0``
-    branch by :func:`kitaev.analytical.resolve_singular_branch`, and ``psi``
-    the Nambu-basis eigenvector ``((u + v) / 2, (u - v) / 2)``, with ``h``
+    branch and ``psi`` the Nambu-basis eigenvector ``((u + v) / 2, (u - v) / 2)``
+    by :func:`kitaev.analytical.chiral_pair_to_bdg`, with ``h``
     rebuilt from each row's ``(mu, pairing)`` at the batch's ``N``.
 
     Attributes:
@@ -49,17 +52,26 @@ class OperatorToBdGAdapter(EigenpairModel):
         mu, pairing, n_sites = split_params(params)
         u, v = self.model(params)
         h_batch = chiral_block_batched(mu, n_sites, self.hopping, pairing)
-        u, v, _h_v, energy = resolve_singular_branch(u, v, h_batch)
-        psi = torch.cat([(u + v) / 2.0, (u - v) / 2.0], dim=1)
-        return energy, psi
+        return chiral_pair_to_bdg(u, v, h_batch)
 
 
 if __name__ == "__main__":
+    from ..layers import Padding
     from ..params import make_params
+    from ..spectral import IndexBasis
     from .fno import ChiralFNO1d
+    from .fold import fold_from_negative
 
     torch.manual_seed(0)
-    adapter = OperatorToBdGAdapter(ChiralFNO1d(width=16, n_layers=2, n_modes=6))
+    model = ChiralFNO1d(
+        basis=IndexBasis(6),
+        padding=Padding(0.25, 8),
+        fold=fold_from_negative,
+        tie_reflection=False,
+        width=16,
+        n_layers=2,
+    )
+    adapter = OperatorToBdGAdapter(model)
     params = make_params(torch.linspace(0.05, 4.0, 5).unsqueeze(-1), 0.5, n_sites=10)
     with torch.no_grad():
         energy, psi = adapter(params)

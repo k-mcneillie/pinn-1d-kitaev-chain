@@ -1,7 +1,4 @@
-"""Rayleigh-quotient refinement of a predicted singular pair.
-
-See README.md, Design notes: Rayleigh-quotient refinement.
-"""
+"""Rayleigh-quotient refinement of a predicted singular pair."""
 
 from __future__ import annotations
 

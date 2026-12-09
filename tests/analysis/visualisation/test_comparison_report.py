@@ -25,9 +25,7 @@ def _seeds(*seeds: int) -> dict[int, RayleighEnergyAdapter]:
     models = {}
     for seed in seeds:
         torch.manual_seed(seed)
-        nambu = SirenPINN(
-            n_sites=2 * PROBLEM.n_sites, hidden_features=8, hidden_layers=1
-        )
+        nambu = SirenPINN(n_sites=PROBLEM.n_sites, hidden_features=8, hidden_layers=1)
         models[seed] = RayleighEnergyAdapter(nambu, PROBLEM)
     return models
 

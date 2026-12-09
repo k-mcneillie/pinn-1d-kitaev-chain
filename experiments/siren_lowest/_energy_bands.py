@@ -1,7 +1,4 @@
-"""The energy MAE per topological band, beside the MAE of predicting E = 0.
-
-See README.md, Design notes: The energy baseline.
-"""
+"""The energy MAE per topological band, beside the MAE of predicting E = 0."""
 
 from __future__ import annotations
 

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from kitaev import Problem
+from kitaev import MU_GRID, Problem
 from siren_spectrum import (
     ChiralFullToBdGAdapter,
     SirenPINNChiralFull,
@@ -78,11 +78,9 @@ def _dummy_model() -> torch.nn.Module:
     return SirenPINNChiralFull(PROBLEM, hidden_features=8, hidden_layers=1)
 
 
-def test_spectrum_probe_default_grid_spans_the_valid_half_domain() -> None:
-    probe = SpectrumEvaluationProbe(_exact_spectrum, PROBLEM)
-    assert probe.mu_grid.shape == (200,)
-    assert probe.mu_grid[0] == pytest.approx(0.05)
-    assert probe.mu_grid[-1] == pytest.approx(4.0 * HOPPING)
+def test_spectrum_probe_default_grid_is_the_study_grid() -> None:
+    probe = SpectrumEvaluationProbe(_exact_spectrum, PROBLEM, every=1)
+    np.testing.assert_array_equal(probe.mu_grid, MU_GRID)
 
 
 def test_spectrum_probe_caches_the_exact_2n_spectrum() -> None:
@@ -174,6 +172,15 @@ def test_spectrum_probe_writes_to_session_and_restores_training_flag() -> None:
     model.eval()
     probe.on_epoch_end(2, model, history=TrainingHistory())
     assert model.training is False
+
+
+def test_the_recorded_epoch_is_the_trainers_not_a_call_count() -> None:
+    probe = _spectrum_probe(every=4)
+    history = TrainingHistory()
+
+    probe.on_epoch_end(4, _dummy_model(), history)
+
+    assert history["probe_spectrum_epoch"] == [4.0]
 
 
 if __name__ == "__main__":

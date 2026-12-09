@@ -1,7 +1,4 @@
-"""The parameter-batch convention shared by the Kitaev-chain neural operators.
-
-See README.md, Design notes: Parameter rows.
-"""
+"""The parameter-batch convention shared by the Kitaev-chain neural operators."""
 
 from __future__ import annotations
 

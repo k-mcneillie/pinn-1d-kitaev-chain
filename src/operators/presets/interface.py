@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 import torch
-from torch.utils.data import DataLoader, TensorDataset
 
 from trainkit import (
     Callback,
@@ -20,10 +19,11 @@ from trainkit import (
     TrainerConfig,
     TwoPhaseConfig,
 )
-from trainkit.sampling import Sampler, SamplingRegion, frozen, stream
+from trainkit.preset import collocation_loaders
+from trainkit.sampling import SamplingRegion
 
 from ..evaluation import OperatorCase, OperatorEvaluationProbe, OperatorScorer
-from ..models.fold import Representation
+from ..models.fold import MuFold, fold_from_negative
 from .config import Functional, Objective
 from .defaults import (
     MU_REGIONS,
@@ -46,8 +46,7 @@ class OperatorPreset(Preset):
     """A neural operator over ``(mu, pairing, N)``, scored per band during training.
 
     Adds the chain family, the objective, the probe and an optional warm
-    start to :class:`~trainkit.Preset`. See README.md, Design notes:
-    OperatorPreset.
+    start to :class:`~trainkit.Preset`.
 
     Attributes:
         hopping: Nearest-neighbour hopping ``t`` of every chain.
@@ -55,7 +54,8 @@ class OperatorPreset(Preset):
         mu_regions: The ``mu`` mixture the training rows are drawn from.
         n_train: The training chain lengths, one drawn per batch.
         pairing_range: ``(low, high)`` of the uniform training pairing draw.
-        represent: The half of the ``mu`` axis the network represents.
+        fold: Maps the network's pair to ``mu``: the half of the ``mu`` axis
+            the network represents.
         probe_cases: The chains the probe scores, grouped by their band.
         probe_mu_grid: The probe's ``mu`` grid.
         transition_halfwidth: Half-width of the probe's transition window.
@@ -68,7 +68,7 @@ class OperatorPreset(Preset):
     mu_regions: tuple[SamplingRegion, ...] = MU_REGIONS
     n_train: tuple[int, ...] = N_TRAIN
     pairing_range: tuple[float, float] = PAIRING_RANGE
-    represent: Representation = "negative"
+    fold: MuFold = fold_from_negative
     probe_cases: tuple[OperatorCase, ...] = PROBE_CASES
     probe_mu_grid: npt.NDArray[np.float64] = field(
         default_factory=PROBE_MU_GRID.copy, compare=False
@@ -92,8 +92,7 @@ class OperatorPreset(Preset):
     def build_model(self) -> torch.nn.Module:
         """Build a fresh operator, holding a copy of ``start``'s weights if set.
 
-        With ``start`` the global random state is left as it was. See
-        README.md, Design notes: Fine-tuning.
+        With ``start`` the global random state is left as it was.
 
         Returns:
             The model to train, on the CPU in the default dtype.
@@ -136,20 +135,7 @@ class OperatorPreset(Preset):
         sampler = self.objective.build_sampler(
             self.mu_regions, self.n_train, self.pairing_range, self.hopping
         )
-        val = None
-        if config.val_size > 0:
-            val = frozen(
-                sampler, total_samples=config.val_size, batch_size=config.val_size
-            )
-        return Loaders(
-            train=stream(
-                sampler,
-                batch_size=config.batch_size,
-                steps_per_epoch=config.steps_per_epoch,
-            ),
-            val=val,
-            lbfgs_train=_one_batch(sampler, config.lbfgs_size),
-        )
+        return collocation_loaders(sampler, config)
 
     def build_callbacks(self, session: Session) -> list[Callback]:
         """Build the probe that scores the model on ``probe_cases``.
@@ -169,12 +155,3 @@ class OperatorPreset(Preset):
         return [
             OperatorEvaluationProbe(scorer, every=self.probe_every, session=session)
         ]
-
-
-def _one_batch(sampler: Sampler, size: int) -> DataLoader | None:
-    """Return one unshuffled batch of ``size`` rows drawn once, or None if size <= 0."""
-    if size <= 0:
-        return None
-    batch = sampler.sample(size)
-    fields = batch if isinstance(batch, tuple) else (batch,)
-    return DataLoader(TensorDataset(*fields), batch_size=size)

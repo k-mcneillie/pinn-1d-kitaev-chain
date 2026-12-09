@@ -14,7 +14,6 @@ class Callback(ABC):  # noqa: B024 (both hooks are optional, so neither is abstr
 
     Both hooks default to no-ops, so a subclass overrides only the one it
     needs. The trainer calls the callbacks in the order it was given them.
-    See README.md, Design notes: Callback.
     """
 
     def on_epoch_start(  # noqa: B027 (an optional hook, empty by design)

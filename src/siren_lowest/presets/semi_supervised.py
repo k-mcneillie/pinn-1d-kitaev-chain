@@ -22,8 +22,7 @@ from .loaders import FULL_REGIONS, full_domain_config, semisupervised_loaders
 class SemiSupervised(EigenpairPreset):
     """``SirenPINN`` with ``SemiSupervisedFSMLoss``: exact labels plus physics.
 
-    The physics weight anneals over the first third of ``adam_epochs``. See
-    README.md, Design notes: The four presets.
+    The physics weight anneals over the first third of ``adam_epochs``.
 
     Attributes:
         n_labelled_train: Labelled training rows.
@@ -52,7 +51,7 @@ class SemiSupervised(EigenpairPreset):
         Returns:
             The untrained model, returning ``psi`` of shape ``(batch, 2N)``.
         """
-        return self._siren(SirenPINN, 2 * self.problem.n_sites)
+        return self._siren(SirenPINN)
 
     def build_loss(self, two_phase: TwoPhaseConfig) -> Loss:
         """Build the semi-supervised loss, its physics weight annealed over a third.
@@ -67,15 +66,15 @@ class SemiSupervised(EigenpairPreset):
         return SemiSupervisedFSMLoss(self.problem, anneal_duration=anneal)
 
     def build_loaders(self, config: LoaderConfig) -> Loaders:
-        """Build the labelled loaders beside a matched label-free pool.
+        """Build the labelled loaders, each batch topped up with label-free rows.
 
         Args:
             config: The label-free batch shape and pool sizes.
 
         Returns:
-            Labelled ``train``, ``val`` and ``lbfgs_train`` loaders yielding
-            ``(mu, energy, psi)``, and label-free ``unlabeled`` and
-            ``lbfgs_unlabeled`` ones yielding ``(mu,)``.
+            ``train``, ``val`` and ``lbfgs_train`` loaders yielding
+            ``(mu, energy, psi)``, ``mu`` being the labelled rows followed by
+            label-free ones.
         """
         return semisupervised_loaders(
             self.problem,

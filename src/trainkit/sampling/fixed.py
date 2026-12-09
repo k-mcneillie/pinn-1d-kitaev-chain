@@ -14,8 +14,6 @@ from .model import SamplingRegion
 class MuSampler(Sampler):
     """Draw ``mu`` from a fixed, weighted mixture of uniform intervals.
 
-    See README.md, Design notes: MuSampler.
-
     Attributes:
         regions: The weighted intervals of the mixture.
     """
@@ -58,7 +56,7 @@ class MuSampler(Sampler):
         Returns:
             Shape ``(n, 1)``, in the default dtype, on the CPU.
         """
-        counts = self._allocate_counts(n)
+        counts = self.allocate_counts(n)
         chunks = [
             self._sample_region(region, count)
             for region, count in zip(self.regions, counts, strict=True)
@@ -66,8 +64,18 @@ class MuSampler(Sampler):
         mu = torch.cat(chunks, dim=0)
         return mu[torch.randperm(n)]
 
-    def _allocate_counts(self, n: int) -> list[int]:
-        """Return ``n`` split across regions by weight, the remainder to the last."""
+    def allocate_counts(self, n: int) -> list[int]:
+        """Split ``n`` draws across the regions by weight.
+
+        Each region gets ``floor(n * weight / total_weight)`` draws and the last
+        one takes the remainder.
+
+        Args:
+            n: Number of values to draw.
+
+        Returns:
+            One count per region, in the order of ``regions``, summing to ``n``.
+        """
         counts = [
             int(n * region.weight / self._total_weight) for region in self.regions
         ]

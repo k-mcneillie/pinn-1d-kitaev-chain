@@ -1,7 +1,4 @@
-"""Log the four-model comparison's ``sesh`` dataset and model cards.
-
-See README.md, Design notes: The sesh cards.
-"""
+"""Log the four-model comparison's ``sesh`` dataset and model cards."""
 
 from __future__ import annotations
 
@@ -11,46 +8,43 @@ from _card_payloads import (
     frozen_pool_metadata,
     model_metadata,
     optimiser_metadata,
+    region_summary,
     sampling_metadata,
+    training_samples_metadata,
 )
 from _control_cards import CONTROL_CARDS
 from _recipe_cards import CARDS
-from accelerate import Accelerator
 from sesh import Session
 
+from analysis.visualisation import STANDARD_FIGURES
 from siren_lowest import EigenpairPreset, SemiSupervised
 from trainkit import describe_environment
-from trainkit.preset import default_dtype
+from trainkit.preset import default_dtype, train_device
 from trainkit.sampling import MuSampler
 
-__all__ = ["STANDARD_FIGURES", "log_dataset_cards", "log_model_card"]
-
-#: The per-seed figures every run writes, as listed on each model card.
-STANDARD_FIGURES = (
-    "loss_history.png -- total train/val loss + components (+ anneal weight)",
-    "probe_history.png -- energy / edge-weight MAE + subspace infidelity vs epoch",
-    "energy_sweep.png -- exact vs model E(mu) with a log-scale error inset",
-    "eigenvector_agreement.png -- near-zero subspace fidelity + combined edge weight",
-    "wavefunctions.png -- particle/hole density at 5 mu, model vs exact, with rho/2",
-    "mu_reflection.png -- |E(+mu)| vs |E(-mu)|",
-)
+__all__ = ["log_dataset_cards", "log_model_card"]
 
 
-def log_dataset_cards(
-    session: Session, presets: dict[str, EigenpairPreset], *, adam_epochs: int
-) -> None:
+def log_dataset_cards(session: Session, presets: dict[str, EigenpairPreset]) -> None:
     """Log one card per data source, each under its own ``data_artifacts/<slug>``.
+
+    The cards describe the samplers and pools only. What a model draws over its
+    AdamW budget is on its model card, since the budgets differ.
 
     Args:
         session: The run's session.
         presets: Every preset by name, at the budget the run uses.
-        adam_epochs: The shared base AdamW budget, for the sample counts.
     """
     half, full = presets["structural_nambu"], presets["nambu_baseline"]
     labelled = presets["semi_supervised"]
     assert isinstance(labelled, SemiSupervised)
+    problem = half.problem
+    transition = (
+        f"|mu| = {problem.transition / problem.hopping:g}t (independent of Delta)"
+    )
+    grid = eval_grid_metadata(half.mu_grid, problem.transition)
     shared = {
-        "domain_transition": "|mu| = 2t (independent of Delta)",
+        "domain_transition": transition,
         "units": "energies and mu in units of the hopping t",
         "labels": "none (label-free collocation); only mu values are drawn",
         "rng": (
@@ -58,7 +52,7 @@ def log_dataset_cards(
             "draws via torch.rand / torch.randperm, so batches are "
             "seed-dependent"
         ),
-        "evaluation_grid": eval_grid_metadata(),
+        "evaluation_grid": grid,
     }
     for slug, regions, loaders, domain_note, blurb in (
         (
@@ -66,7 +60,7 @@ def log_dataset_cards(
             half.regions,
             half.loaders,
             "(folded models; mu < 0 is the exact structural image)",
-            "SirenPINNChiral and SirenPINNNambuFolded train on the folded half-domain.",
+            "The folded models train on the half-domain.",
         ),
         (
             "kitaev-collocation-full-domain",
@@ -90,7 +84,7 @@ def log_dataset_cards(
                     regions,
                     batch_size=loaders.batch_size,
                     steps_per_epoch=loaders.steps_per_epoch,
-                    adam_epochs=adam_epochs,
+                    transition=problem.transition,
                 ),
                 "validation_pool": frozen_pool_metadata(
                     regions,
@@ -104,9 +98,7 @@ def log_dataset_cards(
                 ),
             },
             description=(
-                f"{blurb} A uniform full-domain slice (weight 1.0), the "
-                f"transition shoulder [1.7, 2.6] t oversampled (weight 1.5), "
-                f"and the trivial phase [2, 4] t (weight 0.5). Every "
+                f"{blurb} The mixture is {region_summary(regions)}. Every "
                 f"per-region sample count is in the train_sampler.regions "
                 f"block."
             ),
@@ -119,14 +111,14 @@ def log_dataset_cards(
         name="kitaev-labelled-full-domain",
         sub_folder="data_artifacts/kitaev-labelled-full-domain",
         parameters={
-            "domain_transition": "|mu| = 2t (independent of Delta)",
+            "domain_transition": transition,
             "units": "energies and mu in units of the hopping t",
             "labels": (
                 "exact numpy.linalg.eigh (mu, E, psi) triples; E is the "
                 "lowest non-negative eigenvalue, psi its 2N Nambu eigenvector, "
                 "sign-continuity gauge-fixed in mu-sorted order"
             ),
-            "region_mixture": "FULL_REGIONS (same as the two-sided collocation card)",
+            "region_mixture": region_summary(labelled.regions),
             "consumed_by": "semi_supervised only",
             "train_samples": n_train,
             "val_samples": n_val,
@@ -134,7 +126,7 @@ def log_dataset_cards(
             "val_batch_size": n_val,
             "lbfgs_labelled_batch": "single frozen batch of all train_samples",
             "diagonalisations_up_front": n_train + n_val,
-            "evaluation_grid": eval_grid_metadata(),
+            "evaluation_grid": grid,
         },
         description=(
             "The small exact-label anchor set for the semi-supervised model. "
@@ -167,13 +159,23 @@ def log_model_card(
         model = preset.build_model()
     card = {**CARDS, **CONTROL_CARDS}[preset.name]
     two_sided = min(r.low for r in preset.regions) < 0
+    low, high = MuSampler(preset.regions).span
+    loss = dict(card.loss)
     dataset_card: str | list[str]
-    if preset.name == "semi_supervised":
+    if isinstance(preset, SemiSupervised):
         regime = "semi-supervised (few exact eigh labels + label-free physics residual)"
         dataset_card = [
             "kitaev-labelled-full-domain",
             "kitaev-collocation-full-domain (label-free stream)",
         ]
+        loss["data"] = {
+            "labelled_train": preset.n_labelled_train,
+            "labelled_val": preset.n_labelled_val,
+            "labelled_batch": preset.labelled_batch_size,
+            "label_free_per_step": preset.loaders.batch_size,
+            "labels": "exact eigh (mu, E, psi), sign-continuity gauge-fixed",
+            "region_mixture": region_summary(preset.regions),
+        }
     else:
         regime = "label-free / unsupervised"
         dataset_card = (
@@ -181,21 +183,38 @@ def log_model_card(
             if two_sided
             else "kitaev-collocation-half-domain"
         )
+    n_sites = preset.problem.n_sites
     session.log_model_card(
         name=preset.name,
         sub_folder=f"model_artifacts/{preset.name}",
         architecture=card.architecture,
-        parameters={**card.static_parameters, **model_metadata(model)},
+        parameters={
+            "backbone": "SIREN (sinusoidal representation network)",
+            "hidden_features": preset.hidden_features,
+            "hidden_layers": preset.hidden_layers,
+            "input_scale": preset.input_scale,
+            "in_features": 1,
+            "n_sites": n_sites,
+            "output_dim": 2 * n_sites,
+            "train_domain": f"[{low:g}, {high:g}] t",
+            **card.static_parameters,
+            **model_metadata(model),
+        },
         intended_use=card.intended_use,
         limitations=card.limitations,
         description=card.description,
         training_metadata={
             "regime": regime,
-            "loss": card.loss,
+            "loss": loss,
             "optimiser": optimiser_metadata(preset.trainer, preset.two_phase),
+            "training_samples": training_samples_metadata(preset),
             "dataset_card": dataset_card,
             "evaluation": {
-                "probe": "BdGEvaluationProbe on linspace(-4, 4, 240), every 50 epochs",
+                "probe": (
+                    f"BdGEvaluationProbe on {preset.mu_grid.size} points over "
+                    f"[{preset.mu_grid[0]:g}, {preset.mu_grid[-1]:g}], every "
+                    f"{preset.probe_every} epochs"
+                ),
                 "adapter": type(preset.adapt(model)).__name__,
                 "metrics": [
                     "probe_e_mae (+ topological / trivial split)",
@@ -204,17 +223,13 @@ def log_model_card(
                     "probe_psi_norm",
                     "reflection_residual: max_mu | |E(mu)| - |E(-mu)| |",
                 ],
-                "figures_per_seed": list(STANDARD_FIGURES),
+                "figures_per_seed": [f"{name}.png" for name in STANDARD_FIGURES],
             },
             "seeds": seeds,
             "n_seeds": len(seeds),
             "smoke": smoke,
-            # trainkit.train's rule: float64 and cpu_only runs use the CPU.
             "environment": describe_environment(
-                "cpu"
-                if preset.cpu_only or dtype == torch.float64
-                else Accelerator().device,
-                dtype,
+                train_device(preset, dtype=dtype), dtype
             ),
         },
     )

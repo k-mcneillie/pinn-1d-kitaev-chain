@@ -12,6 +12,7 @@ from matplotlib.figure import Figure
 
 from ..evaluation import (
     ModelErrorBand,
+    shared_transition,
 )
 from ..style import (
     INK,
@@ -30,8 +31,6 @@ from .common import _rolling_median
 def plot_model_comparison(
     bands: Sequence[ModelErrorBand],
     *,
-    hopping: float,
-    two_sided: bool = True,
     save_path: str | Path | None = None,
     dpi: int = 300,
 ) -> Figure:
@@ -46,21 +45,23 @@ def plot_model_comparison(
         bands: One
             :class:`~analysis.visualisation.evaluation.ModelErrorBand` per
             model, all on the same ``mu`` grid.
-        hopping: The hopping amplitude ``t``, for the transition markers.
-        two_sided: Passed to
-            :func:`analysis.visualisation.style.mark_transition`.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
         The two-panel figure (error vs ``mu``; MAE bars).
+
+    Raises:
+        ValueError: If the bands differ in ``transition``.
     """
     use_style()
     fig, axes = plt.subplots(1, 2, figsize=figure_size((13, 4.6), columns=2))
     colours = list(itertools.islice(itertools.cycle(SERIES_COLOURS), len(bands)))
 
     mu_max = max(float(np.abs(b.mu).max()) for b in bands)
-    mark_transition(axes[0], hopping=hopping, mu_max=mu_max, two_sided=two_sided)
+    two_sided = min(float(b.mu.min()) for b in bands) < 0
+    transition = shared_transition(b.transition for b in bands)
+    mark_transition(axes[0], transition=transition, mu_max=mu_max, two_sided=two_sided)
     floor = min(float(b.abs_error_lo[b.abs_error_lo > 0].min()) for b in bands)
     for band, colour in zip(bands, colours, strict=True):
         axes[0].fill_between(

@@ -14,10 +14,7 @@ from kitaev.analytical import KitaevChainHamiltonian
 
 
 class MuSource(Protocol):
-    """Anything that draws ``mu`` values, such as ``trainkit.sampling.MuSampler``.
-
-    See README.md, Design notes: MuSource.
-    """
+    """Anything that draws ``mu`` values, such as ``trainkit.sampling.MuSampler``."""
 
     def sample(self, n: int, /) -> Tensor:
         """Draw ``n`` values.
@@ -35,8 +32,7 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
     """A labelled (mu, E, psi) dataset built by exact diagonalisation.
 
     Labels are the lowest non-negative eigenpair of each ``mu``, with the
-    eigenvector's sign kept continuous in ``mu``. See README.md, Design notes:
-    SupervisedKitaevDataset.
+    eigenvector's sign kept continuous in ``mu``.
 
     Attributes:
         hamiltonian: The :class:`KitaevChainHamiltonian` used to
@@ -64,12 +60,10 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
             hamiltonian: The Hamiltonian builder used to diagonalise
                 each sampled mu.
         """
-        self.sampler = sampler
         self.total_samples = total_samples
         self.hamiltonian = hamiltonian
-        self.dim = self.hamiltonian.dim
 
-        mu_flat = self.sampler.sample(self.total_samples).cpu().numpy().flatten()
+        mu_flat = sampler.sample(total_samples).cpu().numpy().flatten()
         energy, psi = self._compute_gauge_fixed_labels(mu_flat)
 
         self.mu = torch.tensor(mu_flat[:, None], dtype=torch.float32)
@@ -131,18 +125,6 @@ class SupervisedKitaevDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
         """
         return self.mu[index], self.energy[index], self.psi[index]
 
-    def dataloader(self, batch_size: int, shuffle: bool = True) -> DataLoader:
-        """Wrap this dataset in a ``DataLoader``.
-
-        Args:
-            batch_size: Batch size used by the returned ``DataLoader``.
-            shuffle: Whether to shuffle samples each epoch.
-
-        Returns:
-            A ``DataLoader`` yielding ``(mu, energy, psi)`` batches.
-        """
-        return DataLoader(self, batch_size=batch_size, shuffle=shuffle)
-
 
 if __name__ == "__main__":
 
@@ -162,7 +144,7 @@ if __name__ == "__main__":
 
     torch.manual_seed(0)
     dataset = SupervisedKitaevDataset(Grid(), 64, KitaevChainHamiltonian(n_sites=8))
-    mu, energy, psi = next(iter(dataset.dataloader(batch_size=64, shuffle=False)))
+    mu, energy, psi = next(iter(DataLoader(dataset, batch_size=64)))
     order = mu.squeeze(-1).argsort()
     overlap = (psi[order][1:] * psi[order][:-1]).sum(dim=1)
     print(f"{len(dataset)} labels; smallest neighbour overlap {overlap.min():.3f}")

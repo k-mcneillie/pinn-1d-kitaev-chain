@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import cast
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -16,22 +17,36 @@ from analysis.visualisation import (
     plot_frame_reproducibility,
     plot_full_spectrum,
     plot_majorana_densities,
+    save_run_figures,
     style_dir,
     sweep_majorana_densities,
     sweep_svd_spectrum,
 )
-from siren_spectrum import ChiralSVD
-from trainkit.preset import default_dtype
+from siren_spectrum import (
+    ChiralSVD,
+    ChiralSVDSymmetrised,
+    SigmaSource,
+    SirenPINNChiralFull,
+)
+from trainkit import load_checkpoint
 
 # The preset the figures-only path re-renders with.
 DEFAULT = ChiralSVD()
 
+#: The presets the script can train and re-render, by name. A checkpoint's
+#: directory, ``checkpoints/<name>``, records which one produced it.
+PRESETS: dict[str, type[ChiralSVD]] = {
+    "chiral_svd": ChiralSVD,
+    "chiral_svd_symmetrised": ChiralSVDSymmetrised,
+}
+
 # mu values (topological phase) for the Majorana-density figure.
 MAJORANA_MUS = (0.3, 0.9, 1.5, 1.9)
+SIGMA_SOURCE_FILE = "sigma_source.txt"
 
 
 def save_svd_figures(
-    model: torch.nn.Module,
+    model: SirenPINNChiralFull,
     out_dir: Path,
     preset: ChiralSVD = DEFAULT,
     device: torch.device | str = "cpu",
@@ -58,9 +73,9 @@ def save_svd_figures(
         out_dir / "det_sign_invariant.png",
     ]
     figures = (
-        plot_full_spectrum(sweep, hopping=hamiltonian.hopping, save_path=paths[0]),
+        plot_full_spectrum(sweep, save_path=paths[0]),
         plot_majorana_densities(majoranas, save_path=paths[1]),
-        plot_det_sign(sweep, hopping=hamiltonian.hopping, save_path=paths[2]),
+        plot_det_sign(sweep, save_path=paths[2]),
     )
     for fig in figures:
         plt.close(fig)
@@ -68,7 +83,7 @@ def save_svd_figures(
 
 
 def save_frame_reproducibility(
-    models: list[torch.nn.Module],
+    models: Sequence[SirenPINNChiralFull],
     out_dir: Path,
     mu_grid: np.ndarray = DEFAULT.mu_grid,
     device: torch.device | str = "cpu",
@@ -85,61 +100,95 @@ def save_frame_reproducibility(
         The figure path.
     """
     density_std, frame_std = frame_dispersions(models, mu_grid, device=device)
+    _, raw_std = frame_dispersions(models, mu_grid, device=device, align_signs=False)
     with open(out_dir / "frame_reproducibility.csv", "w", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(["metric", "value"])
         writer.writerow(["frame_density_dispersion", density_std])
         writer.writerow(["frame_vector_dispersion", frame_std])
+        writer.writerow(["frame_vector_dispersion_raw", raw_std])
         writer.writerow(["gauge_gap", frame_std - density_std])
     out_png = out_dir / "frame_reproducibility.png"
     fig = plot_frame_reproducibility(
-        density_std, frame_std, n_seeds=len(models), save_path=out_png
+        density_std,
+        frame_std,
+        n_seeds=len(models),
+        raw_frame=raw_std,
+        save_path=out_png,
     )
     plt.close(fig)
     return out_png
 
 
-def load_checkpoint(checkpoint: Path) -> torch.nn.Module:
-    """Rebuild a seed's model from its checkpoint, inferring sigma_source and dtype.
+def load_model(checkpoint: Path) -> SirenPINNChiralFull:
+    """Rebuild a seed's model from its checkpoint and recorded readout.
 
     Args:
-        checkpoint: A ``seed_<n>.pt`` state dict.
+        checkpoint: A ``seed_<n>.pt`` state dict inside
+            ``checkpoints/<preset name>/``. The readout is read from the
+            ``sigma_source.txt`` beside it; a checkpoint without one is a
+            ``HEAD`` model if it holds ``head_s.weight``, else ``RAYLEIGH``.
 
     Returns:
-        The model in eval mode, on the CPU.
+        The model in eval mode, on the CPU, of the class the directory's
+        preset builds.
+
+    Raises:
+        ValueError: If the sidecar names an unsupported readout or the
+            directory is not a known preset's.
     """
-    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    sigma_source: Literal["head", "rayleigh"] = (
-        "head" if "head_s.weight" in state else "rayleigh"
-    )
-    with default_dtype(next(iter(state.values())).dtype):
-        model = ChiralSVD(sigma_source=sigma_source).build_model()
-    model.load_state_dict(state)
-    model.eval()
-    return model
+    if checkpoint.parent.name not in PRESETS:
+        raise ValueError(
+            f"Unknown preset directory {checkpoint.parent.name!r}; "
+            f"expected one of {sorted(PRESETS)}."
+        )
+    source_path = checkpoint.with_name(SIGMA_SOURCE_FILE)
+    if source_path.exists():
+        sigma_source = SigmaSource(source_path.read_text().strip())
+    else:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        sigma_source = (
+            SigmaSource.HEAD if "head_s.weight" in state else SigmaSource.RAYLEIGH
+        )
+    preset = PRESETS[checkpoint.parent.name](sigma_source=sigma_source)
+    return cast(SirenPINNChiralFull, load_checkpoint(preset, checkpoint))
 
 
 def render_figures_only(session_dir: Path) -> list[Path]:
-    """Re-render the custom per-seed figures from a finished run's checkpoints.
+    """Re-render every checkpoint-derived figure of a finished run.
 
     Args:
         session_dir: The run's session directory.
 
     Returns:
-        Every figure path written, under ``chiral_svd/`` in the active style's
-        ``figures/`` directory (``style_dir``), with the reproducibility
-        figure last when there are two or more checkpoints.
+        Every figure path written, the standard per-seed figures
+        (``save_run_figures``) before the full-SVD ones, under
+        ``<preset name>/`` in the active style's ``figures/`` directory
+        (``style_dir``), with the reproducibility figure last when there are
+        two or more checkpoints.
     """
     written: list[Path] = []
-    checkpoints = sorted((session_dir / "checkpoints" / "chiral_svd").glob("seed_*.pt"))
-    figures = style_dir(session_dir / "figures") / "chiral_svd"
-    models: list[torch.nn.Module] = []
-    for ckpt in checkpoints:
-        out_dir = figures / ckpt.stem
-        out_dir.mkdir(parents=True, exist_ok=True)
-        model = load_checkpoint(ckpt)
-        models.append(model)
-        written.extend(save_svd_figures(model, out_dir))
-    if len(models) >= 2:
-        written.append(save_frame_reproducibility(models, figures))
+    for name, preset_class in PRESETS.items():
+        checkpoints = sorted((session_dir / "checkpoints" / name).glob("seed_*.pt"))
+        figures = style_dir(session_dir / "figures") / name
+        models: list[SirenPINNChiralFull] = []
+        for ckpt in checkpoints:
+            out_dir = figures / ckpt.stem
+            out_dir.mkdir(parents=True, exist_ok=True)
+            model = load_model(ckpt)
+            models.append(model)
+            preset = preset_class()
+            spec = preset.figures
+            standard = save_run_figures(
+                adapter=preset.adapt(model),
+                hamiltonian=preset.problem.hamiltonian(),
+                mu_grid=preset.mu_grid,
+                out_dir=out_dir,
+                model_label=spec.plot_label,
+                structural_fold=spec.structural_fold,
+            )
+            written.extend(standard.values())
+            written.extend(save_svd_figures(model, out_dir, preset))
+        if len(models) >= 2:
+            written.append(save_frame_reproducibility(models, figures))
     return written

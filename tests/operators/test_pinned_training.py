@@ -18,13 +18,19 @@ from accelerate.state import AcceleratorState
 from sesh import Session
 
 from operators import (
+    ChainBranch,
     ChiralDeepONet,
     ChiralFNO1d,
     ChiralOperatorFSMLoss,
     ChiralOperatorRefinementLoss,
     ChiralOperatorSupervisedLoss,
+    EdgeBranch,
+    IndexBasis,
     OperatorParamSampler,
+    Padding,
     TwoScaleFNO1d,
+    fold_from_negative,
+    fold_from_positive,
 )
 from trainkit import Loss, TrainerConfig, UnifiedTrainer
 from trainkit.sampling import SamplingRegion, stream
@@ -40,25 +46,43 @@ CASES: dict[
     tuple[Callable[[], torch.nn.Module], Callable[[], Loss], bool, list[float]],
 ] = {
     "deeponet_fsm": (
-        lambda: ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8),
+        lambda: ChiralDeepONet(
+            fold=fold_from_positive, n_basis=4, branch_hidden=8, trunk_hidden=8
+        ),
         ChiralOperatorFSMLoss,
         False,
         [37.56555, 34.44407, 26.62302],
     ),
     "deeponet_supervised": (
-        lambda: ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8),
+        lambda: ChiralDeepONet(
+            fold=fold_from_positive, n_basis=4, branch_hidden=8, trunk_hidden=8
+        ),
         ChiralOperatorSupervisedLoss,
         True,
         [3.609859, 3.661068, 3.505712],
     ),
     "fno_fsm": (
-        lambda: ChiralFNO1d(width=8, n_modes=4, n_layers=2),
+        lambda: ChiralFNO1d(
+            basis=IndexBasis(4),
+            padding=Padding(0.25, 8),
+            fold=fold_from_positive,
+            tie_reflection=False,
+            width=8,
+            n_layers=2,
+        ),
         ChiralOperatorFSMLoss,
         False,
         [35.35334, 32.64836, 24.58396],
     ),
     "two_scale_refinement": (
-        lambda: TwoScaleFNO1d(width=8, n_layers=2, chain_n_modes=4, edge_n_modes=5),
+        lambda: TwoScaleFNO1d(
+            chain=ChainBranch(n_modes=4),
+            edge=EdgeBranch(n_modes=5),
+            fold=fold_from_negative,
+            tie_reflection=True,
+            width=8,
+            n_layers=2,
+        ),
         lambda: ChiralOperatorRefinementLoss(warmup_epochs=1),
         False,
         [4.023342, 3.281382, 3.090535],
@@ -82,7 +106,7 @@ def test_three_step_losses_are_pinned(
     make_model, make_loss, labels, expected = CASES[case]
     torch.manual_seed(0)
     sampler = OperatorParamSampler(
-        REGIONS, [5, 7], (0.2, 0.8), labels=labels, label_pool_size=64
+        REGIONS, [5, 7], (0.2, 0.8), label_pool_size=64 if labels else None
     )
     loader = stream(sampler, batch_size=16, steps_per_epoch=1)
     model = make_model()
@@ -92,10 +116,8 @@ def test_three_step_losses_are_pinned(
         model,
         make_loss(),
         torch.optim.AdamW(model.parameters(), lr=1e-3),
-        config=TrainerConfig(
-            epochs=3, print_freq=100, patience=None, restore_best=False
-        ),
+        config=TrainerConfig(print_freq=100, patience=None, restore_best=False),
     )
-    trainer.fit(loader)
+    trainer.fit(loader, epochs=3)
 
     assert trainer.history["train_loss"] == pytest.approx(expected, rel=1e-5)

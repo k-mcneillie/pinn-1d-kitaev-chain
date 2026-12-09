@@ -10,17 +10,20 @@ import torch
 
 from kitaev.analytical import (
     KitaevChainHamiltonian,
+    bdg_block_batched,
     edge_weight,
     exact_reference,
     exact_spectrum,
     subspace_fidelity,
 )
+from kitaev.residuals import nambu_fsm_terms
 
 from .model import (
     LowSpectrumSweep,
     ModelErrorBand,
     MuReflectionSweep,
     SpectralSweep,
+    shared_transition,
 )
 
 
@@ -37,6 +40,78 @@ def model_dtype(model: torch.nn.Module) -> torch.dtype:
     return param.dtype if param is not None else torch.get_default_dtype()
 
 
+def predict_eigenpair(
+    model: torch.nn.Module,
+    mu: npt.NDArray[np.float64],
+    *,
+    device: torch.device | str = "cpu",
+) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.float64]]:
+    """Run a model over ``mu`` and return its energy and unit-norm eigenvector.
+
+    The model is switched to eval mode and run under ``torch.no_grad()``.
+    It is not moved to ``device``; callers that need that do it first.
+
+    Args:
+        model: A trained model (or adapter) returning ``(E_pred,
+            psi_pred)`` with ``psi_pred`` a ``(batch, 2N)`` Nambu-basis
+            vector.
+        mu: Chemical-potential values, shape ``(n,)``.
+        device: Device the input is built on.
+
+    Returns:
+        ``(E, psi)``: the energy with shape ``(n,)``, sign as returned by
+        the model, and the eigenvector with shape ``(n, 2N)``, each row
+        normalised to unit length in float64. The energy keeps the model's
+        dtype.
+    """
+    model.eval()
+    with torch.no_grad():
+        x = torch.tensor(
+            np.asarray(mu, dtype=float)[:, None],
+            dtype=model_dtype(model),
+            device=device,
+        )
+        energy, psi = model(x)
+        psi = psi.cpu().to(torch.float64)  # MPS has no float64
+        psi = torch.nn.functional.normalize(psi, dim=1, eps=1e-12)
+    return (
+        energy.detach().cpu().numpy().reshape(-1),
+        psi.detach().cpu().numpy(),
+    )
+
+
+def mean_variance_residual(
+    model: torch.nn.Module,
+    hamiltonian: KitaevChainHamiltonian,
+    mu_grid: npt.NDArray[np.float64],
+    *,
+    device: torch.device | str = "cpu",
+) -> float:
+    """Return a model's label-free eigenvector residual, averaged over ``mu``.
+
+    For each ``mu`` the residual is ``||H psi - (psi^T H psi) psi||^2`` in the
+    Nambu basis with ``psi`` unit-norm. It vanishes exactly on an eigenvector
+    and uses the Hamiltonian only, never the exact solution.
+
+    Args:
+        model: A trained model (or adapter) returning ``(E_pred,
+            psi_pred)``.
+        hamiltonian: The Hamiltonian the model was trained against.
+        mu_grid: 1D array of chemical-potential values.
+        device: Device for the model forward pass.
+
+    Returns:
+        The mean of the residual over ``mu_grid``.
+    """
+    mu_grid = np.asarray(mu_grid, dtype=float)
+    psi = torch.from_numpy(predict_eigenpair(model, mu_grid, device=device)[1])
+    mu = torch.from_numpy(mu_grid)
+    h_batch = bdg_block_batched(
+        mu, hamiltonian.n_sites, hamiltonian.hopping, hamiltonian.pairing
+    )
+    return float(torch.mean(torch.sum(nambu_fsm_terms(h_batch, psi)[2] ** 2, dim=1)))
+
+
 def sweep_spectrum(
     model: torch.nn.Module,
     hamiltonian: KitaevChainHamiltonian,
@@ -46,8 +121,6 @@ def sweep_spectrum(
     n_edge_sites: int = 2,
 ) -> SpectralSweep:
     """Sweep energy, edge weight and eigenvector fidelity over a mu grid.
-
-    See README.md, Design notes: sweep_spectrum.
 
     Args:
         model: A trained model (or adapter) that returns an
@@ -68,19 +141,9 @@ def sweep_spectrum(
         hamiltonian, mu_grid, n_edge_sites
     )
 
-    model.eval()
-    with torch.no_grad():
-        mu_tensor = torch.tensor(
-            mu_grid[:, None], dtype=model_dtype(model), device=device
-        )
-        e_pred_t, psi_pred_t = model(mu_tensor)
-    energy_pred_signed = e_pred_t.detach().cpu().numpy().reshape(-1)
-    psi_pred = psi_pred_t.detach().cpu().numpy()
+    energy_signed, psi_unit = predict_eigenpair(model, mu_grid, device=device)
 
-    psi_norm = np.linalg.norm(psi_pred, axis=1, keepdims=True)
-    psi_unit = psi_pred / np.clip(psi_norm, 1e-12, None)
-
-    energy_pred = np.abs(energy_pred_signed)
+    energy_pred = np.abs(energy_signed)
     abs_error = np.abs(energy_pred - energy_exact)
 
     edge_weight_pred = edge_weight(psi_unit, n_edge_sites)
@@ -88,13 +151,12 @@ def sweep_spectrum(
     return SpectralSweep(
         mu=mu_grid,
         energy_exact=energy_exact,
-        energy_pred_signed=energy_pred_signed,
         energy_pred=energy_pred,
         abs_error=abs_error,
         edge_weight_exact=edge_weight_exact,
         edge_weight_pred=edge_weight_pred,
         subspace_fidelity=subspace_fidelity(near_zero, psi_unit),
-        transition=2.0 * hamiltonian.hopping,
+        transition=hamiltonian.transition,
         n_edge_sites=n_edge_sites,
     )
 
@@ -123,7 +185,7 @@ def sweep_low_spectrum(
     split = hamiltonian.n_sites
     levels = exact_spectrum(hamiltonian, mu_grid)[:, split : split + n_levels]
     return LowSpectrumSweep(
-        mu=mu_grid, levels=levels, transition=2.0 * hamiltonian.hopping
+        mu=mu_grid, levels=levels, transition=hamiltonian.transition
     )
 
 
@@ -142,13 +204,15 @@ def build_model_error_band(
         The populated :class:`ModelErrorBand`.
 
     Raises:
-        ValueError: If ``sweeps`` is empty.
+        ValueError: If ``sweeps`` is empty, or its sweeps differ in
+            ``transition``.
     """
     if not sweeps:
         raise ValueError("need at least one SpectralSweep to build a band")
     mu = sweeps[0].mu
     stack = np.stack([s.abs_error for s in sweeps])  # (n_seeds, n_mu)
-    topological = np.abs(mu) < sweeps[0].transition
+    transition = shared_transition(s.transition for s in sweeps)
+    topological = np.abs(mu) < transition
     lo, hi = np.percentile(stack, [25, 75], axis=0)
     return ModelErrorBand(
         label=label,
@@ -158,7 +222,7 @@ def build_model_error_band(
         abs_error_hi=hi,
         mae_trivial=[float(s.abs_error[~topological].mean()) for s in sweeps],
         mae_topological=[float(s.abs_error[topological].mean()) for s in sweeps],
-        transition=sweeps[0].transition,
+        transition=transition,
         n_seeds=len(sweeps),
     )
 
@@ -174,8 +238,7 @@ def fsm_convergence_floor(
     """Return the value the logged folded-spectrum loss term approaches.
 
     The floor is ``factor * <E_1(mu)^2> / components``, averaged over the
-    training ``mu`` distribution. See README.md, Design notes:
-    fsm_convergence_floor.
+    training ``mu`` distribution.
 
     Args:
         hamiltonian: The exact Hamiltonian.
@@ -203,6 +266,7 @@ def fsm_convergence_floor(
 
 def sweep_mu_reflection(
     model: torch.nn.Module,
+    hamiltonian: KitaevChainHamiltonian,
     *,
     device: torch.device | str = "cpu",
     mu_max: float = 4.0,
@@ -213,6 +277,8 @@ def sweep_mu_reflection(
     Args:
         model: A trained model (or adapter) returning ``(E_pred,
             psi_pred)``.
+        hamiltonian: The Hamiltonian the model was trained against; read
+            for the topological transition only.
         device: Device for the model forward pass.
         mu_max: Upper end of the non-negative mu range probed.
         n_points: Number of points in ``[0, mu_max]``.
@@ -221,14 +287,12 @@ def sweep_mu_reflection(
         The populated :class:`MuReflectionSweep`.
     """
     mu_half = np.linspace(0.0, mu_max, n_points)
-    model.eval()
-    with torch.no_grad():
-        pos = torch.tensor(mu_half[:, None], dtype=model_dtype(model), device=device)
-        energy_pos = np.abs(model(pos)[0].detach().cpu().numpy().reshape(-1))
-        energy_neg = np.abs(model(-pos)[0].detach().cpu().numpy().reshape(-1))
+    energy_pos = np.abs(predict_eigenpair(model, mu_half, device=device)[0])
+    energy_neg = np.abs(predict_eigenpair(model, -mu_half, device=device)[0])
     return MuReflectionSweep(
         mu_half=mu_half,
         energy_pos=energy_pos,
         energy_neg=energy_neg,
         max_abs_diff=float(np.abs(energy_pos - energy_neg).max()),
+        transition=hamiltonian.transition,
     )

@@ -1,7 +1,4 @@
-"""Accounting for how much known structure each model has internalised.
-
-See README.md, Design notes: Internalisation.
-"""
+"""Accounting for how much known structure each model has internalised."""
 
 from __future__ import annotations
 
@@ -90,8 +87,8 @@ KITAEV_PROFILES: dict[str, InternalisationProfile] = {
             "particle-hole partner",
             "evenness in mu",
         ),
-        n_loss_terms=4,  # fsm, var, particle-hole, pin
-        n_tunable_weights=2,  # pin-weight anneal, fixed 0.1 on the ph term
+        n_loss_terms=3,  # fsm, var, pin
+        n_tunable_weights=1,  # pin-weight anneal
         raw_output_dim=40,
         effective_target="a 2N eigenvector from a pure physics residual",
     ),

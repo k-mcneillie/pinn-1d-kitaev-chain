@@ -23,8 +23,8 @@ from trainkit import (
     TwoPhaseConfig,
     train,
 )
-from trainkit.preset import default_dtype, default_output_root
-from trainkit.preset.train import _make_accelerator, _resolve_configs
+from trainkit.preset import default_dtype, default_output_root, make_accelerator
+from trainkit.preset.train import _resolve_configs
 
 
 class _FitSquare(Loss):
@@ -206,10 +206,10 @@ def test_a_float64_run_rejects_a_gpu_accelerator() -> None:
 
 
 def test_the_default_accelerator_follows_each_call() -> None:
-    assert _make_accelerator(cpu=True).device.type == "cpu"
-    best = _make_accelerator(cpu=False).device
-    assert _make_accelerator(cpu=True).device.type == "cpu"
-    assert _make_accelerator(cpu=False).device == best
+    assert make_accelerator(cpu=True).device.type == "cpu"
+    best = make_accelerator(cpu=False).device
+    assert make_accelerator(cpu=True).device.type == "cpu"
+    assert make_accelerator(cpu=False).device == best
 
 
 def test_train_creates_a_session_under_output_root(tmp_path: Path) -> None:
@@ -255,3 +255,18 @@ def test_the_default_preset_has_no_callbacks() -> None:
 
     assert _Plain().build_callbacks(_Quiet()) == []
     assert replace(_Plain(), name="other").name == "other"
+
+
+def test_the_device_rule_is_one_function() -> None:
+    from trainkit.preset import needs_cpu, train_device
+
+    @dataclass(frozen=True, kw_only=True)
+    class _CpuOnly(_Square):
+        cpu_only: ClassVar[bool] = True
+
+    assert needs_cpu(_Square(), cpu=True)
+    assert needs_cpu(_Square(), dtype=torch.float64)
+    assert needs_cpu(_CpuOnly())
+    assert not needs_cpu(_Square())
+    assert train_device(_CpuOnly()).type == "cpu"
+    assert train_device(_Square(), dtype=torch.float64).type == "cpu"

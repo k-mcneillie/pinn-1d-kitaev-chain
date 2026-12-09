@@ -20,7 +20,7 @@ class _HouseAnimation(FuncAnimation):
     """A ``FuncAnimation`` whose frames are rendered in the house style.
 
     ``to_jshtml`` and ``to_html5_video`` render through :meth:`save`, so
-    they are covered too. See README.md, Design notes: The house style.
+    they are covered too.
     """
 
     def save(self, *args: Any, **kwargs: Any) -> None:
@@ -38,8 +38,6 @@ def _subplots(
     nrows: int, ncols: int, *, figsize: tuple[float, float], dpi: int | None
 ) -> tuple[Figure, Any]:
     """``plt.subplots`` at ``dpi``; a lower ``dpi`` keeps embedded frames small.
-
-    See README.md, Design notes: Frame resolution.
 
     Returns:
         ``(fig, axes)`` as from ``plt.subplots``.

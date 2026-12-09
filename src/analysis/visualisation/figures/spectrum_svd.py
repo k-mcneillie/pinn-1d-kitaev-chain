@@ -29,7 +29,6 @@ _EXACT_GREY = "0.7"
 def plot_full_spectrum(
     sweep: SVDSpectrumSweep,
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 200,
 ) -> Figure:
@@ -38,7 +37,6 @@ def plot_full_spectrum(
     Args:
         sweep: The result of
             :func:`analysis.visualisation.evaluation.sweep_svd_spectrum`.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -50,6 +48,7 @@ def plot_full_spectrum(
         2, 1, figsize=figure_size((7, 6), columns=1), height_ratios=(3, 1), sharex=True
     )
     mu_max = float(np.abs(sweep.mu).max())
+    two_sided = bool(sweep.mu.min() < 0)
     for k in range(sweep.spectrum_exact.shape[1]):
         ax_top.plot(sweep.mu, sweep.spectrum_exact[:, k], color=_EXACT_GREY, lw=2.0)
         ax_top.plot(sweep.mu, sweep.spectrum_pred[:, k], color=CORAL, lw=0.9)
@@ -57,14 +56,18 @@ def plot_full_spectrum(
     ax_top.set_title(
         "Full spectrum: predicted (coral) over exact diagonalisation (grey)"
     )
-    mark_transition(ax_top, hopping=hopping, mu_max=mu_max, two_sided=True)
+    mark_transition(
+        ax_top, transition=sweep.transition, mu_max=mu_max, two_sided=two_sided
+    )
 
     error = np.abs(sweep.spectrum_pred - sweep.spectrum_exact).max(axis=1)
     ax_bot.plot(sweep.mu, error, color=INK, lw=1.2)
     ax_bot.set_yscale("log")
     ax_bot.set_ylabel("max level error")
     ax_bot.set_xlabel(r"chemical potential $\mu / t$")
-    mark_transition(ax_bot, hopping=hopping, mu_max=mu_max, two_sided=True)
+    mark_transition(
+        ax_bot, transition=sweep.transition, mu_max=mu_max, two_sided=two_sided
+    )
     fig.tight_layout()
     finish_figure(fig, save_path, dpi)
     return fig
@@ -117,7 +120,6 @@ def plot_majorana_densities(
 def plot_det_sign(
     sweep: SVDSpectrumSweep,
     *,
-    hopping: float,
     save_path: str | Path | None = None,
     dpi: int = 200,
 ) -> Figure:
@@ -126,7 +128,6 @@ def plot_det_sign(
     Args:
         sweep: The result of
             :func:`analysis.visualisation.evaluation.sweep_svd_spectrum`.
-        hopping: The hopping amplitude ``t``, for the transition markers.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
@@ -138,6 +139,7 @@ def plot_det_sign(
         2, 1, figsize=figure_size((7, 5), columns=1), sharex=True
     )
     mu, mu_max = sweep.mu, float(np.abs(sweep.mu).max())
+    two_sided = bool(mu.min() < 0)
     ax_top.step(
         mu,
         sweep.det_sign_exact,
@@ -153,7 +155,9 @@ def plot_det_sign(
     ax_top.set_yticks((-1, 1))
     ax_top.legend(frameon=False, fontsize=font_size(8))
     ax_top.set_title(r"$\mathbb{Z}_2$ datum from the learned frame")
-    mark_transition(ax_top, hopping=hopping, mu_max=mu_max, two_sided=True)
+    mark_transition(
+        ax_top, transition=sweep.transition, mu_max=mu_max, two_sided=two_sided
+    )
 
     ax_bot.plot(mu, sweep.sigma_min_exact, color=_EXACT_GREY, lw=2.5, label="exact")
     ax_bot.plot(mu, sweep.sigma_min_pred, color=INK, lw=1.1, label="predicted")
@@ -161,7 +165,9 @@ def plot_det_sign(
     ax_bot.set_ylabel(r"$\sigma_{\min}(\mu)$")
     ax_bot.set_xlabel(r"chemical potential $\mu / t$")
     ax_bot.legend(frameon=False, fontsize=font_size(8))
-    mark_transition(ax_bot, hopping=hopping, mu_max=mu_max, two_sided=True)
+    mark_transition(
+        ax_bot, transition=sweep.transition, mu_max=mu_max, two_sided=two_sided
+    )
     fig.tight_layout()
     finish_figure(fig, save_path, dpi)
     return fig
@@ -172,6 +178,7 @@ def plot_frame_reproducibility(
     frame: float,
     *,
     n_seeds: int,
+    raw_frame: float | None = None,
     save_path: str | Path | None = None,
     dpi: int = 200,
 ) -> Figure:
@@ -180,21 +187,25 @@ def plot_frame_reproducibility(
     Args:
         density: The gauge-invariant density dispersion, from
             :func:`analysis.visualisation.evaluation.frame_dispersions`.
-        frame: The gauge-dependent frame dispersion, from the same call.
+        frame: Frame dispersion after fixing column signs, from the same call.
         n_seeds: The number of seeds compared, for the title.
+        raw_frame: Optional frame dispersion with the learned signs retained.
         save_path: If given, the figure is also saved here.
         dpi: Resolution used when saving, unless the active style sets one.
 
     Returns:
-        A two-bar figure.
+        A bar figure comparing inter-seed dispersions.
     """
     use_style()
     fig, ax = plt.subplots(figsize=figure_size((4.5, 3.2), columns=1))
-    ax.bar(
-        ["density\n(gauge-invariant)", "frame\n(gauge-dependent)"],
-        [density, frame],
-        color=[TEAL, CORAL],
-    )
+    labels = ["density", "frame\n(sign-aligned)"]
+    values = [density, frame]
+    colors = [TEAL, CORAL]
+    if raw_frame is not None:
+        labels.append("frame\n(raw signs)")
+        values.append(raw_frame)
+        colors.append(GOLD)
+    ax.bar(labels, values, color=colors)
     ax.set_ylabel("inter-seed dispersion")
     ax.set_title(f"Frame reproducibility ({n_seeds} seeds)")
     fig.tight_layout()

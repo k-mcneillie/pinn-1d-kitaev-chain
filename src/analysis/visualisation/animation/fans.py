@@ -10,8 +10,9 @@ import numpy as np
 import numpy.typing as npt
 from matplotlib.animation import FuncAnimation
 
-from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
+from kitaev.analytical import KitaevChainHamiltonian
 
+from ..evaluation import sweep_low_spectrum
 from ..style import (
     CORAL,
     INK,
@@ -49,7 +50,7 @@ def animate_seed_fan(
         hole_by_seed: The hole-sector counterpart, same shapes.
         mu_frames: 1D array of chemical-potential values, one per frame.
         model_label: Name for the title.
-        transition: The topological transition, ``2 * hopping``.
+        transition: The topological transition, ``|mu| = 2t``.
         particle_exact: Optional ``(n_frames, n_sites)`` exact
             particle-sector density drawn as a filled reference.
         hole_exact: The hole-sector exact reference.
@@ -164,17 +165,15 @@ def animate_spectrum(
     Returns:
         The :class:`~matplotlib.animation.FuncAnimation`.
     """
-    mu_frames = np.asarray(mu_frames, dtype=float)
-    split = hamiltonian.n_sites
-    levels = exact_spectrum(hamiltonian, mu_frames)[:, split : split + n_levels]
+    sweep = sweep_low_spectrum(hamiltonian, mu_frames, n_levels=n_levels)
+    mu_frames, levels, transition = sweep.mu, sweep.levels, sweep.transition
 
     fig, ax = _subplots(1, 1, figsize=(9, 4.6), dpi=dpi)
-    transition = 2.0 * hamiltonian.hopping
     mark_transition(
         ax,
-        hopping=hamiltonian.hopping,
+        transition=transition,
         mu_max=float(np.abs(mu_frames).max()),
-        two_sided=True,
+        two_sided=bool(mu_frames.min() < 0),
     )
     trails = [
         ax.plot(

@@ -33,6 +33,8 @@ from siren_lowest import (
     SirenPINNChiral,
 )
 
+from .test_evaluation import _ExactModel
+
 matplotlib.use("Agg")  # headless backend, must be set before pyplot is imported
 import matplotlib.pyplot as plt  # noqa: E402
 
@@ -58,19 +60,15 @@ def mu_frames() -> np.ndarray:
 
 @pytest.fixture
 def movie_models() -> list[MovieModel]:
-    nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    nambu = SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     chiral = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     return [
         MovieModel(
-            "nambu",
-            RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)),
-            nambu,
-            "nambu",
+            "nambu", RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)), "nambu"
         ),
         MovieModel(
             "chiral",
             ChiralToBdGAdapter(chiral, Problem(n_sites=chiral.n_sites)),
-            chiral,
             "chiral",
         ),
     ]
@@ -93,27 +91,13 @@ def test_build_wavefunction_movie_shapes(hamiltonian, mu_frames, movie_models) -
     assert movie.transition == pytest.approx(2.0)
 
 
-def test_build_wavefunction_movie_rejects_bad_basis(hamiltonian, mu_frames) -> None:
-    nambu = SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
-    bad = [
-        MovieModel(
-            "x",
-            RayleighEnergyAdapter(nambu, Problem(n_sites=N_SITES)),
-            nambu,
-            "majorana",
-        )
-    ]
-    with pytest.raises(ValueError, match="basis must be one of"):
-        build_wavefunction_movie(bad, hamiltonian, mu_frames)
-
-
 def test_animate_wavefunction_residual_saves_gif(
     hamiltonian, mu_frames, movie_models, tmp_path: Path
 ) -> None:
     movie = build_wavefunction_movie(movie_models, hamiltonian, mu_frames)
     gif = tmp_path / "wave.gif"
 
-    anim = animate_wavefunction_residual(movie, hopping=1.0, fps=5, save_path=gif)
+    anim = animate_wavefunction_residual(movie, fps=5, save_path=gif)
 
     assert isinstance(anim, FuncAnimation)
     assert gif.exists() and gif.stat().st_size > 0
@@ -204,3 +188,15 @@ def test_an_animation_rendered_later_is_rendered_in_the_house_style(
         assert active_style() is PHYS_REV_B
     finally:
         use_house_style()
+
+
+def test_movie_densities_take_the_positive_branch_without_labels(hamiltonian) -> None:
+    mu_frames = np.array([-3.0, 3.0])  # trivial phase, where the branch is a choice
+    swapped = MovieModel("swapped", _ExactModel(hamiltonian, swapped=True), "nambu")
+
+    movie = build_wavefunction_movie([swapped], hamiltonian, mu_frames)
+
+    np.testing.assert_allclose(
+        movie.particle["swapped"], movie.particle_exact, atol=1e-6
+    )
+    np.testing.assert_allclose(movie.hole["swapped"], movie.hole_exact, atol=1e-6)

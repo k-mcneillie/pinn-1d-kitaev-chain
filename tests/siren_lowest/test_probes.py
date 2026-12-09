@@ -9,10 +9,7 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import (
-    chiral_block,
-    reconstruct_bdg_eigenvector,
-)
+from kitaev.analytical import chiral_block, reconstruct_bdg_eigenvectors
 from siren_lowest import (
     BdGEvaluationProbe,
     ChiralToBdGAdapter,
@@ -40,6 +37,11 @@ PROBE_KEYS = {
 
 def _chiral_adapter(model: torch.nn.Module) -> ChiralToBdGAdapter:
     return ChiralToBdGAdapter(model, PROBLEM)
+
+
+def _psi(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """The ``+lambda`` BdG eigenvector of one singular pair."""
+    return reconstruct_bdg_eigenvectors(torch.as_tensor(u), torch.as_tensor(v)).numpy()
 
 
 class _ExactChiralModel(torch.nn.Module):
@@ -85,9 +87,7 @@ class _ExactEPsiModel(torch.nn.Module):
             left, singular, right_t = np.linalg.svd(h)
             k = int(np.argmin(singular))
             energies.append(singular[k])
-            states.append(
-                reconstruct_bdg_eigenvector(left[:, k], right_t[k, :], sign=1)
-            )
+            states.append(_psi(left[:, k], right_t[k, :]))
         e = torch.tensor(np.array(energies), dtype=x.dtype, device=x.device)
         psi = self._scale * torch.tensor(
             np.array(states), dtype=x.dtype, device=x.device
@@ -111,9 +111,7 @@ class _ExactPsiOnlyModel(torch.nn.Module):
             h = chiral_block(mu, self.n_sites, self._hopping, self._pairing)
             left, singular, right_t = np.linalg.svd(h)
             k = int(np.argmin(singular))
-            states.append(
-                reconstruct_bdg_eigenvector(left[:, k], right_t[k, :], sign=1)
-            )
+            states.append(_psi(left[:, k], right_t[k, :]))
         return torch.tensor(np.array(states), dtype=x.dtype, device=x.device)
 
 
@@ -176,7 +174,7 @@ def test_probe_fires_on_first_epoch_then_every_interval() -> None:
     for epoch in range(1, 8):
         probe.on_epoch_end(epoch, model, history)
 
-    # calls 1 (first), 3, 6 fire; 2, 4, 5, 7 are skipped.
+    # epochs 1 (first), 3, 6 fire; 2, 4, 5, 7 are skipped.
     assert history["probe_epoch"] == [1.0, 3.0, 6.0]
 
 
@@ -319,3 +317,13 @@ def test_probe_phase_split_uses_absolute_mu() -> None:
     assert math.isnan(history["probe_e_mae_topological"][-1])
     assert not math.isnan(history["probe_e_mae_trivial"][-1])
     assert history["probe_e_mae_trivial"][-1] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_the_recorded_epoch_is_the_trainers_not_a_call_count() -> None:
+    probe = _probe(every=4, adapt=_chiral_adapter)
+    model = SirenPINNChiral(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
+    history = TrainingHistory()
+
+    probe.on_epoch_end(4, model, history)
+
+    assert history["probe_epoch"] == [4.0]

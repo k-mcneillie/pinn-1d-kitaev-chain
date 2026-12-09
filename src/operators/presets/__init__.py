@@ -1,4 +1,4 @@
-"""The operator models of the study as presets for ``trainkit.train``. See README.md."""
+"""The operator models of the study as presets for ``trainkit.train``."""
 
 from __future__ import annotations
 

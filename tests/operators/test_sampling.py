@@ -73,9 +73,7 @@ def test_exact_singular_pair_matches_numpy_svd():
 
 def test_labelled_dataloader_yields_steps_per_epoch_batches():
     """The loader yields (params, sigma, uv) batches, steps_per_epoch per pass."""
-    sampler = OperatorParamSampler(
-        REGIONS, [5], (0.2, 0.8), labels=True, label_pool_size=32
-    )
+    sampler = OperatorParamSampler(REGIONS, [5], (0.2, 0.8), label_pool_size=32)
     loader = stream(sampler, batch_size=8, steps_per_epoch=3)
     batches = list(loader)
     assert len(batches) == 3
@@ -88,9 +86,7 @@ def test_labelled_dataloader_yields_steps_per_epoch_batches():
 def test_labelled_rows_come_from_the_pool_and_match_their_labels():
     """Labelled batches are pool rows whose labels belong to their params."""
     torch.manual_seed(2)
-    sampler = OperatorParamSampler(
-        REGIONS, [6, 8], (0.2, 0.8), labels=True, label_pool_size=50
-    )
+    sampler = OperatorParamSampler(REGIONS, [6, 8], (0.2, 0.8), label_pool_size=50)
     params, sigma, uv = sampler.sample(20)
     n_sites = split_params(params)[2]
     pool_params = sampler._pools[n_sites][0]

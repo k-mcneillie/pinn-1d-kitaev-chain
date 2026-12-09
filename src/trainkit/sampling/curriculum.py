@@ -18,7 +18,7 @@ class CurriculumSampler(Sampler, Callback):
     """Draw ``mu`` from the region mixture of the current curriculum stage.
 
     A trainer callback as well as a sampler: pass it to the loader and to
-    ``callbacks=[...]``. See README.md, Design notes: CurriculumSampler.
+    ``callbacks=[...]``.
 
     Attributes:
         stages: The ``(start_epoch, MuSampler)`` schedule, sorted by

@@ -39,6 +39,7 @@ jobs:
       - name: Type Check (Mypy)
         run: |
           mypy src/
+          mypy experiments/
 
       - name: Import Contracts (import-linter)
         run: |

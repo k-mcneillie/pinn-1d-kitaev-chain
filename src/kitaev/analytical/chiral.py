@@ -1,9 +1,8 @@
-"""The chiral block ``h(mu)`` of the Kitaev chain, and fast operations on it.
-
-See README.md, Design notes: The Majorana (chiral) reduction.
-"""
+"""The chiral block ``h(mu)`` of the Kitaev chain, and fast operations on it."""
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import torch
@@ -17,7 +16,7 @@ def chiral_block(
 ) -> np.ndarray:
     """Assemble the ``N x N`` chiral block ``h(mu)`` of the Kitaev chain.
 
-    See README.md, Design notes: The chiral block h(mu).
+    Equal, bit for bit, to row zero of :func:`chiral_block_batched` in float64.
 
     Args:
         mu: Chemical potential at which to evaluate the block.
@@ -29,16 +28,9 @@ def chiral_block(
     Returns:
         A real NumPy array of shape ``(n_sites, n_sites)``.
     """
-    block = np.zeros((n_sites, n_sites), dtype=float)
-
-    diagonal = np.arange(n_sites)
-    block[diagonal, diagonal] = -mu
-
-    upper = np.arange(n_sites - 1)
-    block[upper, upper + 1] = -(hopping + pairing)
-    block[upper + 1, upper] = -(hopping - pairing)
-
-    return block
+    mu_batch = torch.tensor([mu], dtype=torch.float64, device="cpu")
+    block = chiral_block_batched(mu_batch, n_sites, float(hopping), float(pairing))
+    return block[0].numpy()
 
 
 def chiral_block_batched(
@@ -49,8 +41,8 @@ def chiral_block_batched(
 ) -> torch.Tensor:
     """Assemble the chiral block ``h(mu)`` for a batch of ``mu`` values.
 
-    The batched Torch counterpart of :func:`chiral_block`. See README.md,
-    Design notes: The chiral block h(mu).
+    The single definition of the block: :func:`chiral_block` is its float64
+    row zero.
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -72,7 +64,7 @@ def chiral_block_batched(
     diagonal = torch.arange(n_sites, device=mu.device)
     block[:, diagonal, diagonal] = -mu.unsqueeze(-1)
 
-    upper = torch.arange(n_sites - 1, device=mu.device)
+    upper = torch.arange(max(n_sites - 1, 0), device=mu.device)
     block[:, upper, upper + 1] = -(hopping + pairing)
     block[:, upper + 1, upper] = -(hopping - pairing)
 
@@ -90,7 +82,7 @@ def chiral_block_matvec(
     """Apply the chiral block ``h(mu)`` (or ``h(mu)^T``) without forming it.
 
     Equal to the dense product with :func:`chiral_block_batched`, at
-    ``O(batch * N)`` cost. See README.md, Design notes: Applying h without forming it.
+    ``O(batch * N)`` cost.
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -124,10 +116,10 @@ def chiral_block_det_sign(
     n_sites: int,
     hopping: float = 1.0,
     pairing: float = 0.5,
+    *,
+    preserve_zero: bool = False,
 ) -> torch.Tensor:
     """Return the sign of ``det h(mu)`` for a batch of ``mu``, without forming ``h``.
-
-    See README.md, Design notes: The sign of det h(mu).
 
     Args:
         mu: Chemical-potential values, shape ``(batch_size, 1)`` or
@@ -135,11 +127,11 @@ def chiral_block_det_sign(
         n_sites: Number of physical lattice sites, ``N``.
         hopping: Nearest-neighbour hopping amplitude, ``t``.
         pairing: P-wave pairing amplitude, ``delta``.
+        preserve_zero: Return zero for exactly singular blocks.
 
     Returns:
-        A tensor of shape ``(batch_size,)`` with values in ``{-1.0, +1.0}``
-        (an exact zero determinant is mapped to ``+1.0``), on the device
-        and dtype of ``mu``.
+        A tensor of shape ``(batch_size,)`` on the device and dtype of ``mu``.
+        A singular block counts as ``+1.0`` unless ``preserve_zero`` is set.
 
     Raises:
         ValueError: If ``n_sites < 1``.
@@ -150,13 +142,30 @@ def chiral_block_det_sign(
     if n_sites < 1:  # pragma: no cover - a chain always has at least one site
         raise ValueError(f"n_sites must be >= 1, got {n_sites}")
 
+    # At |t| = |delta| the determinant is simply (-mu)**N. Its sign
+    # remains well defined even when every higher power would underflow.
+    if gap == 0:
+        sign = torch.sign(-mu) if n_sites % 2 else torch.sign(mu.abs())
+        return sign if preserve_zero else torch.where(sign == 0, 1, sign)
+
     d_prev = torch.ones_like(mu)  # D_0
     d_curr = -mu  # D_1
+    # Scale both states together: their common positive factor cannot change
+    # the sign. Powers of two preserve exactly representable cancellations.
+    dtype = mu.dtype if mu.is_floating_point() else torch.get_default_dtype()
+    exponent = math.frexp(torch.finfo(dtype).max)[1] // 4
+    high, low = math.ldexp(1.0, exponent), math.ldexp(1.0, -exponent)
+    one = torch.ones_like(mu, dtype=dtype)
     for _ in range(2, n_sites + 1):
+        magnitude = torch.maximum(d_prev.abs(), d_curr.abs())
+        scale = torch.where(magnitude > high, low, one)
+        scale = torch.where(magnitude < low, high, scale)
+        d_prev, d_curr = d_prev * scale, d_curr * scale
         d_prev, d_curr = d_curr, -mu * d_curr - gap * d_prev
-    det = d_curr
 
-    sign = torch.sign(det)
+    sign = torch.sign(d_curr)
+    if preserve_zero:
+        return sign
     return torch.where(sign == 0, torch.ones_like(sign), sign)
 
 

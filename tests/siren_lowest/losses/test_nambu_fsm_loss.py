@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from kitaev import Problem
-from kitaev.analytical import bdg_operator_split
+from kitaev.analytical import KitaevChainHamiltonian
 from siren_lowest import NambuFSMLoss, SirenPINN, SirenPINNNambuFolded
 
 N_SITES = 4
@@ -20,14 +20,19 @@ METRIC_KEYS = {"fsm", "var", "lam_mean"}
 
 
 @pytest.fixture
-def operators() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    return bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
+def xi() -> torch.Tensor:
+    """The particle-hole block swap."""
+    swap = torch.zeros(2 * N_SITES, 2 * N_SITES, dtype=torch.float64)
+    swap[:N_SITES, N_SITES:] = swap[N_SITES:, :N_SITES] = torch.eye(
+        N_SITES, dtype=torch.float64
+    )
+    return swap
 
 
 @pytest.fixture
 def model() -> SirenPINN:
     torch.manual_seed(0)
-    return SirenPINN(n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1)
+    return SirenPINN(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
 
 
 @pytest.fixture
@@ -48,12 +53,10 @@ class _ExactLowestEigenvector(torch.nn.Module):
         self.n_sites = n_sites
 
     def forward(self, mu_batch: torch.Tensor) -> torch.Tensor:
-        H_base, H_mu_diag, _ = bdg_operator_split(
-            self.n_sites, hopping=HOPPING, pairing=PAIRING
-        )
+        ham = KitaevChainHamiltonian(self.n_sites, HOPPING, PAIRING)
         vectors = []
         for mu in mu_batch.reshape(-1).tolist():
-            h = (H_base + mu * H_mu_diag).numpy()
+            h = ham.build(mu)
             _, eigvecs = np.linalg.eigh(h)
             vectors.append(eigvecs[:, self.n_sites])  # first non-negative branch
         return torch.tensor(np.array(vectors), dtype=mu_batch.dtype)
@@ -71,7 +74,7 @@ def test_returns_scalar_loss_and_all_metric_keys(model, loss_fn, mu_batch) -> No
 
 def test_total_loss_is_fsm_plus_var(model, loss_fn, mu_batch) -> None:
     total_loss, metrics = loss_fn(model, (mu_batch,), 0)
-    assert total_loss.item() == pytest.approx(metrics["fsm"] + metrics["var"])
+    assert total_loss.item() == pytest.approx(float(metrics["fsm"] + metrics["var"]))
 
 
 def test_gradients_flow_to_model_parameters(model, loss_fn, mu_batch) -> None:
@@ -94,13 +97,12 @@ def test_epoch_is_ignored(model, loss_fn, mu_batch) -> None:
     assert metrics_a == metrics_b
 
 
-def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
+def test_loss_is_invariant_under_particle_hole_swap(loss_fn, xi) -> None:
     """fsm + var is unchanged by psi -> Xi psi -- the property that lets
 
     loss_pin be dropped. Xi psi sends E_R -> -E_R but leaves both terms
     numerically identical.
     """
-    _, _, Xi = operators
     mu_batch = torch.tensor([[0.3], [1.7], [-2.4], [3.5]], dtype=torch.float64)
 
     torch.manual_seed(2)
@@ -115,18 +117,17 @@ def test_loss_is_invariant_under_particle_hole_swap(loss_fn, operators) -> None:
         def forward(self, _: torch.Tensor) -> torch.Tensor:
             return self.out
 
-    xi64 = Xi.to(torch.float64)
     loss_psi, m_psi = loss_fn(_Fixed(psi), (mu_batch,), 0)
-    loss_xi, m_xi = loss_fn(_Fixed(psi @ xi64.T), (mu_batch,), 0)
+    loss_xi, m_xi = loss_fn(_Fixed(psi @ xi.T), (mu_batch,), 0)
 
     assert loss_psi.item() == pytest.approx(loss_xi.item(), rel=1e-10, abs=1e-12)
-    assert m_psi["fsm"] == pytest.approx(m_xi["fsm"], rel=1e-10, abs=1e-12)
-    assert m_psi["var"] == pytest.approx(m_xi["var"], rel=1e-10, abs=1e-12)
+    assert m_psi["fsm"] == pytest.approx(float(m_xi["fsm"]), rel=1e-10, abs=1e-12)
+    assert m_psi["var"] == pytest.approx(float(m_xi["var"]), rel=1e-10, abs=1e-12)
 
 
 def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     """Feeding the exact lowest eigenvector leaves fsm ~ lambda_1^2 and var ~ 0."""
-    H_base, H_mu_diag, _ = bdg_operator_split(N_SITES, hopping=HOPPING, pairing=PAIRING)
+    ham = KitaevChainHamiltonian(N_SITES, HOPPING, PAIRING)
     exact = _ExactLowestEigenvector(N_SITES)
     mu_batch = torch.tensor([[0.5], [1.5], [2.5], [3.5]], dtype=torch.float64)
 
@@ -134,7 +135,7 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
 
     lambda1_sq = np.mean(
         [
-            np.linalg.eigvalsh((H_base + mu * H_mu_diag).numpy())[N_SITES] ** 2
+            np.linalg.eigvalsh(ham.build(mu))[N_SITES] ** 2
             for mu in mu_batch.reshape(-1).tolist()
         ]
     )
@@ -143,7 +144,7 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
     expected_fsm = lambda1_sq / (2 * N_SITES)
 
     assert metrics["var"] == pytest.approx(0.0, abs=1e-12)
-    assert metrics["fsm"] == pytest.approx(expected_fsm, rel=1e-6)
+    assert metrics["fsm"] == pytest.approx(float(expected_fsm), rel=1e-6)
     assert total_loss.item() == pytest.approx(expected_fsm, rel=1e-6)
     assert metrics["lam_mean"] > 0.0
 
@@ -151,17 +152,17 @@ def test_exact_lowest_eigenvector_drives_loss_to_gap_scale(loss_fn) -> None:
 def test_reflection_folded_model_makes_loss_even_in_mu(loss_fn) -> None:
     """With SirenPINNNambuFolded the per-sample loss at +mu equals that at -mu."""
     torch.manual_seed(3)
-    folded = SirenPINNNambuFolded(
-        n_sites=2 * N_SITES, hidden_features=8, hidden_layers=1
-    )
+    folded = SirenPINNNambuFolded(n_sites=N_SITES, hidden_features=8, hidden_layers=1)
     mu = torch.linspace(0.2, 4.0, 6).unsqueeze(-1)
 
     _, m_pos = loss_fn(folded, (mu,), 0)
     _, m_neg = loss_fn(folded, (-mu,), 0)
 
-    assert m_pos["fsm"] == pytest.approx(m_neg["fsm"], rel=1e-5, abs=1e-9)
-    assert m_pos["var"] == pytest.approx(m_neg["var"], rel=1e-5, abs=1e-9)
-    assert m_pos["lam_mean"] == pytest.approx(m_neg["lam_mean"], rel=1e-5, abs=1e-9)
+    assert m_pos["fsm"] == pytest.approx(float(m_neg["fsm"]), rel=1e-5, abs=1e-9)
+    assert m_pos["var"] == pytest.approx(float(m_neg["var"]), rel=1e-5, abs=1e-9)
+    assert m_pos["lam_mean"] == pytest.approx(
+        float(m_neg["lam_mean"]), rel=1e-5, abs=1e-9
+    )
 
 
 if __name__ == "__main__":

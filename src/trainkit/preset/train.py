@@ -1,7 +1,4 @@
-"""Train a preset: seed, build, run the two-phase schedule, return a :class:`Run`.
-
-See README.md, Design notes: train.
-"""
+"""Train a preset: seed, build, run the two-phase schedule, return a :class:`Run`."""
 
 from __future__ import annotations
 
@@ -15,19 +12,15 @@ from typing import Any
 import numpy as np
 import torch
 from accelerate import Accelerator
-from accelerate.state import AcceleratorState, PartialState
 from sesh import Session
 
 from ..callbacks import Callback
 from ..config import TrainerConfig, TwoPhaseConfig
 from ..two_phase import run_two_phase
 from .config import LoaderConfig
+from .device import make_accelerator, needs_cpu
 from .interface import Preset
 from .model import Run
-
-#: ``TrainerConfig.epochs`` is set per phase by ``run_two_phase``, so it is
-#: not a keyword of :func:`train`.
-_NOT_ROUTED = frozenset({"epochs"})
 
 #: Which config owns each flat keyword of :func:`train`.
 _OWNER: dict[str, str] = {
@@ -38,15 +31,12 @@ _OWNER: dict[str, str] = {
         ("loaders", LoaderConfig),
     )
     for f in fields(cls)
-    if f.name not in _NOT_ROUTED
 }
 
 
 @contextlib.contextmanager
 def default_dtype(dtype: torch.dtype) -> Iterator[None]:
     """Set the global default dtype for the duration of the block.
-
-    See README.md, Design notes: default_dtype.
 
     Args:
         dtype: The floating-point dtype to make the default.
@@ -98,8 +88,7 @@ def train[P: Preset](
 
     Each flat keyword in ``overrides`` replaces the field of that name in
     whichever of the three configs owns it, applied on top of ``trainer``,
-    ``two_phase`` and ``loaders`` (each defaulting to the preset's). See
-    README.md, Design notes: train.
+    ``two_phase`` and ``loaders`` (each defaulting to the preset's).
 
     Args:
         preset: The model to train.
@@ -124,8 +113,7 @@ def train[P: Preset](
         The trained model with its history, preset, session and configs.
 
     Raises:
-        TypeError: If a keyword names no field of the three configs, or
-            names ``epochs``.
+        TypeError: If a keyword names no field of the three configs.
         ValueError: If both ``session`` and ``output_root`` are given, or if
             the run needs the CPU (``cpu``, float64 or a ``cpu_only`` preset)
             and ``accelerator`` is on another device.
@@ -135,10 +123,10 @@ def train[P: Preset](
     trainer, two_phase, loaders = _resolve_configs(
         preset, trainer=trainer, two_phase=two_phase, loaders=loaders, **overrides
     )
-    needs_cpu = cpu or preset.cpu_only or dtype == torch.float64
+    on_cpu = needs_cpu(preset, cpu=cpu, dtype=dtype)
     if accelerator is None:
-        accelerator = _make_accelerator(cpu=needs_cpu)
-    elif needs_cpu and accelerator.device.type != "cpu":
+        accelerator = make_accelerator(cpu=on_cpu)
+    elif on_cpu and accelerator.device.type != "cpu":
         raise ValueError(
             f"{type(preset).__name__} with cpu={cpu} and dtype={dtype} needs a CPU "
             f"accelerator, got {accelerator.device}."
@@ -170,10 +158,7 @@ def train[P: Preset](
             base_config=trainer,
             callbacks=every,
             val_loader=data.val,
-            unlabeled_loader=data.unlabeled,
             lbfgs_train_loader=data.lbfgs_train,
-            lbfgs_unlabeled_loader=data.lbfgs_unlabeled,
-            lbfgs_callbacks=every,
         )
     return Run(
         model=model,
@@ -187,19 +172,6 @@ def train[P: Preset](
         loaders=loaders,
         wall_seconds=time.perf_counter() - start,
     )
-
-
-def _make_accelerator(*, cpu: bool) -> Accelerator:
-    """Build an accelerator, resetting accelerate's process-wide state if needed.
-
-    See README.md, Design notes: train (Device).
-
-    Returns:
-        An accelerator on the CPU if ``cpu``, otherwise on the default device.
-    """
-    if PartialState._shared_state and (PartialState().device.type == "cpu") != cpu:
-        AcceleratorState._reset_state(reset_partial_state=True)
-    return Accelerator(cpu=cpu)
 
 
 def _resolve_configs(
@@ -216,19 +188,12 @@ def _resolve_configs(
         The resolved ``(trainer, two_phase, loaders)`` configs.
 
     Raises:
-        TypeError: If an override names no routable config field.
+        TypeError: If an override names no field of the three configs.
     """
     routed: dict[str, dict[str, Any]] = {"trainer": {}, "two_phase": {}, "loaders": {}}
     for name, value in overrides.items():
         if name not in _OWNER:
-            hint = (
-                " (each phase's epochs come from adam_epochs and lbfgs_epochs)"
-                if name in _NOT_ROUTED
-                else ""
-            )
-            raise TypeError(
-                f"train() got an unexpected keyword argument {name!r}{hint}"
-            )
+            raise TypeError(f"train() got an unexpected keyword argument {name!r}")
         routed[_OWNER[name]][name] = value
     return (
         replace(trainer or preset.trainer, **routed["trainer"]),

@@ -1,7 +1,4 @@
-"""The house style and the Phys. Rev. B and IEEE journal styles.
-
-See README.md, and ../README.md, Design notes: Journal styles, for the sources.
-"""
+"""The house style and the Phys. Rev. B and IEEE journal styles."""
 
 from __future__ import annotations
 

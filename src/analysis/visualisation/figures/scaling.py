@@ -44,8 +44,6 @@ def _band(
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], int]:
     """Return an IQR band's edges for a log axis, and how many points were dropped.
 
-    See README.md, Design notes: plot_gauge_gap_scaling.
-
     Args:
         q1: The lower quartile at each x.
         q3: The upper quartile at each x.
@@ -80,8 +78,6 @@ def plot_gauge_gap_scaling(
 ) -> Figure:
     """Plot each model's seed-median gauge gap against ``N`` beside a predicted decay.
 
-    See README.md, Design notes: plot_gauge_gap_scaling.
-
     Args:
         gaps: ``gaps[model][n_sites][seed]``, the gauge gap of one run.
         predicted_slope: The predicted decay rate ``2/xi`` of the gap in ``N``.
@@ -98,6 +94,7 @@ def plot_gauge_gap_scaling(
         Non-positive medians and worst seeds, and the band where its upper
         quartile is not positive, are left out, and a legend entry counts
         them; the prediction is left out if its anchor median is not positive.
+        The measured summaries and fits set the visible y-range.
     """
     colours = colours or {}
     use_style()
@@ -131,10 +128,13 @@ def plot_gauge_gap_scaling(
             fitted_vals = [math.exp(intercept + slope * n) for n in fitted_ns]
             ax.plot(fitted_ns, fitted_vals, "--", color=colour, alpha=0.8)
 
+    ax.set_yscale("log")
     anchor_ns = sorted(gaps[anchor_model])
     anchor_n0 = anchor_ns[0]
     anchor_val = statistics.median(gaps[anchor_model][anchor_n0].values())
     if anchor_val > 0:
+        # Clip the theoretical tail to the range established by the data.
+        ax.set_ylim(ax.get_ylim())
         pred_ns = np.linspace(anchor_ns[0], anchor_ns[-1], 100)
         pred_vals = anchor_val * np.exp(-predicted_slope * (pred_ns - anchor_n0))
         ax.plot(
@@ -146,7 +146,6 @@ def plot_gauge_gap_scaling(
             label=f"parameter-free 2/xi = {predicted_slope:.3f}",
         )
 
-    ax.set_yscale("log")
     ax.set_xlabel("N (chain length)")
     ax.set_ylabel("gauge_gap = raw - pair density MAE")
     ax.set_title(f"Selecting-signal decay vs system size (Delta = {pairing})")
@@ -166,8 +165,6 @@ def plot_budget_plateau(
     dpi: int = 300,
 ) -> Figure:
     """Plot each model's seed-median gauge gap against the AdamW budget at one ``N``.
-
-    See README.md, Design notes: plot_budget_plateau.
 
     Args:
         gaps: ``gaps[model][adam_epochs]``, the gauge gap of every seed.

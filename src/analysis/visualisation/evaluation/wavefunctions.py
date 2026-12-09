@@ -3,47 +3,44 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev.analytical import KitaevChainHamiltonian, exact_spectrum
+from kitaev.analytical import KitaevChainHamiltonian, exact_reference, exact_spectrum
 
 from .model import (
     SeedDensitySweep,
     WavefunctionSweep,
 )
-from .spectral import model_dtype
+from .spectral import predict_eigenpair
 
 
 def near_zero_pair_density(
-    eigenvalues: npt.NDArray[np.float64],
-    eigenvectors: npt.NDArray[np.float64],
-    n_sites: int,
+    near_zero: npt.NDArray[np.float64],
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Return the particle/hole projector diagonals of the 2D near-zero eigenspace.
+    """Return the particle/hole projector diagonals of the near-zero eigenspace.
 
-    See README.md, Design notes: near_zero_pair_density.
+    Reads the subspace chosen by :func:`kitaev.analytical.exact_reference`.
 
     Args:
-        eigenvalues: Exact BdG eigenvalues, shape ``(2 * n_sites,)``.
-        eigenvectors: The matching eigenvectors as columns.
-        n_sites: Number of chain sites.
+        near_zero: The two eigenvectors of smallest ``|E|`` at each ``mu`` as
+            columns, shape ``(n_mu, 2 * n_sites, 2)``.
 
     Returns:
-        ``(particle, hole)``, each of shape ``(n_sites,)``.
+        ``(particle, hole)``, each of shape ``(n_mu, n_sites)``.
     """
-    near = eigenvectors[:, np.argsort(np.abs(eigenvalues))[:2]]
-    return (near[:n_sites, :] ** 2).sum(axis=1), (near[n_sites:, :] ** 2).sum(axis=1)
+    n_sites = near_zero.shape[1] // 2
+    squared = near_zero**2
+    return squared[:, :n_sites].sum(axis=-1), squared[:, n_sites:].sum(axis=-1)
 
 
 def predicted_pair_density(
     psi_pred: npt.NDArray[np.float64], n_sites: int
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """Return the model counterpart of :func:`near_zero_pair_density`.
-
-    See README.md, Design notes: predicted_pair_density.
 
     Args:
         psi_pred: One predicted eigenvector, shape ``(2 * n_sites,)``.
@@ -60,30 +57,34 @@ def predicted_pair_density(
     return u1[:n_sites] ** 2 + u2[:n_sites] ** 2, u1[n_sites:] ** 2 + u2[n_sites:] ** 2
 
 
-def sweep_wavefunctions(
-    model: torch.nn.Module,
+def positive_branch(
+    psi: npt.NDArray[np.floating[Any]],
     hamiltonian: KitaevChainHamiltonian,
-    probe_mus: Sequence[float],
-    *,
-    device: torch.device | str = "cpu",
-) -> WavefunctionSweep:
-    """Compare particle/hole probability density profiles at chosen mu values.
+    mu: float,
+) -> tuple[npt.NDArray[np.floating[Any]], bool]:
+    """Pick the trivial-phase branch of ``psi`` from the Hamiltonian alone.
 
-    See README.md, Design notes: sweep_wavefunctions.
+    ``psi`` and its chiral partner ``Xi psi`` (particle and hole halves
+    swapped) are eigenvectors at ``+E`` and ``-E``. Inside the topological
+    phase ``psi`` is returned unchanged. Outside it, the branch with a
+    non-negative Rayleigh quotient ``psi^T H psi`` is kept. No exact
+    eigenpair is consulted.
 
     Args:
-        model: A trained model or adapter returning ``(E_pred, psi_pred)``.
-        hamiltonian: The exact Hamiltonian to diagonalise at each probe
-            mu.
-        probe_mus: The mu values to probe.
-        device: Device to run the model's forward pass on.
+        psi: One predicted eigenvector, shape ``(2 * n_sites,)``.
+        hamiltonian: The Hamiltonian the model was trained against.
+        mu: The chemical potential ``psi`` was predicted at.
 
     Returns:
-        The populated sweep result.
+        ``(psi_branch, flipped)``: the vector to plot and whether the
+        halves were swapped.
     """
-    return sweep_wavefunction_grid(
-        model, hamiltonian, probe_mus, device=device, branch_align=False
-    )
+    if abs(mu) < hamiltonian.transition:
+        return psi, False
+    if psi @ hamiltonian.build(mu) @ psi >= 0.0:
+        return psi, False
+    n_sites = hamiltonian.n_sites
+    return np.concatenate([psi[n_sites:], psi[:n_sites]]), True
 
 
 def sweep_seed_densities(
@@ -95,8 +96,6 @@ def sweep_seed_densities(
     device: torch.device | str = "cpu",
 ) -> SeedDensitySweep:
     """Stack one model's site densities over its seeds, raw and gauge-invariant.
-
-    See README.md, Design notes: sweep_seed_densities.
 
     Args:
         models: One trained model (or adapter) per seed, same
@@ -120,39 +119,28 @@ def sweep_seed_densities(
     n_sites = hamiltonian.n_sites
     n_mu = mu_grid.size
     sites = np.arange(n_sites)
-    transition = 2.0 * hamiltonian.hopping
+    transition = hamiltonian.transition
 
-    raw_particle_exact = np.zeros((n_mu, n_sites))
-    raw_hole_exact = np.zeros((n_mu, n_sites))
-    pair_particle_exact = np.zeros((n_mu, n_sites))
-    pair_hole_exact = np.zeros((n_mu, n_sites))
-    spectra, frames = exact_spectrum(hamiltonian, mu_grid, eigenvectors=True)
-    for i, (eigenvalues, eigenvectors) in enumerate(zip(spectra, frames, strict=True)):
-        psi = eigenvectors[:, n_sites]
-        raw_particle_exact[i] = psi[:n_sites] ** 2
-        raw_hole_exact[i] = psi[n_sites:] ** 2
-        rho_p, rho_h = near_zero_pair_density(eigenvalues, eigenvectors, n_sites)
-        pair_particle_exact[i] = rho_p / 2.0
-        pair_hole_exact[i] = rho_h / 2.0
+    frames = exact_spectrum(hamiltonian, mu_grid, eigenvectors=True)[1]
+    psi_exact = frames[:, :, n_sites]
+    raw_particle_exact = psi_exact[:, :n_sites] ** 2
+    raw_hole_exact = psi_exact[:, n_sites:] ** 2
+    near_zero = exact_reference(hamiltonian, mu_grid).near_zero
+    pair_particle_exact, pair_hole_exact = (
+        rho / 2.0 for rho in near_zero_pair_density(near_zero)
+    )
 
     n_seeds = len(models)
     raw_particle = np.zeros((n_seeds, n_mu, n_sites))
     raw_hole = np.zeros((n_seeds, n_mu, n_sites))
     pair_particle = np.zeros((n_seeds, n_mu, n_sites))
     pair_hole = np.zeros((n_seeds, n_mu, n_sites))
-    mu_tensor = torch.tensor(
-        mu_grid[:, None], dtype=model_dtype(models[0]), device=device
-    )
     for s, model in enumerate(models):
-        model.eval()
-        with torch.no_grad():
-            psi_pred = model(mu_tensor)[1].detach().cpu().numpy()
-        psi_pred = psi_pred / np.clip(
-            np.linalg.norm(psi_pred, axis=1, keepdims=True), 1e-12, None
-        )
-        raw_particle[s] = psi_pred[:, :n_sites] ** 2
-        raw_hole[s] = psi_pred[:, n_sites:] ** 2
+        psi_pred = predict_eigenpair(model, mu_grid, device=device)[1]
         for i in range(n_mu):
+            psi_row, _ = positive_branch(psi_pred[i], hamiltonian, float(mu_grid[i]))
+            raw_particle[s, i] = psi_row[:n_sites] ** 2
+            raw_hole[s, i] = psi_row[n_sites:] ** 2
             pred_p, pred_h = predicted_pair_density(psi_pred[i], n_sites)
             pair_particle[s, i] = pred_p / 2.0
             pair_hole[s, i] = pred_h / 2.0
@@ -180,11 +168,8 @@ def sweep_wavefunction_grid(
     probe_mus: Sequence[float],
     *,
     device: torch.device | str = "cpu",
-    branch_align: bool = True,
 ) -> WavefunctionSweep:
-    """Probe wavefunctions at chosen mu values, with branch alignment and rho.
-
-    See README.md, Design notes: sweep_wavefunction_grid.
+    """Probe wavefunctions at chosen mu values, with the trivial-phase branch rule.
 
     Args:
         model: A trained model (or adapter) returning ``(E_pred,
@@ -192,46 +177,34 @@ def sweep_wavefunction_grid(
         hamiltonian: The exact Hamiltonian to diagonalise at each probe mu.
         probe_mus: The mu values to probe.
         device: Device for the model forward pass.
-        branch_align: When ``True`` (default) apply the trivial-phase
-            branch alignment described above; when ``False`` every column
-            is left raw and ``branch`` is all ``"keep"``.
 
     Returns:
-        A :class:`WavefunctionSweep` with ``manifold_density`` and
-        ``branch`` populated.
+        A :class:`WavefunctionSweep` with ``branch`` populated.
     """
     n_sites = hamiltonian.n_sites
     split_index = n_sites
     sites = np.arange(n_sites)
-    transition = 2.0 * hamiltonian.hopping
+    transition = hamiltonian.transition
 
     particle_exact = np.zeros((len(probe_mus), n_sites))
     hole_exact = np.zeros((len(probe_mus), n_sites))
     particle_pred = np.zeros((len(probe_mus), n_sites))
     hole_pred = np.zeros((len(probe_mus), n_sites))
-    manifold_density = np.full((len(probe_mus), 2, n_sites), np.nan)
     branch: list[str] = []
 
-    model.eval()
-    with torch.no_grad():
-        mu_tensor = torch.tensor(
-            [[mu] for mu in probe_mus],
-            dtype=model_dtype(model),
-            device=device,
-        )
-        psi_pred_all = model(mu_tensor)[1].detach().cpu().numpy()
+    psi_pred_all = predict_eigenpair(model, np.asarray(probe_mus), device=device)[1]
 
-    spectra, frames = exact_spectrum(hamiltonian, probe_mus, eigenvectors=True)
+    frames = exact_spectrum(hamiltonian, probe_mus, eigenvectors=True)[1]
+    pair_p, pair_h = near_zero_pair_density(
+        exact_reference(hamiltonian, np.asarray(probe_mus, dtype=float)).near_zero
+    )
     for col, mu in enumerate(probe_mus):
-        eigenvalues, eigenvectors = spectra[col], frames[col]
+        eigenvectors = frames[col]
         psi = psi_pred_all[col]
 
         if abs(mu) < transition:
-            rho_p, rho_h = near_zero_pair_density(eigenvalues, eigenvectors, n_sites)
-            manifold_density[col, 0] = rho_p
-            manifold_density[col, 1] = rho_h
-            particle_exact[col] = rho_p / 2.0
-            hole_exact[col] = rho_h / 2.0
+            particle_exact[col] = pair_p[col] / 2.0
+            hole_exact[col] = pair_h[col] / 2.0
             pred_p, pred_h = predicted_pair_density(psi, n_sites)
             particle_pred[col] = pred_p / 2.0
             hole_pred[col] = pred_h / 2.0
@@ -241,12 +214,8 @@ def sweep_wavefunction_grid(
         psi_ref = eigenvectors[:, split_index]
         particle_exact[col] = psi_ref[:n_sites] ** 2
         hole_exact[col] = psi_ref[n_sites:] ** 2
-        psi_xi = np.concatenate([psi[n_sites:], psi[:n_sites]])
-        if branch_align and abs(psi_xi @ psi_ref) > abs(psi @ psi_ref):
-            psi = psi_xi
-            branch.append("Xi-flip")
-        else:
-            branch.append("keep")
+        psi, flipped = positive_branch(psi, hamiltonian, mu)
+        branch.append("Xi-flip" if flipped else "keep")
         particle_pred[col] = psi[:n_sites] ** 2
         hole_pred[col] = psi[n_sites:] ** 2
 
@@ -257,6 +226,6 @@ def sweep_wavefunction_grid(
         hole_exact=hole_exact,
         particle_pred=particle_pred,
         hole_pred=hole_pred,
-        manifold_density=manifold_density,
+        transition=transition,
         branch=branch,
     )

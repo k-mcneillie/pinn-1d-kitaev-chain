@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from kitaev import EigenpairModel, FigureSpec, Problem
+from kitaev import MU_GRID, EigenpairModel, FigureSpec, Problem
 from trainkit import (
     Callback,
     LoaderConfig,
@@ -20,11 +20,11 @@ from trainkit import (
     TrainerConfig,
     TwoPhaseConfig,
 )
-from trainkit.sampling import SamplingRegion
+from trainkit.preset import collocation_loaders
+from trainkit.sampling import MuSampler, SamplingRegion
 
 from ..probes import BdGEvaluationProbe
 from .defaults import (
-    MU_GRID,
     PROBE_EVERY,
     SMOKE_PROBE_EVERY,
     SMOKE_STEPS_PER_EPOCH,
@@ -32,7 +32,7 @@ from .defaults import (
     study_trainer,
     study_two_phase,
 )
-from .loaders import HALF_REGIONS, unsupervised_loaders
+from .loaders import HALF_REGIONS
 
 if TYPE_CHECKING:
     from sesh import Session
@@ -44,8 +44,7 @@ class EigenpairPreset(Preset):
 
     Adds the chain, the figure metadata and the probe to :class:`~trainkit.Preset`,
     and builds label-free loaders over ``regions``. ``problem`` is the one
-    positional field, so ``Chiral(Problem(n_sites=40))`` reads naturally. See
-    README.md, Design notes: EigenpairPreset.
+    positional field, so ``Chiral(Problem(n_sites=40))`` reads naturally.
 
     Attributes:
         residual_key: Class attribute; the history key, without ``train_``,
@@ -96,7 +95,7 @@ class EigenpairPreset(Preset):
         Returns:
             Label-free loaders yielding ``(mu,)``, ``mu`` of shape ``(rows, 1)``.
         """
-        return unsupervised_loaders(self.regions, config)
+        return collocation_loaders(MuSampler(self.regions), config)
 
     def build_callbacks(self, session: Session) -> list[Callback]:
         """Build the probe that scores the model against ``eigh`` on ``mu_grid``.
@@ -120,8 +119,6 @@ class EigenpairPreset(Preset):
     def smoke(self) -> Self:
         """Return this preset at the smoke budget, a wiring check of a few seconds.
 
-        See README.md, Design notes: Smoke runs.
-
         Returns:
             A copy with the smoke schedule, steps per epoch and probe interval.
         """
@@ -132,12 +129,10 @@ class EigenpairPreset(Preset):
             probe_every=SMOKE_PROBE_EVERY,
         )
 
-    def _siren(
-        self, cls: Callable[..., torch.nn.Module], n_outputs: int
-    ) -> torch.nn.Module:
+    def _siren(self, cls: Callable[..., torch.nn.Module]) -> torch.nn.Module:
         """Return one of the thread's SIRENs built at this preset's architecture."""
         return cls(
-            n_sites=n_outputs,
+            n_sites=self.problem.n_sites,
             hidden_features=self.hidden_features,
             hidden_layers=self.hidden_layers,
             input_scale=self.input_scale,

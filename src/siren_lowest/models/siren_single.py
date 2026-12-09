@@ -10,11 +10,11 @@ from kitaev import EigenpairModel, Problem
 from kitaev.analytical import bdg_block_batched
 from trainkit.nn import init_siren_head_, siren_backbone
 
+from ._input import validate_mu_batch
+
 
 class SirenPINN(nn.Module):
     """SIREN-based neural network with an eigenvector prediction head.
-
-    See README.md, Design notes: SirenPINN.
 
     Attributes:
         net: Shared SIREN feature-extraction network.
@@ -26,7 +26,6 @@ class SirenPINN(nn.Module):
         self,
         n_sites: int,
         *,
-        in_features: int = 1,
         hidden_features: int = 32,
         hidden_layers: int = 2,
         hidden_omega_0: float = 1.0,
@@ -35,8 +34,7 @@ class SirenPINN(nn.Module):
         """Initialise the single-head SIREN PINN.
 
         Args:
-            n_sites: Output width, the full BdG dimension ``2N``.
-            in_features: Number of input features.
+            n_sites: Number of physical lattice sites, ``N``.
             hidden_features: Width of the shared SIREN representation.
             hidden_layers: Number of hidden SIREN layers following the
                 first layer.
@@ -44,63 +42,58 @@ class SirenPINN(nn.Module):
                 SIREN layer (the first layer always uses ``30.0``).
             input_scale: Divides the raw input before it reaches the
                 first SIREN layer; the default ``4.0`` matches the ``mu``
-                domain ``[-4t, 4t]``. See README.md, Design notes: SirenPINN.
+                domain ``[-4t, 4t]``.
         """
         super().__init__()
 
         self.n_sites = n_sites
-        self.in_features = in_features
-        self.hidden_features = hidden_features
-        self.hidden_layers = hidden_layers
-        self.hidden_omega_0 = hidden_omega_0
         self.input_scale = input_scale
 
-        self.net = siren_backbone(
-            self.in_features, self.hidden_features, hidden_layers, self.hidden_omega_0
-        )
+        self.net = siren_backbone(1, hidden_features, hidden_layers, hidden_omega_0)
 
         # Single eigenvector prediction head.
-        self.psi_head = nn.Linear(self.hidden_features, self.n_sites)
-        init_siren_head_(self.psi_head, self.hidden_omega_0)
+        self.psi_head = nn.Linear(hidden_features, 2 * n_sites)
+        init_siren_head_(self.psi_head, hidden_omega_0)
+
+    def _predict_unfolded_vector(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the raw Nambu vector before reflection or normalisation."""
+        vector: torch.Tensor = self.psi_head(self.net(x / self.input_scale))
+        return vector
 
     def forward(
         self,
         x: torch.Tensor,
     ) -> torch.Tensor:
-        """Compute the predicted and normalised eigenvector.
-
-        See README.md, Design notes: SirenPINN.forward.
+        """Compute the normalised candidate BdG vector.
 
         Args:
             x: Input tensor containing the chemical potential values.
-                Expected shape is ``(batch_size, in_features)``.
+                Expected shape is ``(batch_size, 1)``.
 
         Returns:
             L2-normalised predicted eigenvector with shape
-            ``(batch_size, n_sites)``.
-        """
-        features = self.net(x / self.input_scale)
+            ``(batch_size, 2 * n_sites)``. Normalisation divides by the
+            greater of the row norm and ``1e-12``.
 
-        psi_pred = self.psi_head(features)
+        Raises:
+            ValueError: If the input shape differs from ``(batch_size, 1)``.
+        """
+        validate_mu_batch(x)
 
         # An eigenvector's scale is arbitrary, so unit norm is imposed here
         # rather than learnt; the residual still selects which eigenvector,
         # and the overall sign remains a gauge (psi and -psi).
-        psi_pred = F.normalize(psi_pred, p=2, dim=1, eps=1e-12)
-
-        return psi_pred
+        return F.normalize(self._predict_unfolded_vector(x), p=2, dim=1, eps=1e-12)
 
 
 class RayleighEnergyAdapter(EigenpairModel):
     """Attach a Rayleigh-quotient energy to a model that returns only ``psi``.
 
-    See README.md, Design notes: RayleighEnergyAdapter.
-
     Attributes:
         model: The wrapped model.
         problem: The chain ``H(mu)`` is rebuilt for. Its ``n_sites`` is the
-            physical site count, not ``model.n_sites``, which for
-            :class:`SirenPINN` is the output width ``2N``.
+            physical site count, matching ``model.n_sites`` for
+            :class:`SirenPINN`.
     """
 
     def __init__(self, model: nn.Module, problem: Problem = Problem()) -> None:
@@ -122,7 +115,7 @@ class RayleighEnergyAdapter(EigenpairModel):
         """Return ``(E_pred, psi_pred)`` for the wrapped model.
 
         Args:
-            x: Chemical-potential values, shape ``(batch_size, in_features)``.
+            x: Chemical-potential values, shape ``(batch_size, 1)``.
 
         Returns:
             A tuple ``(E_pred, psi_pred)`` with ``E_pred`` of shape
@@ -136,15 +129,3 @@ class RayleighEnergyAdapter(EigenpairModel):
         )
         e_pred = torch.einsum("bi,bij,bj->b", psi_pred, h_batch, psi_pred)
         return e_pred.unsqueeze(-1), psi_pred
-
-
-if __name__ == "__main__":
-    torch.manual_seed(0)
-    problem = Problem(n_sites=6)
-    model = SirenPINN(n_sites=2 * problem.n_sites)
-    mu = torch.linspace(-4.0, 4.0, 5).unsqueeze(-1)
-    with torch.no_grad():
-        energy, psi = RayleighEnergyAdapter(model, problem)(mu)
-    print("untrained Rayleigh energies:", [f"{e:.3f}" for e in energy.squeeze(-1)])
-    assert psi.shape == (5, 12) and energy.shape == (5, 1)
-    assert torch.allclose(psi.norm(dim=1), torch.ones(5))  # unit norm by construction

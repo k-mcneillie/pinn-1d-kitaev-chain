@@ -11,6 +11,7 @@ from siren_lowest import (
     ChiralToBdGAdapter,
     SirenPINNChiral,
     SirenPINNChiralSymmetrised,
+    SirenPINNNambuFolded,
 )
 
 
@@ -37,61 +38,79 @@ def test_outputs_are_unit_norm_on_both_halves() -> None:
     assert torch.allclose(v.norm(dim=1), torch.ones(7), atol=1e-6)
 
 
+@pytest.mark.parametrize(("n_sites", "u_sign"), [(6, -1.0), (7, 1.0)])
+def test_the_reflection_sign_on_u_is_minus_one_to_the_n_plus_one(
+    n_sites: int, u_sign: float
+) -> None:
+    assert _model(n_sites).u_sign == u_sign
+
+
+@pytest.mark.parametrize("n_sites", [9, 10])
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_the_reflection_holds_exactly_at_plus_and_minus_mu(seed: int) -> None:
-    model = _model(10, seed)
+def test_the_reflection_holds_exactly_at_plus_and_minus_mu(
+    n_sites: int, seed: int
+) -> None:
+    model = _model(n_sites, seed)
     torch.manual_seed(100 + seed)
     mu = (torch.rand(16, 1) * 2.0 - 1.0) * 4.0
     with torch.no_grad():
         u_pos, v_pos = model(mu)
         u_neg, v_neg = model(-mu)
-    assert torch.allclose(u_neg, -model.D * u_pos, rtol=0.0, atol=1e-7)
+    sign = (-1.0) ** (n_sites + 1)
+    assert torch.allclose(u_neg, sign * model.D * u_pos, rtol=0.0, atol=1e-7)
     assert torch.allclose(v_neg, model.D * v_pos, rtol=0.0, atol=1e-7)
 
 
-def test_the_reflection_is_the_structural_gamma_in_the_nambu_basis() -> None:
-    model = _model(6)
+@pytest.mark.parametrize("n_sites", [6, 7])
+def test_the_reflection_is_the_structural_one_in_the_nambu_basis(
+    n_sites: int,
+) -> None:
+    model = _model(n_sites)
     mu = torch.tensor([[0.3], [1.7], [3.2]])
     with torch.no_grad():
         (u_pos, v_pos), (u_neg, v_neg) = model(mu), model(-mu)
     psi_pos = torch.cat([(u_pos + v_pos) / 2, (u_pos - v_pos) / 2], dim=1)
     psi_neg = torch.cat([(u_neg + v_neg) / 2, (u_neg - v_neg) / 2], dim=1)
-    particle, hole = psi_pos[:, :6], psi_pos[:, 6:]
-    gamma_psi = torch.cat([-model.D * hole, -model.D * particle], dim=1)
-    assert torch.allclose(psi_neg, gamma_psi, atol=1e-7)
+    structural = SirenPINNNambuFolded(n_sites)
+    assert torch.allclose(psi_neg, structural._reflect(psi_pos), atol=1e-7)
 
 
-def test_mu_zero_is_projected_onto_the_plus_one_eigenspace() -> None:
-    model = _model(8)
+@pytest.mark.parametrize(
+    ("n_sites", "u_zero_sites"), [(8, slice(0, None, 2)), (9, slice(1, None, 2))]
+)
+def test_mu_zero_is_projected_onto_the_plus_one_eigenspace(
+    n_sites: int, u_zero_sites: slice
+) -> None:
+    model = _model(n_sites)
     with torch.no_grad():
         u, v = model(torch.zeros(1, 1))
-    assert torch.allclose(u[0, 0::2], torch.zeros(4), atol=1e-7)  # odd sites
-    assert torch.allclose(v[0, 1::2], torch.zeros(4), atol=1e-7)  # even sites
+    # Even N: u(0) on the odd sites. Odd N: u(0) on the even sites. Both: v(0)
+    # on the even sites, as the exact zero-mode pair (test_mu_zero_parity.py).
+    assert u[0, u_zero_sites].abs().max() < 1e-7
+    assert v[0, 1::2].abs().max() < 1e-7
 
 
-def test_the_output_is_continuous_through_mu_zero() -> None:
-    model = _model(8)
+@pytest.mark.parametrize("n_sites", [8, 9])
+def test_the_output_is_continuous_through_mu_zero(n_sites: int) -> None:
+    model = _model(n_sites)
     eps = torch.tensor([[-1e-4], [0.0], [1e-4]])
     with torch.no_grad():
         u, v = model(eps)
     assert (u[0] - u[2]).abs().max() < 1e-2 and (v[0] - v[2]).abs().max() < 1e-2
 
 
-def test_the_rayleigh_quotient_is_even_in_mu() -> None:
-    model = _model(10)
+@pytest.mark.parametrize("n_sites", [9, 10])
+def test_the_rayleigh_quotient_has_the_parity_of_n_in_mu(n_sites: int) -> None:
+    model = _model(n_sites)
     mu = torch.tensor([[0.6], [1.8], [3.1]])
     with torch.no_grad():
         (u_pos, v_pos), (u_neg, v_neg) = model(mu), model(-mu)
-    h_pos = chiral_block_batched(mu, 10, 1.0, 0.5)
-    h_neg = chiral_block_batched(-mu, 10, 1.0, 0.5)
+    h_pos = chiral_block_batched(mu, n_sites, 1.0, 0.5)
+    h_neg = chiral_block_batched(-mu, n_sites, 1.0, 0.5)
     lam_pos = torch.einsum("bi,bij,bj->b", u_pos, h_pos, v_pos)
     lam_neg = torch.einsum("bi,bij,bj->b", u_neg, h_neg, v_neg)
-    assert torch.allclose(lam_pos, lam_neg, atol=1e-6)
-
-
-def test_odd_n_sites_is_rejected() -> None:
-    with pytest.raises(ValueError, match="even"):
-        SirenPINNChiralSymmetrised(n_sites=7)
+    # lambda(-mu) = (-1)^N lambda(mu), as det h(-mu) = (-1)^N det h(mu).
+    assert torch.allclose(lam_neg, (-1.0) ** n_sites * lam_pos, atol=1e-6)
 
 
 def test_gradients_reach_the_input_and_every_parameter() -> None:
@@ -105,10 +124,11 @@ def test_gradients_reach_the_input_and_every_parameter() -> None:
     )
 
 
-def test_the_chiral_adapter_presents_it_as_an_eigenpair_model() -> None:
-    problem = Problem(n_sites=6)
-    adapter = ChiralToBdGAdapter(_model(6), problem)
+@pytest.mark.parametrize("n_sites", [6, 7])
+def test_the_chiral_adapter_presents_it_as_an_eigenpair_model(n_sites: int) -> None:
+    problem = Problem(n_sites=n_sites)
+    adapter = ChiralToBdGAdapter(_model(n_sites), problem)
     energy, psi = adapter(torch.linspace(-3.0, 3.0, 5)[:, None])
-    assert energy.shape == (5, 1) and psi.shape == (5, 12)
+    assert energy.shape == (5, 1) and psi.shape == (5, 2 * n_sites)
     assert torch.allclose(psi.norm(dim=1), torch.ones(5), atol=1e-6)
     assert torch.all(energy >= 0)

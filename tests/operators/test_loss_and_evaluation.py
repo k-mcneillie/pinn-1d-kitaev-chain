@@ -22,6 +22,7 @@ from operators import (
     OperatorParamSampler,
     OperatorScorer,
     exact_singular_pair,
+    fold_from_positive,
     make_params,
     split_params,
     summarise_by_band,
@@ -29,6 +30,12 @@ from operators import (
 from siren_lowest import ChiralFSMLoss, SirenPINNChiral
 from trainkit import TrainerConfig, TrainingHistory, UnifiedTrainer
 from trainkit.sampling import SamplingRegion, stream
+
+
+def _small_deeponet() -> ChiralDeepONet:
+    return ChiralDeepONet(
+        fold=fold_from_positive, n_basis=4, branch_hidden=8, trunk_hidden=8
+    )
 
 
 class _ExactOperator(torch.nn.Module):
@@ -141,6 +148,7 @@ def test_scorer_is_exact_on_the_exact_operator():
     scorer = OperatorScorer(
         [OperatorCase(10, 0.5, "train"), OperatorCase(24, 0.3, "extrapolation")],
         mu_grid=np.linspace(0.05, 4.0, 40),
+        transition_halfwidth=0.2,
     )
     scores = scorer.score(_ExactOperator())
     for band in summarise_by_band(scores).values():
@@ -155,17 +163,18 @@ def test_probe_records_band_metrics_on_schedule():
     scorer = OperatorScorer(
         [OperatorCase(6, 0.5, "train"), OperatorCase(9, 0.5, "held-out")],
         mu_grid=np.linspace(0.05, 4.0, 10),
+        transition_halfwidth=0.2,
     )
     probe = OperatorEvaluationProbe(scorer, every=2)
     history = TrainingHistory()
-    model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
+    model = _small_deeponet()
     for epoch in range(1, 5):
         probe.on_epoch_end(epoch, model, history)
     series = history.as_dict()
     assert series["probe_epoch"] == [1.0, 2.0, 4.0]
     for band in ("train", "held-out"):
         assert len(series[f"probe_{band}_rel_l2"]) == 3
-        assert f"probe_{band}_e_mae_topological" in series
+        assert f"probe_{band}_e_mae_below_transition" in series
 
 
 @pytest.mark.parametrize("supervised", [False, True])
@@ -178,11 +187,10 @@ def test_operator_trains_through_unified_trainer(tmp_path: Path, supervised: boo
         (SamplingRegion(0.05, 4.0, 1.0),),
         [5, 7],
         (0.2, 0.8),
-        labels=supervised,
-        label_pool_size=64,
+        label_pool_size=64 if supervised else None,
     )
     loader = stream(sampler, batch_size=16, steps_per_epoch=2)
-    model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
+    model = _small_deeponet()
     loss_fn = ChiralOperatorSupervisedLoss() if supervised else ChiralOperatorFSMLoss()
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3)
     trainer = UnifiedTrainer(
@@ -191,9 +199,9 @@ def test_operator_trains_through_unified_trainer(tmp_path: Path, supervised: boo
         model,
         loss_fn,
         optimiser,
-        config=TrainerConfig(epochs=2, print_freq=1, restore_best=False),
+        config=TrainerConfig(print_freq=1, restore_best=False),
     )
-    trainer.fit(loader)
+    trainer.fit(loader, epochs=2)
     series = trainer.history.as_dict()
     assert len(series["train_loss"]) == 2
     assert ("train_data" in series) is supervised
@@ -203,28 +211,37 @@ def test_probe_writes_each_evaluation_to_the_session_log(tmp_path: Path):
     """With a session, every evaluation is also logged."""
     session = Session(name="probe-log", output_root=tmp_path, enable_mlflow=False)
     scorer = OperatorScorer(
-        [OperatorCase(6, 0.5, "train")], mu_grid=np.linspace(2.5, 4.0, 5)
+        [OperatorCase(6, 0.5, "train")],
+        mu_grid=np.linspace(2.5, 4.0, 5),
+        transition_halfwidth=0.2,
     )
     probe = OperatorEvaluationProbe(scorer, every=1, session=session)
     probe.on_epoch_end(1, _ExactOperator(), TrainingHistory())
     log = (session.path() / "run.log").read_text()
     assert "probe | epoch     1 | train: E MAE" in log
-    # mu > 2t only: the topological energy MAE is undefined, so NaN.
+    # mu > 2t only: the energy MAE inside the transition is undefined, so NaN.
     bands = summarise_by_band(scorer.score(_ExactOperator()))
-    assert np.isnan(bands["train"]["e_mae_topological"])
+    assert np.isnan(bands["train"]["e_mae_below_transition"])
 
 
-def test_scorer_default_grid_spans_the_half_domain():
-    """Without a grid the scorer uses 200 points over [0.05, 4t]."""
-    scorer = OperatorScorer([OperatorCase(4, 0.5)], hopping=0.5)
-    assert scorer.mu_grid.shape == (200,)
-    assert scorer.mu_grid[-1] == 2.0
+def test_transition_follows_the_hopping_of_the_scorer():
+    """The inside mask and the phase regions are cut at 2 |t|, not at 2."""
+    grid = np.linspace(0.05, 2.0, 40)
+    scorer = OperatorScorer(
+        [OperatorCase(6, 0.2)], mu_grid=grid, hopping=0.5, transition_halfwidth=0.1
+    )
+    (score,) = scorer.score(_ExactOperator())
+    assert score.transition == 1.0
+    assert np.array_equal(score.below_transition, grid < 1.0)
+    regions = score.phase_regions
+    assert np.array_equal(regions["topological"], grid < 0.9)
+    assert np.array_equal(regions["trivial"], grid > 1.1)
 
 
 def test_refinement_loss_is_the_functional_during_warm_up():
     """Before the warm-up ends the refinement term is off."""
     torch.manual_seed(0)
-    model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
+    model = _small_deeponet()
     params = make_params(torch.linspace(0.1, 3.9, 16), 0.5, 9)
     functional, _ = ChiralOperatorFSMLoss()(model, (params,), 1)
     loss_fn = ChiralOperatorRefinementLoss(warmup_epochs=3)
@@ -236,7 +253,9 @@ def test_refinement_loss_is_the_functional_during_warm_up():
 def test_refinement_loss_vanishes_at_the_exact_pair():
     """At the exact pair the refined target is the pair itself."""
     params = make_params(torch.linspace(0.1, 3.9, 16, dtype=torch.float64), 0.5, 9)
-    _, metrics = ChiralOperatorRefinementLoss()(_ExactOperator(), (params,), 1)
+    _, metrics = ChiralOperatorRefinementLoss(warmup_epochs=0)(
+        _ExactOperator(), (params,), 1
+    )
     assert metrics["ref"] < 1e-20
     assert metrics["ref_accepted"] == 1.0
 
@@ -244,9 +263,11 @@ def test_refinement_loss_vanishes_at_the_exact_pair():
 def test_refinement_loss_gives_a_gradient():
     """Away from the pair the refinement term is positive and trains the model."""
     torch.manual_seed(0)
-    model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
+    model = _small_deeponet()
     params = make_params(torch.linspace(0.1, 3.9, 16), 0.5, 9)
-    total, metrics = ChiralOperatorRefinementLoss(weight=1.0)(model, (params,), 1)
+    total, metrics = ChiralOperatorRefinementLoss(weight=1.0, warmup_epochs=0)(
+        model, (params,), 1
+    )
     total.backward()
     grads = [p.grad for p in model.parameters() if p.grad is not None]
     assert metrics["ref"] > 0.0
@@ -257,7 +278,7 @@ def test_refinement_guard_rejects_a_jump_to_a_larger_pair():
     """A prediction refined onto sigma_2 raises the folded energy and is dropped."""
     params = make_params(torch.tensor([3.0, 3.5], dtype=torch.float64), 0.5, 8)
     functional, _ = ChiralOperatorFSMLoss()(_MixedOperator(), (params,), 1)
-    total, metrics = ChiralOperatorRefinementLoss(steps=3)(
+    total, metrics = ChiralOperatorRefinementLoss(steps=3, warmup_epochs=0)(
         _MixedOperator(), (params,), 1
     )
     assert metrics["ref_accepted"] == 0.0
@@ -267,7 +288,9 @@ def test_refinement_guard_rejects_a_jump_to_a_larger_pair():
 def test_scorer_reports_refinement_and_certificate_metrics():
     """A perturbed exact pair refines back, and Wedin's bound holds."""
     scorer = OperatorScorer(
-        [OperatorCase(12, 0.5, "train")], mu_grid=np.linspace(0.05, 4.0, 41)
+        [OperatorCase(12, 0.5, "train")],
+        mu_grid=np.linspace(0.05, 4.0, 41),
+        transition_halfwidth=0.2,
     )
     (score,) = scorer.score(_NoisyOperator(1e-2))
     summary = score.summary
@@ -296,14 +319,14 @@ def test_phase_regions_partition_the_grid():
 def test_band_summary_takes_the_worst_basin_rate():
     """A band's basin rate is that of its worst chain."""
     grid = np.linspace(0.05, 4.0, 30)
-    exact = OperatorScorer([OperatorCase(8, 0.5, "x")], mu_grid=grid).score(
-        _ExactOperator()
-    )
+    exact = OperatorScorer(
+        [OperatorCase(8, 0.5, "x")], mu_grid=grid, transition_halfwidth=0.2
+    ).score(_ExactOperator())
     torch.manual_seed(0)
-    random_model = ChiralDeepONet(n_basis=4, branch_hidden=8, trunk_hidden=8)
-    poor = OperatorScorer([OperatorCase(10, 0.5, "x")], mu_grid=grid).score(
-        random_model
-    )
+    random_model = _small_deeponet()
+    poor = OperatorScorer(
+        [OperatorCase(10, 0.5, "x")], mu_grid=grid, transition_halfwidth=0.2
+    ).score(random_model)
     rates = [exact[0].summary["basin_rate"], poor[0].summary["basin_rate"]]
     assert rates[1] < 1.0
     assert summarise_by_band(exact + poor)["x"]["basin_rate"] == min(rates)

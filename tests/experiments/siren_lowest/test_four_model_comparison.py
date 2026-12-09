@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import _harness
@@ -9,19 +10,24 @@ import four_model_comparison as fmc
 import pytest
 import torch
 
-
-def test_the_notebook_imports_resolve() -> None:
-    # notebooks/analysis/{four-model-interpretability,model-animations}.ipynb
-    for name in ("MODEL_ORDER", "MU_GRID", "PROBLEM", "N", "T", "DELTA"):
-        assert hasattr(fmc, name)
+from siren_lowest.presets.defaults import SMOKE_TWO_PHASE
+from trainkit import run_dtype, smoke_scope
 
 
 def test_model_order_lists_the_study_presets_and_leaves_out_the_controls() -> None:
     assert list(fmc.MODEL_ORDER) == list(fmc.PRESETS)[: len(fmc.MODEL_ORDER)]
     assert all(fmc.PRESETS[name].name == name for name in fmc.PRESETS)
-    assert "chiral_symmetrised" in fmc.PRESETS
-    assert "chiral_symmetrised" not in fmc.MODEL_ORDER
-    assert fmc._parser().parse_args([]).models == list(fmc.MODEL_ORDER)
+    assert fmc.MODEL_ORDER[-1] == "chiral_symmetrised"
+    assert "chiral" in fmc.PRESETS
+    assert "chiral" not in fmc.MODEL_ORDER
+    assert "chiral_fsm_only" not in fmc.MODEL_ORDER
+
+
+def test_models_default_to_the_study_unless_a_run_is_re_rendered() -> None:
+    # None here: the script resolves it to MODEL_ORDER when training and to the
+    # run's own checkpoints under --figures-only.
+    assert fmc._parser().parse_args([]).models is None
+    assert fmc._parser().parse_args(["--models", "chiral"]).models == ["chiral"]
 
 
 @pytest.mark.parametrize("name", fmc.MODEL_ORDER)
@@ -34,8 +40,9 @@ def test_every_model_is_scored_at_the_final_epoch(name: str) -> None:
 
 
 def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> None:
-    full = _harness.study_presets(smoke=False)
-    smoke = _harness.study_presets(smoke=True)
+    full, seeds = smoke_scope(_harness.PRESETS, [0, 1], smoke=False)
+    smoke, smoke_seeds = smoke_scope(_harness.PRESETS, [0, 1], smoke=True)
+    assert (seeds, smoke_seeds) == ([0, 1], [0])
 
     assert {n: p.two_phase.adam_epochs for n, p in full.items()} == {
         "semi_supervised": 4000,
@@ -43,11 +50,12 @@ def test_each_model_trains_at_its_own_budget_and_smoke_at_the_shared_one() -> No
         "structural_nambu": 9000,
         "chiral": 12000,
         "chiral_symmetrised": 9000,
+        "chiral_fsm_only": 12000,
     }
     assert all(
-        p.two_phase == _harness.base_schedule(smoke=True) for p in smoke.values()
+        p.two_phase == replace(full[n].two_phase, **SMOKE_TWO_PHASE)
+        for n, p in smoke.items()
     )
-    assert _harness.base_schedule(smoke=False).adam_epochs == 9000
 
 
 @pytest.mark.parametrize("name", list(fmc.PRESETS))
@@ -59,7 +67,7 @@ def test_preset_builds_a_model_whose_adapter_returns_e_and_psi(name: str) -> Non
     energy, psi = adapter(torch.linspace(-4.0, 4.0, 5)[:, None])
 
     assert energy.reshape(-1).shape == (5,)
-    assert psi.shape == (5, 2 * fmc.N)
+    assert psi.shape == (5, 2 * preset.problem.n_sites)
     assert torch.allclose(psi.norm(dim=1), torch.ones(5), atol=1e-5)
 
 
@@ -97,13 +105,11 @@ def test_load_adapter_restores_the_weights_in_the_checkpoint_dtype(
 
 def test_the_float64_flag_selects_double_precision() -> None:
     assert fmc._parser().parse_args(["--float64"]).float64
-    assert _harness.run_dtype(fmc._parser().parse_args([]).float64) == torch.float32
-    assert _harness.run_dtype(True) == torch.float64
+    assert run_dtype(fmc._parser().parse_args([]).float64) == torch.float32
+    assert run_dtype(True) == torch.float64
 
 
 def test_a_float64_smoke_run_trains_and_saves_in_float64(tmp_path: Path) -> None:
-    from dataclasses import replace
-
     from sesh import Session
 
     from kitaev import Problem
@@ -116,7 +122,7 @@ def test_a_float64_smoke_run_trains_and_saves_in_float64(tmp_path: Path) -> None
         0,
         session=session,
         path=(preset.name,),
-        dtype=_harness.run_dtype(args.float64),
+        dtype=run_dtype(args.float64),
         adam_epochs=2,
         lbfgs_epochs=1,
     )
@@ -128,8 +134,44 @@ def test_a_float64_smoke_run_trains_and_saves_in_float64(tmp_path: Path) -> None
     assert all(t.dtype == torch.float64 for t in state.values())
 
 
-def test_write_csv_keeps_the_column_order_of_the_first_row(tmp_path: Path) -> None:
-    out = tmp_path / "nested" / "rows.csv"
-    _harness.write_csv([{"b": 1, "a": 2}, {"b": 3, "a": 4}], out)
+def test_the_budget_sweep_branch_runs_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = ["--smoke", "--budget-sweep", "2", "--models", "structural_nambu"]
+    monkeypatch.setattr(
+        "sys.argv", ["four_model_comparison.py", *argv, "--output-root", str(tmp_path)]
+    )
 
-    assert out.read_text().splitlines() == ["b,a", "1,2", "3,4"]
+    rows = fmc.main()
+
+    assert [(r["model"], r["adam_epochs"]) for r in rows] == [("structural_nambu", 2)]
+    (session,) = tmp_path.iterdir()
+    assert (session / "four_model_comparison_budget_sweep.csv").exists()
+
+
+def test_the_harness_trains_bitwise_like_a_bare_train_call(tmp_path: Path) -> None:
+    # What the harness did before phase 6: train(), nothing else touching the RNG.
+    # The card logged first builds an accelerator, which must not move the weights.
+    from dataclasses import replace
+
+    from _cards import log_model_card
+    from sesh import Session
+
+    from kitaev import Problem
+    from trainkit import train
+
+    preset = replace(fmc.PRESETS["structural_nambu"], problem=Problem(n_sites=6))
+    preset = preset.smoke()
+
+    class _Cards:
+        def log_model_card(self, **card: object) -> None: ...
+
+    log_model_card(_Cards(), preset, [0], smoke=True)  # type: ignore[arg-type]
+    session = Session(name="a", output_root=tmp_path, enable_mlflow=False)
+    run, _ = _harness.train_and_save(
+        preset, 0, session=session, path=(preset.name,), cpu=True
+    )
+    bare = train(preset, seed=0, session=session, cpu=True)
+
+    for key, value in run.model.state_dict().items():
+        assert torch.equal(value, bare.model.state_dict()[key]), key

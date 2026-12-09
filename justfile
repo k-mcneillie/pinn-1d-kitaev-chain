@@ -21,9 +21,10 @@ format-check:
 format:
     ruff format .
 
-# Type-check the package with mypy
+# Type-check the package and the experiments with mypy
 type-check:
     mypy src/
+    mypy experiments/
 
 # Check the package layering contracts in .importlinter
 lint-imports:

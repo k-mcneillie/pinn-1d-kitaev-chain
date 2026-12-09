@@ -8,36 +8,61 @@ import torch
 
 from kitaev.analytical import chiral_block
 from operators import (
+    ChainBranch,
     ChiralDeepONet,
     ChiralFNO1d,
+    EdgeBranch,
+    IndexBasis,
     ModifiedMLP,
     OperatorToBdGAdapter,
+    Padding,
     TwoScaleFNO1d,
-    apply_mu_fold,
+    WavenumberBasis,
+    fold_from_negative,
+    fold_from_positive,
     make_params,
 )
 
-MODELS = (
-    lambda: ChiralDeepONet(n_basis=8, branch_hidden=16, trunk_hidden=16),
-    lambda: ChiralFNO1d(width=8, n_modes=4, n_layers=2),
-    lambda: ChiralFNO1d(width=8, n_modes=4, n_layers=2, grid_embedding=False),
-    lambda: ChiralFNO1d(
-        width=8, n_modes=9, n_layers=2, grid_embedding=False, mode_basis="wavenumber"
-    ),
-    lambda: ChiralFNO1d(width=8, n_modes=4, n_layers=2, tie_reflection=True),
-    lambda: TwoScaleFNO1d(width=8, n_layers=2, chain_n_modes=4, edge_n_modes=5),
-    lambda: TwoScaleFNO1d(
-        width=8, n_layers=2, chain_n_modes=4, edge_n_modes=5, tie_reflection=False
-    ),
-    lambda: TwoScaleFNO1d(width=8, n_layers=2, chain_n_modes=4, edge=False),
-    lambda: TwoScaleFNO1d(width=8, n_layers=2, edge_n_modes=5, chain=False),
-)
+SMALL_EDGE = EdgeBranch(n_modes=5, padding=Padding(0.0, 8))
+
+
+def _fno(**kwargs) -> ChiralFNO1d:
+    settings = {
+        "basis": IndexBasis(4),
+        "padding": Padding(0.25, 8),
+        "fold": fold_from_positive,
+        "tie_reflection": False,
+        "width": 8,
+        "n_layers": 2,
+    }
+    return ChiralFNO1d(**{**settings, **kwargs})
 
 
 def _small_two_scale(**kwargs) -> TwoScaleFNO1d:
-    return TwoScaleFNO1d(
-        width=8, n_layers=2, chain_n_modes=4, edge_n_modes=5, edge_padding=8, **kwargs
-    )
+    settings = {
+        "chain": ChainBranch(n_modes=4),
+        "edge": SMALL_EDGE,
+        "fold": fold_from_negative,
+        "tie_reflection": True,
+        "width": 8,
+        "n_layers": 2,
+    }
+    return TwoScaleFNO1d(**{**settings, **kwargs})
+
+
+MODELS = (
+    lambda: ChiralDeepONet(
+        fold=fold_from_positive, n_basis=8, branch_hidden=16, trunk_hidden=16
+    ),
+    lambda: _fno(),
+    lambda: _fno(grid_embedding=False),
+    lambda: _fno(basis=WavenumberBasis(9), grid_embedding=False),
+    lambda: _fno(tie_reflection=True),
+    lambda: _small_two_scale(),
+    lambda: _small_two_scale(tie_reflection=False),
+    lambda: _small_two_scale(edge=None),
+    lambda: _small_two_scale(chain=None),
+)
 
 
 @pytest.mark.parametrize("make_model", MODELS)
@@ -55,13 +80,13 @@ def test_shapes_and_unit_norm_at_any_length(make_model, n_sites):
 
 
 @pytest.mark.parametrize("make_model", MODELS)
-@pytest.mark.parametrize("represent", ["positive", "negative"])
+@pytest.mark.parametrize("fold", [fold_from_positive, fold_from_negative])
 @pytest.mark.parametrize("n_sites", [9, 10])
-def test_mu_reflection_is_exact(make_model, represent, n_sites):
+def test_mu_reflection_is_exact(make_model, fold, n_sites):
     """u(-mu) = -D u(mu) and v(-mu) = D v(mu) in both representations."""
     torch.manual_seed(0)
     model = make_model()
-    model.represent = represent
+    model.fold = fold
     mu = torch.tensor([0.3, 1.4, 2.6])
     u, v = model(make_params(mu, 0.5, n_sites))
     u_neg, v_neg = model(make_params(-mu, 0.5, n_sites))
@@ -73,10 +98,10 @@ def test_mu_reflection_is_exact(make_model, represent, n_sites):
 def test_representations_differ_by_the_reflection():
     """The negative representation is the positive one reflected in mu."""
     torch.manual_seed(0)
-    model = ChiralFNO1d(width=8, n_modes=4, n_layers=2)
+    model = _fno()
     mu = torch.tensor([0.4, 2.8])
     u_pos, v_pos = model(make_params(mu, 0.5, 7))
-    model.represent = "negative"
+    model.fold = fold_from_negative
     u_neg, v_neg = model(make_params(-mu, 0.5, 7))
     assert torch.allclose(u_neg, u_pos) and torch.allclose(v_neg, v_pos)
 
@@ -93,19 +118,25 @@ def test_reflected_target_is_smooth_where_the_direct_one_alternates():
         assert np.argmax(reflected) == 0  # k = 0
 
 
-def test_apply_mu_fold_leaves_non_negative_rows():
-    """Rows with mu >= 0 pass through the fold unchanged."""
+def test_folds_leave_the_represented_rows():
+    """Each fold passes through the rows of the half its network represents."""
     u, v = torch.randn(2, 5), torch.randn(2, 5)
-    u_out, v_out = apply_mu_fold(torch.tensor([[0.0], [1.0]]), u, v)
+    mu = torch.tensor([[0.0], [1.0]])
+    u_out, v_out = fold_from_positive(mu, u, v)
+    assert torch.equal(u_out, u) and torch.equal(v_out, v)
+    u_out, v_out = fold_from_negative(-mu, u, v)
     assert torch.equal(u_out, u) and torch.equal(v_out, v)
 
 
-def test_fno_padding_rule():
-    """Padding per side is max(ceil(fraction * N), min_padding)."""
-    model = ChiralFNO1d(width=4, n_modes=2, n_layers=1)
-    assert model.padding(8) == 8
-    assert model.padding(64) == 16
-    assert model.padding(33) == 9
+def test_padding_rule_reproduces_each_models_default():
+    """Padding per side is max(ceil(fraction * N), minimum), per model."""
+    fno = Padding(0.25, 8)
+    assert [fno(n) for n in (8, 64, 33)] == [8, 16, 9]
+    chain = ChainBranch().padding
+    assert [chain(n) for n in (8, 9, 64)] == [2, 3, 16]
+    edge = EdgeBranch().padding
+    assert [edge(n) for n in (8, 64, 128)] == [24, 24, 24]
+    assert _fno(padding=fno).stack.padding is fno
 
 
 def test_modified_mlp_shapes():
@@ -117,7 +148,7 @@ def test_modified_mlp_shapes():
 def test_adapter_returns_non_negative_energy_and_unit_psi():
     """The adapter gives E >= -tol and a unit-norm 2N eigenvector."""
     torch.manual_seed(0)
-    adapter = OperatorToBdGAdapter(ChiralDeepONet(n_basis=8))
+    adapter = OperatorToBdGAdapter(ChiralDeepONet(fold=fold_from_positive, n_basis=8))
     energy, psi = adapter(make_params(torch.linspace(0.1, 3.9, 7), 0.6, 10))
     assert energy.shape == (7, 1)
     assert psi.shape == (7, 20)
@@ -139,25 +170,10 @@ def test_tied_reflection_is_exact(n_sites):
 
 def test_tied_fno_has_one_output_channel():
     """Tying the reflection halves the projection head."""
-    free = ChiralFNO1d(width=8, n_modes=4, n_layers=1)
-    tied = ChiralFNO1d(width=8, n_modes=4, n_layers=1, tie_reflection=True)
+    free = _fno(n_layers=1)
+    tied = _fno(n_layers=1, tie_reflection=True)
     assert free.stack.projection.layers[-1].out_channels == 2
     assert tied.stack.projection.layers[-1].out_channels == 1
-
-
-def test_legacy_fno_checkpoint_loads():
-    """A state dict saved before FNOStack1d (no "stack." prefix) loads unchanged."""
-    torch.manual_seed(0)
-    model = ChiralFNO1d(width=8, n_modes=4, n_layers=2)
-    legacy = {
-        key.removeprefix("stack."): value for key, value in model.state_dict().items()
-    }
-    assert all(not key.startswith("stack.") for key in legacy)
-    restored = ChiralFNO1d(width=8, n_modes=4, n_layers=2)
-    restored.load_state_dict(legacy)
-    params = make_params(torch.linspace(0.1, 3.9, 5), 0.5, 12)
-    for a, b in zip(model(params), restored(params), strict=True):
-        assert torch.equal(a, b)
 
 
 def test_two_scale_output_is_the_normalised_sum_of_the_branches():
@@ -174,20 +190,22 @@ def test_two_scale_output_is_the_normalised_sum_of_the_branches():
     assert torch.allclose(v, expected, atol=1e-6)
 
 
-def test_two_scale_paddings():
-    """The chain branch pads a fraction of N, the site branch a fixed width."""
-    model = TwoScaleFNO1d(chain_padding_fraction=0.25, edge_padding=24)
-    assert [model.chain_padding(n) for n in (8, 9, 64)] == [2, 3, 16]
-    assert model.edge_padding == 24
+def test_each_two_scale_branch_gets_its_own_padding():
+    """The branch configs' paddings reach their stacks, not each other's."""
+    chain = ChainBranch(n_modes=4, padding=Padding(0.5, 1))
+    edge = EdgeBranch(n_modes=5, padding=Padding(0.0, 9))
+    model = _small_two_scale(chain=chain, edge=edge)
+    assert model.chain.padding is chain.padding
+    assert model.edge.padding is edge.padding
 
 
 def test_two_scale_needs_a_branch():
-    """Switching off both branches is an error."""
+    """Leaving out both branches is an error."""
     with pytest.raises(ValueError, match="at least one branch"):
-        TwoScaleFNO1d(chain=False, edge=False)
+        _small_two_scale(chain=None, edge=None)
 
 
 def test_single_branch_models_omit_the_other_branch():
     """An ablated branch is absent, not merely unused."""
-    assert _small_two_scale(edge=False).edge is None
-    assert _small_two_scale(chain=False).chain is None
+    assert _small_two_scale(edge=None).edge is None
+    assert _small_two_scale(chain=None).chain is None

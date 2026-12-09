@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 import torch
 
+from ..layers import Padding
 from ..models import ChiralFNO1d
+from ..spectral import IndexBasis, ModeBasis
 from .interface import OperatorPreset
 
 
@@ -15,26 +16,27 @@ from .interface import OperatorPreset
 class FNO(OperatorPreset):
     """:class:`~operators.ChiralFNO1d` at the study's width and depth.
 
-    The defaults are the reference FNO; ``FNO(n_modes=33,
-    mode_basis="wavenumber", grid_embedding=False)`` is FNO-k. See README.md,
-    Design notes: The presets.
+    The defaults are the reference FNO; ``FNO(basis=WavenumberBasis(33),
+    grid_embedding=False)`` is FNO-k.
 
     Attributes:
         width: Latent channels.
         n_layers: Fourier blocks.
-        n_modes: Retained real-FFT bins, or wavenumber nodes.
+        basis: How the spectral weights are indexed, and how many are stored.
         local_kernel: Width of the local convolution, or ``None`` for none.
-        mode_basis: How the spectral weights are indexed.
+        padding: Rule for the zero padding per side of the latent field.
         grid_embedding: Whether the grid coordinate ``n / (N - 1)`` is an input.
+        tie_reflection: Whether ``u = R v`` is imposed.
     """
 
     name: str = "fno"
     width: int = 64
     n_layers: int = 4
-    n_modes: int = 16
+    basis: ModeBasis = IndexBasis(16)
     local_kernel: int | None = 3
-    mode_basis: Literal["index", "wavenumber"] = "index"
+    padding: Padding = Padding(0.25, 8)
     grid_embedding: bool = True
+    tie_reflection: bool = False
 
     def build_operator(self) -> torch.nn.Module:
         """Build a :class:`~operators.ChiralFNO1d`.
@@ -46,11 +48,12 @@ class FNO(OperatorPreset):
         return ChiralFNO1d(
             width=self.width,
             n_layers=self.n_layers,
-            n_modes=self.n_modes,
+            basis=self.basis,
             local_kernel=self.local_kernel,
-            mode_basis=self.mode_basis,
+            padding=self.padding,
             grid_embedding=self.grid_embedding,
-            represent=self.represent,
+            fold=self.fold,
+            tie_reflection=self.tie_reflection,
         )
 
 
@@ -65,7 +68,12 @@ if __name__ == "__main__":
         def info(self, message: str) -> None:
             """Drop one line."""
 
-    preset = FNO(width=16, n_layers=2, n_modes=8, probe_cases=(OperatorCase(12, 0.5),))
+    preset = FNO(
+        width=16,
+        n_layers=2,
+        basis=IndexBasis(8),
+        probe_cases=(OperatorCase(12, 0.5),),
+    )
     run = train(
         preset,
         session=Quiet(),
